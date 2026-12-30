@@ -199,7 +199,7 @@ pub(crate) fn create_icon(
         // appearance — WHITE on a dark-appearance Mac — so a colorless icon in a
         // light-theme app painted white-on-white and vanished (the invisible
         // password-toggle eye that prompted this). This is the exact dark-mode
-        // trap `create_text` avoids with `theme_text_color()`; resolving the
+        // trap labels avoid with `theme_text_color()`; resolving the
         // theme token makes a default-colored icon visible and appearance-
         // independent, matching iOS/web.
         None => color_to_nscolor(&super::theme_text_color()),

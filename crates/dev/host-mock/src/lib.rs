@@ -275,6 +275,12 @@ pub struct Shared {
     /// Full-line formatter for `apply_style` (see
     /// [`Harness::set_style_line`]). Default digests `width` only.
     pub style_line: RefCell<Option<Rc<dyn Fn(Node, &StyleRules) -> String>>>,
+    /// `StyleOps::keeps_own_text_defaults`. **On by default**, unlike the
+    /// trait: the op logs and goldens recorded here are about structure and
+    /// authored style, and a themed apply on every style-less text would run
+    /// through all of them. [`Harness::theme_unstyled_text`] turns it off to
+    /// behave as a native host.
+    pub keeps_own_text_defaults: Cell<bool>,
     /// `StyleOps::mint_style_class` hook (default: `None` → no class
     /// model).
     pub mint_class: RefCell<Option<Rc<dyn Fn(&StyleRules) -> Option<String>>>>,
@@ -399,6 +405,7 @@ impl Default for Shared {
             screenshot: Cell::new(false),
             platform: RefCell::new(Platform::Custom("host-mock")),
             style_line: RefCell::new(None),
+            keeps_own_text_defaults: Cell::new(true),
             mint_class: RefCell::new(None),
             scroll_offsets: RefCell::new(BTreeMap::new()),
             a11y: RefCell::new(BTreeMap::new()),
@@ -2189,6 +2196,10 @@ impl caps::StyleOps for HostMock {
         self.s.preminted.get()
     }
 
+    fn keeps_own_text_defaults(&self) -> bool {
+        self.s.keeps_own_text_defaults.get()
+    }
+
     fn apply_default_text_font(&mut self, font: Option<&runtime_shared::FontFamily>) {
         self.s.rec_v(
             "apply_default_text_font",
@@ -2562,6 +2573,12 @@ impl Harness {
     /// `h.mute(&["mark_container"])`.
     pub fn mute(&self, names: &[&'static str]) {
         self.shared.muted.borrow_mut().extend(names.iter().copied());
+    }
+
+    /// Behave as a native host for a style-less `text`: the vocabulary
+    /// applies the theme's colour and font to it. Call before mounting.
+    pub fn theme_unstyled_text(&self) {
+        self.shared.keeps_own_text_defaults.set(false);
     }
 
     /// Install a full-line `apply_style` formatter (`|node, rules| …`).

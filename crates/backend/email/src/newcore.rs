@@ -660,6 +660,12 @@ impl caps::DocumentOps for EmailBackend {
 // ===========================================================================
 
 impl caps::StyleOps for EmailBackend {
+    /// The mail client's CSS inheritance supplies an unstyled text's colour
+    /// and font.
+    fn keeps_own_text_defaults(&self) -> bool {
+        true
+    }
+
     fn apply_style(&mut self, node: &Self::Node, style: &Rc<StyleRules>) {
         // Store the resolved base style; flattened to inline CSS (tokens baked
         // to literals) at serialize time. NO class, NO head stylesheet.

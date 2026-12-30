@@ -298,41 +298,62 @@ pub(crate) fn style_cap(style: Option<&crate::StyleProp>) -> Option<FontScale> {
     }
 }
 
-/// Follow the OS text size on a text or text-entry node whose element
-/// carries no style: it draws at the backend's unstyled size for its
-/// `kind`, which the setting moves like any other. While the scaled default differs from it, the node gets
-/// rules with that size; when it no longer does, it gets empty rules back,
-/// so it returns to the platform's own default font. Nothing is applied
-/// at the default setting, so an unstyled node is untouched until the user
-/// changes their text size.
+/// Style a text, button or text-entry node whose element carries no style.
+///
+/// **A text ([`TextKind::Label`]) gets the theme's text colour and font.**
+/// Native text takes only its own style, so without these the node keeps the
+/// toolkit's own label colour (UIKit's `labelColor`, white in dark mode) and
+/// the system font: see `runtime_shared::text_defaults`. Both go through
+/// `apply_style`, like a styled `color:` token, and are re-applied from the
+/// theme cohort on a theme swap. A backend whose own drawing of an unstyled
+/// text is already right (`StyleOps::keeps_own_text_defaults`) gets neither.
+///
+/// **Every kind follows the OS text size**: it draws at the backend's
+/// unstyled size for its `kind`, which the setting moves like any other.
+/// While the scaled default differs from it, the node gets rules with that
+/// size. A button or text entry keeps its widget's own colour and font, so at
+/// the default setting nothing is applied to it, and when the scaled size no
+/// longer differs it gets empty rules back.
 pub(crate) fn follow_unstyled<H: crate::style_attach::StyleServices>(
     backend: &Rc<RefCell<H>>,
     node: &H::Node,
     kind: TextKind,
 ) {
     let host = attaching(kind, || TextHost::of(backend));
-    if !host.follows_in_cohort(&StyleRules::default()) {
+    let themed = matches!(kind, TextKind::Label) && !backend.borrow().keeps_own_text_defaults();
+    if !themed && !host.follows_in_cohort(&StyleRules::default()) {
         return;
     }
+    // Before the first apply: the driver's first run flushes the installed
+    // tokens and default typeface to the backend.
+    crate::theme::ensure_theme_driver(backend);
+    let ctx = crate::theme::theme_ctx();
     let applied = Rc::new(std::cell::Cell::new(false));
     let apply = {
         let b = backend.clone();
         let n = node.clone();
         let applied = applied.clone();
+        let ctx = ctx.clone();
         move || {
-            let empty = Rc::new(StyleRules::default());
-            let scaled = scale_rules_untracked(empty.clone(), host);
-            if !Rc::ptr_eq(&scaled, &empty) {
+            let base = Rc::new(if themed {
+                StyleRules {
+                    color: Some(runtime_shared::effective_text_color(None)),
+                    font_family: ctx.default_text_font(),
+                    ..StyleRules::default()
+                }
+            } else {
+                StyleRules::default()
+            });
+            let scaled = scale_rules_untracked(base.clone(), host);
+            if themed || !Rc::ptr_eq(&scaled, &base) {
                 b.borrow_mut().apply_style(&n, &scaled);
                 applied.set(true);
             } else if applied.replace(false) {
-                b.borrow_mut().apply_style(&n, &empty);
+                b.borrow_mut().apply_style(&n, &base);
             }
         }
     };
     apply();
-    crate::theme::ensure_theme_driver(backend);
-    let ctx = crate::theme::theme_ctx();
     let id = crate::theme::cohort_register(Rc::new(apply));
     let b = backend.clone();
     let n = node.clone();

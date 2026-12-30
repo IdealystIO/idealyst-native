@@ -1058,6 +1058,12 @@ impl caps::StyleOps for WireRecordingBackend {
         crate::session_native_style_states()
     }
 
+    /// The CLIENT's answer, as above: a browser client's text inherits its
+    /// colour and font through CSS, so nothing is sent for a style-less one.
+    fn keeps_own_text_defaults(&self) -> bool {
+        crate::session_native_style_states()
+    }
+
     fn apply_styled_variants(
         &mut self,
         node: &Self::Node,

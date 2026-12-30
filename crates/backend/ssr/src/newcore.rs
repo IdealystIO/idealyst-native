@@ -1454,6 +1454,12 @@ impl caps::DocumentOps for SsrBackend {
 // ===========================================================================
 
 impl caps::StyleOps for SsrBackend {
+    /// As on web: CSS supplies an unstyled text's colour and font, and SSR
+    /// markup has to match what web mounts.
+    fn keeps_own_text_defaults(&self) -> bool {
+        true
+    }
+
     fn apply_inline_style(&mut self, node: &Self::Node, style: &Rc<StyleRules>) {
         // The preminted inline layer (`with_inline` per-instance values —
         // safe-area insets, a per-instance typeface). Delta form ONLY:

@@ -79,7 +79,7 @@ pub(crate) fn realize(
         base_size,
     );
     // Base color — explicit paragraph color, else the theme's
-    // `color-text` (the same default `create_text` seeds).
+    // `color-text` (the same default a label with no style gets).
     let base_color = para
         .and_then(|s| s.color.as_ref())
         .map(|t| t.resolve())

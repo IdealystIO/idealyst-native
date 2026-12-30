@@ -804,6 +804,24 @@ Author code never touches any of this. The two paths — declarative
 of the same author-side stylesheet declaration, and the backend
 opts into whichever it can support.
 
+### What a text inherits, and what an unstyled one looks like
+
+On the web a text inherits colour and font from its ancestors through CSS.
+**Native text takes only its own style**: nothing comes from the box around
+it, so a `color` or `font_family` on a parent `view` or `pressable` does not
+reach the text inside. Put them on the `text`.
+
+**A `text` with no style gets the theme's text colour (`color-text`) and
+default font.** The vocabulary applies both through `apply_style` when the
+node mounts and again on a theme swap, so no native backend shows the
+toolkit's own label colour (UIKit's `labelColor` is white in dark mode).
+Without an installed theme the colour is `#1a1a1f` and the font is the
+platform's. A backend whose unstyled text is already right answers
+`StyleOps::keeps_own_text_defaults` and receives nothing: web, SSR and email
+(CSS inheritance) and the terminal (the emulator's own foreground, since the
+terminal paints no app background). A `button` or text input with no style
+keeps its widget's look.
+
 ### `pointer_events` — hit-transparency
 
 `StyleRules::pointer_events` follows CSS semantics: `None` makes the

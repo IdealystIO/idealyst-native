@@ -9,6 +9,15 @@
 //! identically and the resolved bytes match across web/iOS/Android/macOS
 //! (CLAUDE.md §7).
 //!
+//! The two places a native text gets it:
+//!
+//! - **no style at all**: the vocabulary applies this colour and the theme's
+//!   default font through `apply_style` when the node mounts and on every
+//!   theme swap. No backend seeds either at creation. A backend that answers
+//!   `StyleOps::keeps_own_text_defaults` (CSS, the terminal) is left alone.
+//! - **a style with no `color`**: the iOS, Android and macOS `apply_style`
+//!   call [`effective_text_color`].
+//!
 //! Hosting it here makes "every backend decides the same way" a single
 //! definition instead of a hand-synced copy per backend — there is no
 //! cross-platform

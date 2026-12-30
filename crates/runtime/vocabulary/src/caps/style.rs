@@ -105,6 +105,20 @@ pub trait StyleOps: Host {
         false
     }
 
+    /// `true` when this backend's own drawing of a text with no style is
+    /// already right, so the vocabulary applies nothing to it: a CSS backend,
+    /// whose text inherits colour and font from its ancestors and the
+    /// document, and the terminal, whose unstyled text takes the emulator's
+    /// foreground over the emulator's background.
+    ///
+    /// `false` (the default): the vocabulary gives a style-less `text` the
+    /// theme's `color-text` and default font through [`Self::apply_style`]
+    /// and re-applies them on a theme swap
+    /// (`runtime_shared::text_defaults`).
+    fn keeps_own_text_defaults(&self) -> bool {
+        false
+    }
+
     /// `true` when this backend applies the OS text size in its own
     /// rendering (web lowers text sizes to CSS `rem`, which the browser
     /// scales), so the vocabulary hands it styles at their designed size.

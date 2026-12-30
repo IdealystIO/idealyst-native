@@ -25,8 +25,8 @@ pub(crate) fn apply_text_style(
 ) {
     // Text color — via the transition system so `color: …` animates over
     // `color_transition` (e.g. the theme toggle's text fade) instead of snapping.
-    // A label with no color takes the theme's `color-text`, which `create_text`
-    // seeds and which is NOT `NSColor.labelColor`: that tracks the OS appearance. An
+    // A label with no color takes the theme's `color-text`, which is NOT
+    // `NSColor.labelColor`: that tracks the OS appearance. An
     // editable control's default is written by its `apply_style` arm.
     let color = match &style.color {
         Some(color) => Some(color.resolve()),

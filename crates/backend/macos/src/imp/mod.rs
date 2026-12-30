@@ -1910,11 +1910,10 @@ fn text_area_autosize_height(used_h: f32, line_h: f32, inset_v: f32) -> f32 {
 /// resolve()` against the `color-text` token). Returns the framework light
 /// theme's text color when no theme is installed yet.
 ///
-/// Used by `create_text` to give a raw `text()` node a default color so it
-/// doesn't inherit `NSColor.labelColor` (the OS system label color — WHITE in
-/// dark mode), which would make a light-theme app's text invisible on a
-/// dark-appearance Mac. An EXPLICIT `style.color` set later in `apply_style`
-/// still wins (that path only writes when `style.color.is_some()`).
+/// The colour of a label, styled run or icon whose style names none, never
+/// `NSColor.labelColor` (the OS system label colour, white in dark mode). A
+/// style-less `text` gets `color-text` from the vocabulary's `apply_style`
+/// (`runtime_shared::text_defaults`), not at creation.
 pub(crate) fn theme_text_color() -> Color {
     runtime_shared::Tokenized::Token {
         name: THEME_TEXT_TOKEN,
@@ -3927,17 +3926,6 @@ impl MacosBackend {
         let _: () = unsafe { msg_send![&cell, setWraps: true] };
         let _: () = unsafe { msg_send![&cell, setUsesSingleLineMode: false] };
 
-        // Default the text color to the INSTALLED THEME's `color-text`, not
-        // AppKit's `NSColor.labelColor`. `+labelWithString:` leaves the label on
-        // the system label color, which tracks the OS appearance — WHITE in dark
-        // mode — so a light-theme app would render invisible white text on a
-        // dark-mode Mac. Resolving the `color-text` token here (the same path a
-        // styled `color:` token resolves through) makes a raw `text()` match
-        // web/iOS/Android. An explicit `style.color` wins, and `apply_style`'s text
-        // path comes back to this colour when a style drops it.
-        let theme_color = color_to_nscolor(&theme_text_color());
-        let _: () = unsafe { msg_send![&label, setTextColor: &*theme_color] };
-
         // Install a measure_fn so Taffy queries `cellSizeForBounds:`
         // at compute time and gives the label the right wrap height.
         let view: Retained<NSView> = unsafe {
@@ -4006,7 +3994,7 @@ impl MacosBackend {
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> MacosNode {
         // Reuse the full `create_text` path (label subclass, wrap
-        // config, theme text color, measure_fn — `cellSizeForBounds:`
+        // config, measure_fn — `cellSizeForBounds:`
         // measures the attributed string once it's set), then replace
         // the plain string with the attributed realization. The
         // paragraph style arrives via `apply_style` right after and
@@ -4298,7 +4286,7 @@ impl MacosBackend {
         // forced on) so a BARE `text_input` is never AppKit's dark-in-dark-mode
         // system fill before/without an `apply_style`. Explicit author colors
         // override in `apply_style`'s editable-text-control arm. Mirrors
-        // `create_text`'s `theme_text_color` create-time default.
+        // the vocabulary's themed default for a style-less `text`.
         let bg = color_to_nscolor(&input_background_color(None));
         let _: () = unsafe { msg_send![&field, setDrawsBackground: true] };
         let _: () = unsafe { msg_send![&field, setBackgroundColor: &*bg] };

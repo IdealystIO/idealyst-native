@@ -2181,6 +2181,12 @@ impl caps::StyleOps for WebBackend {
         true
     }
 
+    /// CSS inheritance and the document reset supply an unstyled text's
+    /// colour and font.
+    fn keeps_own_text_defaults(&self) -> bool {
+        true
+    }
+
     fn token_updates_propagate_via_cascade(&self) -> bool {
         WebBackend::token_updates_propagate_via_cascade_impl(self)
     }

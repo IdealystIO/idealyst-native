@@ -1162,6 +1162,14 @@ impl caps::DocumentOps for TerminalBackend {}
 // ---------------------------------------------------------------------------
 
 impl caps::StyleOps for TerminalBackend {
+    /// Unstyled text takes the emulator's foreground, which reads on the
+    /// emulator's background. The theme's `color-text` would not: the
+    /// terminal paints no app background, so a light theme's near-black
+    /// text disappears on a dark terminal.
+    fn keeps_own_text_defaults(&self) -> bool {
+        true
+    }
+
     /// Native inert state for the `disabled` prop — see the inherent
     /// `TerminalBackend::set_disabled`. The trait default is a no-op,
     /// which left a disabled field focusable and editable here.

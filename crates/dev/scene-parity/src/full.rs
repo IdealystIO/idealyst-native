@@ -1519,6 +1519,13 @@ impl caps::DocumentOps for FullRecorder {
 }
 
 impl caps::StyleOps for FullRecorder {
+    /// The frozen op streams carry authored styles only. The themed apply a
+    /// native host gets for a style-less text is pinned by
+    /// `runtime-vocabulary`'s `unstyled_native_text`.
+    fn keeps_own_text_defaults(&self) -> bool {
+        true
+    }
+
     fn apply_style(&mut self, node: &PNode, style: &Rc<StyleRules>) {
         self.apply_style_impl(node, style)
     }

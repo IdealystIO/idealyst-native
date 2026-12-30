@@ -11,6 +11,12 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A `text` with no style takes the theme's colour and font on every native
+  host** (`runtime-vocabulary`, `backend-macos`; #4245). On iOS and Android it
+  kept the toolkit's own label colour (white in dark mode) and the system
+  font. A theme swap re-applies both. A third-party backend gets the new
+  `apply_style` unless it answers `StyleOps::keeps_own_text_defaults`.
+
 - **The Robot bridges and the relay no longer obey web pages**
   (`runtime-shared` patch, `robot-relay` minor; #4248). Any page open in the
   developer's browser could drive a dev app. A `fetch` to a bridge port had
