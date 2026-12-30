@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.9.0 |
+| Version | 0.9.1 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -3081,6 +3081,7 @@ this spec. Each needs a WP or a D item before it is closed.
 | G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stays JSON or ordinary Rust | 0.6.0 |
 | G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Decided by D-55, built by WP-X6; until then the caller passes formatted text | 0.6.0 |
 | G-15 | the static site export has no host op or tool for format 3: `export_site_v3` exists as a library function (`host/src/site.rs`), but the `export_site` protocol op took format 2 only and goes with it (WP-Z) | exporting a format-3 app's pages from the tools | WP-Z survey |
+| G-16 | the stock renderer registers no icon choices (`previews::set_icon_choices`), so an icon given to a native component's icon prop matches none and isn't drawn, with no note. Format 3 never had them: only the format-2 path registered any | `{"icon": …}` on a native component such as `idea_ui::Button`, in the stock preview; the `icon` primitive isn't affected | WP-Z review |
 
 ## 11 Impact
 
@@ -3219,7 +3220,8 @@ runs the existing tests of the crates it touches.
 | G-3 (codegen and lowering half), G-7 (10.4) | done; fixture cases in the format-3 round trip | d20519e84, b687e064f, b8b8e7472 |
 | G-9 (10.4) | done (#3902) | 74a285c28 |
 | WP-Y2 (#3908) | added in 0.3.0; not started | |
-| WP-Z (#4278) | done (added in 0.8.0). Deviations: `ThemeChoice` and `RenderRequest::theme` are removed whole; `export_site_v3`'s loop takes `v3::Route` itself; design-live no longer depends on idea-ui or idea-ui-layout. A stock frame now gives an icon-choice control no choices (`previews::set_icon_choices` lost its caller) | 34f4e345d, e9ddccbbc |
+| WP-Z (#4278) | done (added in 0.8.0); [reviewed](reviews/3868-wp-z.md): rework in WP-R13. Deviations: D-72 to D-75 | 34f4e345d, e9ddccbbc, 9c2311f0a |
+| WP-R13 (#4300) | added in 0.9.1; not started | |
 | WP-V1 (#3942) | done; reviewed ready (added in 0.4.0, D-37) | b1ed158c9, 97296e180 |
 | WP-V2 (#3943) | done, with review fixes and rework (added in 0.4.0, D-38) | be61d8051, c6752a13c, 7c16ef65b, 03e9744bf; 6fdb87ef4, 7be8a9ab7, b9603164f, 0db3a8e76, e1eeeee8a; 85acdf196, e425326a9 |
 | WP-R1 (#3990) | done (added in 0.5.0); signal handles made invariant too (#4067) | db69e2f27, 76ed796d0, 258c2ba94, 7b573f7d9, ae56d4259, 785f4a87d; f4dc6adca |
@@ -3918,6 +3920,39 @@ test: `regression_studio_lists_only_design_dir`, with a
   (`service.rs:1059`), which still offers `theme=probe`.
 - Delete in the order 1, 3, 2, 4, building after each, so a missing
   shared item shows up as a compile error, not a deleted test.
+
+#### WP-R13: rework from the WP-Z review (#4300)
+
+Added in 0.9.1. Finding numbers are [the review's](reviews/3868-wp-z.md).
+It must land before the next design-mcp release.
+
+- **Implements:** D-69, D-74, D-75. Fixes findings 1 to 5.
+- **Owns:** `crates/design/preview/{src/web.rs,package.sh,stage.py}`,
+  `crates/design/mcp/src/{live,browser,lib}.rs`, the doc comment in
+  `crates/design/studio/src/lib.rs`, `CHANGELOG.md`,
+  `.claude/skills/release/SKILL.md`, and the dead links in
+  `docs/proposals/design-mcp.md`. If finding 3 turns out to be the menu
+  dropping a press, stop and report it: that fix is outside this WP.
+- **Depends on:** nothing.
+- **Size:** S.
+- **What:**
+  - Name `idea_ui` and `idea_ui_layout` in `web.rs`, as design-host's
+    `lib.rs` does.
+  - Make packaging fail when `vocabulary.json` lists a component whose
+    preview the renderer's wasm doesn't export, naming it.
+  - Test the live server with an existing `"format": 3` file outside the
+    project; the answer must be the refusal and nothing from the file.
+  - Make the mode test independent of the machine's colour scheme (emulate
+    light), and wait for the mode select to read the picked mode.
+  - Write the CHANGELOG entry: the removed APIs by crate with their major
+    bumps, the `design/`-only file list and the path fix.
+  - Correct finding 5's references.
+- **Done when:** `cargo test -p design-mcp -p design-preview` passes; the
+  new path test fails with the refusal in `snapshot` taken out;
+  `package.sh` succeeds, and fails with the `idea_ui_layout` line taken
+  out; on that package `cargo test -p design-mcp -- --ignored` passes once,
+  including a check that a native `idea_ui_layout` component draws its text
+  and no placeholder.
 
 ### 12.3 Pass 2: declarative signals (separate, after phase 1)
 
@@ -4679,6 +4714,23 @@ The studio design and its questions, 2026-12-29.
   its rewrite.
   - By: the migration coordinator, 2026-12-30; the manager to confirm.
 
+### Decisions from the WP-Z review
+
+Accepted deviations of WP-Z (#4278). By: the WP-Z review, 2026-12-30; the
+manager to confirm.
+
+- **D-72** design-host's `ThemeChoice` and `RenderRequest::theme` are
+  removed whole, not only `Probe`. With `Probe` gone the type had one
+  value, and a format-3 render takes its theme and mode from the request.
+- **D-73** The static export loop (`design_host::site::export_site` and
+  `PageSource`) takes `v3::Route`, not a route type of its own. It has the
+  fields the loop reads and is the only route type left.
+- **D-74** design-live depends on neither idea-ui nor idea-ui-layout. A
+  host that draws native components names their crates itself, as
+  design-host does. The stock renderer must too (WP-R13).
+- **D-75** The live server refuses a path outside `--project` before it
+  opens the file, whatever the file holds.
+
 ## 14 Alternatives considered
 
 - **Keep idea-ui as the base and add primitives beside it**
@@ -4902,3 +4954,6 @@ The studio design and its questions, 2026-12-29.
   each waits for: #4238 and #4239 for all four, WP-Y2 also for Card and
   Avatar, and `Adornment` as data for Tag and Chip. The rest of their
   components are gap rows, and `pop_in` is gone from WP-U2.
+- 0.9.1 (2026-12-30): the [review of WP-Z](reviews/3868-wp-z.md). Added
+  D-72 to D-75, G-16 and WP-R13 (#4300) in 12.2d; 12.0's WP-Z row no
+  longer says the icon gap is new.
