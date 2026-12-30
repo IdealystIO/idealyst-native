@@ -1609,6 +1609,98 @@ fn memo_that_feeds_itself_panics_instead_of_hanging() {
     world.flush();
 }
 
+/// A parent reaction that builds a child reaction while its value is
+/// `Some`, the shape of `if user.is_some() { text { user.unwrap()… } }`.
+/// `build` wraps the child's creation (plain, or `unanchored` as the
+/// scene's builds are). Returns the log and the signal.
+fn parent_with_child(
+    world: &World,
+    build: fn(Box<dyn FnOnce()>),
+) -> (Rc<RefCell<Vec<String>>>, Signal<Option<i32>>) {
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let user = world.enter(|| {
+        let user = signal(Some(1i32));
+        let slot: Rc<RefCell<Option<Owned>>> = Rc::default();
+        let log_p = Rc::clone(&log);
+        effect(move || {
+            let v = user.get();
+            drop(slot.borrow_mut().take());
+            if v.is_some() {
+                let log_c = Rc::clone(&log_p);
+                let ((), owned) = collect_owned(|| {
+                    build(Box::new(move || {
+                        effect(move || {
+                            let v = user.get();
+                            log_c.borrow_mut().push(format!("child sees {v:?}"));
+                        });
+                    }))
+                });
+                *slot.borrow_mut() = Some(owned);
+            }
+            log_p.borrow_mut().push(format!("parent sees {v:?}"));
+        });
+        user
+    });
+    (log, user)
+}
+
+#[test]
+fn regression_child_reaction_never_runs_before_the_parent_that_disposes_it() {
+    let world = World::new();
+    let (log, user) = parent_with_child(&world, |f| f());
+    world.flush();
+    log.borrow_mut().clear();
+    user.set(None);
+    world.flush();
+    assert_eq!(*log.borrow(), vec!["parent sees None".to_string()], "the child ran before its parent");
+}
+
+#[test]
+fn a_child_built_unanchored_still_runs_after_its_parent() {
+    // The scene builds a branch inside `unanchored`, which hides the
+    // running effect: the child must still count as the parent's.
+    let world = World::new();
+    let (log, user) = parent_with_child(&world, unanchored);
+    world.flush();
+    log.borrow_mut().clear();
+    user.set(None);
+    world.flush();
+    assert_eq!(*log.borrow(), vec!["parent sees None".to_string()], "the child ran before its parent");
+}
+
+#[test]
+fn a_kept_child_reaction_runs_after_its_parent_with_the_new_value() {
+    let world = World::new();
+    let (log, user) = parent_with_child(&world, |f| f());
+    world.flush();
+    log.borrow_mut().clear();
+    user.set(Some(2));
+    world.flush();
+    // The parent rebuilt the child, whose creation run is its only run.
+    assert_eq!(*log.borrow(), vec!["child sees Some(2)".to_string(), "parent sees Some(2)".to_string()]);
+}
+
+#[test]
+fn reactions_at_one_depth_keep_their_order() {
+    let world = World::new();
+    let order: Rc<RefCell<Vec<u8>>> = Rc::default();
+    let s = world.enter(|| {
+        let s = signal(0);
+        for id in 0..4u8 {
+            let order = Rc::clone(&order);
+            effect(move || {
+                s.get();
+                order.borrow_mut().push(id);
+            });
+        }
+        s
+    });
+    order.borrow_mut().clear();
+    s.set(1);
+    world.flush();
+    assert_eq!(*order.borrow(), vec![0, 1, 2, 3]);
+}
+
 // ============================================================================
 // Multi-world routing
 // ============================================================================

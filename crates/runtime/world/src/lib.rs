@@ -937,7 +937,10 @@ impl World {
     ///    commit each one's writes as soon as it returns, so the next one
     ///    reads them. Derivations those commits dirty join the queue;
     ///    Reactions collected along the way are HELD;
-    /// 3. then run each held Reaction exactly once;
+    /// 3. then run each held Reaction exactly once, shallowest first: an
+    ///    effect created during another effect's run is one level deeper
+    ///    than its creator, so a driver that switches its branch away frees
+    ///    the branch's effects before they run on the state that closed it;
     /// 4. Reactions may stage → next round.
     ///
     /// A memo's rank comes from creation order: a memo can only read memos

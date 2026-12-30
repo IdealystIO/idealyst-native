@@ -87,6 +87,18 @@ and `memo(s)` never sees the fresh `s` with the old memo
 which a memo first reads a newer memo: it may see that memo's previous
 value, and it runs again once that memo has settled.
 
+Reactions run outermost first. An effect created during another
+effect's run (a branch's bindings, created by the branch's driver, even
+when the scene builds the branch `unanchored`) is one level deeper than
+its creator, and a round runs shallower reactions first, keeping the
+order they were woken in within a level. So when `if user.is_some() {
+text { user.get().unwrap().name } }` sees `user` become `None`, the
+driver switches the branch away and frees its text binding before that
+binding can run and unwrap `None`
+(`regression_child_reaction_never_runs_before_the_parent_that_disposes_it`).
+Memos are the exception: they settle before every reaction, so a memo
+inside a branch still runs once against the state that closes the branch.
+
 The Derivation/Reaction split is what makes the flush glitch-free: a
 reaction only runs after every memo reachable from this round's commits
 has recomputed, so an effect reading both `s` and `memo(|| s.get() * 10)`

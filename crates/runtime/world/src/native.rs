@@ -121,6 +121,12 @@ struct Tls {
     /// measured as the dominant cost of the js-framework-bench
     /// shared-style fan-out (1k effects × 1k entry scans).
     pending_deps: Vec<Vec<(u32, u32)>>,
+    /// `(world, EffectData::depth)` of every running effect, innermost last.
+    /// A new effect is one deeper than the innermost running effect of its
+    /// world. Unlike `effect_stack`, [`unanchored`] leaves this alone: the
+    /// scene builds a branch unanchored inside its driver's run, and the
+    /// branch's effects are still the driver's children.
+    owner_depths: Vec<(WorldId, u32)>,
     /// In-flight ownership collectors (see [`collect_owned`]), innermost
     /// last. Signal/effect creations register into the top collector; with
     /// none active they are world-root-owned.
@@ -214,6 +220,7 @@ impl Tls {
             enter_stack: Vec::new(),
             effect_stack: Vec::new(),
             pending_deps: Vec::new(),
+            owner_depths: Vec::new(),
             collectors: Vec::new(),
             collector_ids: Vec::new(),
             next_collector_id: 1,
@@ -404,6 +411,14 @@ struct EffectData {
     /// Self-identity, for subscriber entries and liveness checks.
     slot: u32,
     gen: u32,
+    /// How many running effects of its world it was created inside: 0 for
+    /// one made outside any effect (an app's setup, a handler), its creator's
+    /// depth + 1 for one a running effect made (a branch's bindings, made by
+    /// the branch's driver). A round runs its Reactions shallowest first, so
+    /// a driver that switches its branch away runs, and frees the branch's
+    /// effects, before any of them can run against state the branch no
+    /// longer handles (`user.unwrap()` once `user` is `None`).
+    depth: u32,
     /// The context frame the effect was created in; every run re-enters
     /// it, so an `inject` in the body (or in a subtree a driver effect
     /// realizes) sees the provisions around the effect's creation, not
@@ -586,7 +601,15 @@ pub(crate) fn create_effect(arena: &Rc<WorldArena>, class: EffectClass, f: Box<d
             effects.push(EffectSlot { gen: 0, data: None });
             (slot, 0)
         };
-        let frame = with_tls(|t| t.ctx_frame.clone());
+        let (frame, depth) = with_tls(|t| {
+            let depth = t
+                .owner_depths
+                .iter()
+                .rev()
+                .find(|&&(world, _)| world == arena.id)
+                .map_or(0, |&(_, depth)| depth + 1);
+            (t.ctx_frame.clone(), depth)
+        });
         let derivation = match class {
             EffectClass::Derivation => {
                 let rank = arena.next_rank.get();
@@ -604,6 +627,7 @@ pub(crate) fn create_effect(arena: &Rc<WorldArena>, class: EffectClass, f: Box<d
         let data = Rc::new(EffectData {
             slot,
             gen,
+            depth,
             frame,
             f: RefCell::new(Some(f)),
             queued: Cell::new(false),
@@ -1368,6 +1392,7 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
         t.enter_stack.push(arena.id);
         t.effect_stack.push((arena.id, data.slot, data.gen));
         t.pending_deps.push(Vec::new());
+        t.owner_depths.push((arena.id, data.depth));
         (
             std::mem::replace(&mut t.untrack_depth, 0),
             std::mem::replace(&mut t.ctx_frame, data.frame.clone()),
@@ -1393,6 +1418,7 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
                 t.enter_stack.pop();
                 t.effect_stack.pop();
                 t.pending_deps.pop();
+                t.owner_depths.pop();
                 t.untrack_depth = saved;
                 t.ctx_frame = frame;
             });
@@ -1420,6 +1446,7 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
     let new_deps = with_tls(|t| {
         t.enter_stack.pop();
         t.effect_stack.pop();
+        t.owner_depths.pop();
         t.untrack_depth = guard.saved_untrack;
         t.ctx_frame = frame;
         t.pending_deps.pop().expect("pending frame pushed above")
@@ -1773,9 +1800,14 @@ fn flush_arena(arena: &Rc<WorldArena>) {
             return; // settled: nothing staged, nothing to run
         }
         // Every derivation has settled: run each held Reaction exactly once
-        // against the fully consistent snapshot. Their writes stage for the
-        // next round.
-        for r in std::mem::take(&mut queues.reactions) {
+        // against the fully consistent snapshot, shallowest first (see
+        // `EffectData::depth`), in the order found within one depth. Their
+        // writes stage for the next round.
+        let mut reactions = std::mem::take(&mut queues.reactions);
+        if reactions.windows(2).any(|pair| pair[0].depth > pair[1].depth) {
+            reactions.sort_by_key(|r| r.depth); // stable
+        }
+        for r in reactions {
             r.queued.set(false);
             if effect_is_live(arena, &r) {
                 run_effect(arena, &r);

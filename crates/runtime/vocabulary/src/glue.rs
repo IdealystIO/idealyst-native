@@ -3680,9 +3680,12 @@ impl<T: Clone + 'static> __Follow<Option<T>> {
         vec![dyn_keyed(
             move || some().is_some(),
             move |_| {
-                // Effects in the arm can run before the switch away from it
-                // in the flush that makes the value `None`: they see the
-                // last value, not a panic.
+                // Once the value is `None`, the arm's effects never run
+                // again: a round runs this driver, which frees the arm,
+                // before the effects it built. A memo in the arm still can
+                // (memos settle before any effect), and so can a callback
+                // that outlives the arm: they see the last value, not a
+                // panic.
                 let handle = untrack(|| read()).map(|first| {
                     let read = Rc::clone(&read);
                     let last = std::cell::RefCell::new(first);

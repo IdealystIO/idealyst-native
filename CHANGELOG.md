@@ -8253,6 +8253,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A branch's bindings no longer run on the state that closes the branch**
+  (`runtime-world`; #4254). In `if user.get().is_some() { text {
+  user.get().unwrap().name } }`, setting `user` to `None` ran the text binding
+  before the branch's driver could switch it away, and the `unwrap` panicked.
+  A round ran its effects in the order their signal woke them, and a binding
+  that a driver builds subscribes before the driver does. Effects now run
+  outermost first: one created during another effect's run, a branch's
+  bindings included even when the scene builds the branch `unanchored`, runs
+  after its creator. Unrelated effects keep the order they were woken in. A
+  `memo` inside a branch still runs once on the closing state, since memos
+  settle before every effect (#4310).
+
 - **A memo no longer sees one input fresh and another stale, and a long
   memo chain no longer panics as a cycle** (`runtime-world`; #4253). A flush
   ran every dirty memo against the same snapshot, so a memo reading a signal
