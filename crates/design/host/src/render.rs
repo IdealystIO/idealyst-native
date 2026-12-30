@@ -209,7 +209,7 @@ pub(crate) fn runtime_value(v: &design_model::ControlValue) -> ControlValue {
 /// Exclude collapsed panes from outlines. SplitView keeps both regions
 /// mounted, with a transparent, clipped frame on the hidden one.
 pub fn rendered_text(html: &str, css: &str) -> String {
-    let styles = crate::probe::resolve(html, css);
+    let styles = crate::css::resolve(html, css);
     let mut styles = styles.iter();
     let mut hidden = 0usize;
     let mut out = String::new();

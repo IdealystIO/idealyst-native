@@ -30,6 +30,7 @@ pub mod check;
 pub mod lower;
 pub mod migrate;
 pub mod model;
+mod names;
 pub mod ops;
 pub mod scaffold;
 pub mod spell;
@@ -39,7 +40,8 @@ pub mod value;
 pub mod vocab;
 
 pub use check::{check, has_errors, outside_kit, Diagnostic, Severity};
-pub use model::{snake_case, Action, Derived, HandlerDecl, Model, ModelKind, Node, NodeKind, StateDecl, FORMAT};
+pub use names::snake_case;
+pub use model::{Action, Derived, HandlerDecl, Model, ModelKind, Node, NodeKind, StateDecl, FORMAT};
 pub use ops::{apply, op_example, op_parse_error, Op};
 pub use scaffold::{scaffold, Layout};
 pub use value::Value;

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::names::snake_case;
 use crate::value::Value;
 use crate::vocab::Tier;
 
@@ -368,20 +369,4 @@ impl Model {
         }
         (2..).map(|i| format!("{base}-{i}")).find(|c| !used.contains(&c.as_str())).expect("an unused id")
     }
-}
-
-/// `SettingsScreen` → `settings_screen`.
-pub fn snake_case(name: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_uppercase() {
-            if i > 0 {
-                out.push('_');
-            }
-            out.extend(c.to_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
