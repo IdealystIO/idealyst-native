@@ -8,7 +8,7 @@ use icons_lucide::{MENU, PANEL_LEFT_CLOSE, PANEL_LEFT_OPEN};
 use idea_theme::extensible::with_idea_theme;
 use idea_ui::{
     tone, typography_kind, variant, ElementSide, Icon, IconButton, ListItemActive, ListItemInteractive, ListItemStyles,
-    Tag, TagSize, TagVariant, ToneRef, Tooltip, Typography,
+    SurfaceColor, Tag, TagSize, TagVariant, ToneRef, Tooltip, Typography,
 };
 use idea_ui_nav::{AppShell, SIDEBAR_SLIDE_MS};
 use runtime_core::{
@@ -222,6 +222,10 @@ impl Default for AppFrameProps {
 /// for the screen to be raised above, and a phone has no room to spend
 /// on a margin.
 ///
+/// The sidebar's colour covers its whole panel in both looks, under the
+/// status bar and the home indicator too; only its content is inset from
+/// them. Add no safe-area spacer to `sidebar`.
+///
 /// The frame does not avoid the soft keyboard: the app viewport never
 /// shrinks for it, and only a `keyboard_avoiding_view` moves out of its
 /// way. On a phone, wrap the frame in one so a field near the bottom of a
@@ -282,6 +286,17 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
         derived(move || match surface.get() {
             FrameSurface::Flat => FrameSidebarSurface::Flat,
             FrameSurface::Raised => FrameSidebarSurface::Raised,
+        })
+    };
+    // The shell paints the panel edge to edge, safe areas included;
+    // `FrameSidebar` fills only the inset seat inside them. Both take the
+    // look's colour, or the drawer shows bands under the status bar and
+    // over the home indicator.
+    let panel_background = {
+        let surface = surface.clone();
+        Reactive::derive(move || match surface.get() {
+            FrameSurface::Flat => SurfaceColor::Surface,
+            FrameSurface::Raised => SurfaceColor::Background,
         })
     };
     // One sheet per look for the content rather than a variant: a
@@ -346,6 +361,7 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
                 pin_at = PIN_AT,
                 width = width,
                 resizing = dragging,
+                panel_background = panel_background,
                 sheet_width = Some(sheet_width),
             ) {
                 view(style = content_style) { screen }
@@ -807,10 +823,11 @@ stylesheet! {
 }
 
 stylesheet! {
-    // Fills the shell's panel and paints over it, so the sidebar takes
-    // the frame's look at both of its seats. Flat: the screen's surface
-    // and a rule. Raised: the ground, and no rule, since the card's own
-    // edge parts them.
+    // Fills the shell's panel seat and paints over it, so the sidebar
+    // takes the frame's look at both of its seats. Flat: the screen's
+    // surface and a rule. Raised: the ground, and no rule, since the
+    // card's own edge parts them. The seat is inset from the safe areas,
+    // so `panel_background` must name the same colour as each arm here.
     FrameSidebar<idea_ui::IdeaThemeRef> {
         base(_t) {
             flex_direction: FlexDirection::Column,

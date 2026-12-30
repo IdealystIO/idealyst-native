@@ -773,6 +773,9 @@ Content runs under the bottom safe area (the home indicator on an iPhone)
 and comes to rest clear of it.
 
 - `Page` takes the top and side safe areas. Take none yourself.
+- `AppFrame`'s sidebar takes its own. Its colour runs under the status bar
+  and the home indicator, in the drawer and pinned, and only its content is
+  inset. Add no spacer to `sidebar`.
 - A `Content` page pads the end of its own scroller. Nothing to do.
 - In a `Table` or `Blank` page, your scroller reaches the screen's bottom
   edge. Put `BottomInset()` last inside it.

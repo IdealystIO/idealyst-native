@@ -87,7 +87,24 @@ pub fn find(h: &host_mock::Harness, node: u32, prefix: &str) -> Option<u32> {
 /// Mount `build`'s tree (idea's light theme installed) and lay it out in a
 /// `pane_width` × `pane_height` pane.
 pub fn lay_out(pane_width: f32, pane_height: f32, build: impl FnOnce() -> Element) -> Laid {
+    lay_out_inset(pane_width, pane_height, (0.0, 0.0), build)
+}
+
+/// [`lay_out`] on a screen with a `(top, bottom)` safe area: every node
+/// that takes the safe area is padded by it, as a native backend pads it.
+/// The mock host doesn't record which sides a node asked for, so use it
+/// only for a tree whose safe-area nodes take both.
+pub fn lay_out_inset(
+    pane_width: f32,
+    pane_height: f32,
+    inset: (f32, f32),
+    build: impl FnOnce() -> Element,
+) -> Laid {
     let h = host_mock::Harness::new();
+    if inset != (0.0, 0.0) {
+        // The mock logs safe-area calls only when recording everything.
+        h.record_all();
+    }
     let styles: Rc<RefCell<HashMap<u32, StyleRules>>> = Rc::default();
     {
         let styles = styles.clone();
@@ -158,6 +175,23 @@ pub fn lay_out(pane_width: f32, pane_height: f32, build: impl FnOnce() -> Elemen
         ln
     }
     let root_ln = mirror(&h, &styles.borrow(), &mut layout, &mut ids, &mut parent, root);
+    if inset != (0.0, 0.0) {
+        let insetted: Vec<u32> = ids
+            .keys()
+            .copied()
+            .filter(|n| h.ops().iter().any(|op| *op == format!("apply_safe_area_padding n{n}")))
+            .collect();
+        assert!(!insetted.is_empty(), "no node takes the safe area:\n{}", h.tree(root));
+        for n in insetted {
+            let mut rules = styles.borrow().get(&n).cloned().unwrap_or_default();
+            rules.padding_top = Some(Tokenized::Literal(Length::Px(inset.0)));
+            rules.padding_bottom = Some(Tokenized::Literal(Length::Px(inset.1)));
+            if rules.min_width.is_none() {
+                rules.min_width = Some(Tokenized::Literal(Length::Auto));
+            }
+            layout.set_style(ids[&n], &rules);
+        }
+    }
     layout.compute(root_ln, pane_width, pane_height);
 
     let local: HashMap<u32, Frame> = ids.iter().map(|(n, ln)| (*n, layout.frame_of(*ln))).collect();

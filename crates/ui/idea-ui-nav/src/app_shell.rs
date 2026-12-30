@@ -35,6 +35,11 @@
 //! home indicator while its background runs under them. Don't add a
 //! sidebar spacer for the status bar.
 //!
+//! The panel paints that background edge to edge, in `panel_background`
+//! (default [`SurfaceColor::Surface`]). A sidebar with its own colour names
+//! it there: a fill on the sidebar content stops at the safe area, and the
+//! panel's shows above and below it.
+//!
 //! The author's hamburger (in a header inside `children`) toggles `is_open`
 //! and hides itself when [`sidebar_pinned`] reports true; sidebar links close
 //! the drawer only when unpinned (`if !sidebar_pinned(pin_at) { is_open.set(false) }`).
@@ -126,6 +131,11 @@ pub struct AppShellProps {
     /// it at once. Otherwise a change eases over [`SIDEBAR_SLIDE_MS`], which
     /// under a pointer would trail it. Nothing reads it for a static width.
     pub resizing: bool,
+    /// The colour of the whole panel, safe areas included. Default
+    /// [`SurfaceColor::Surface`]. Give the sidebar's colour here rather
+    /// than on the sidebar's content, which is inset from the status bar
+    /// and the home indicator. A signal or `rx!` repaints in place.
+    pub panel_background: SurfaceColor,
     /// With a live `width`, the width the shell's sheets are built for.
     /// Default: `width`'s value at build. Pass a constant when that value is
     /// the reader's (a saved width): under `--premint-only` a sheet for a
@@ -147,6 +157,7 @@ impl Default for AppShellProps {
             pin_at: Reactive::Static(Breakpoint::Lg),
             width: Reactive::Static(280.0),
             resizing: Reactive::Static(false),
+            panel_background: Reactive::Static(SurfaceColor::Surface),
             sheet_width: None,
             children: Vec::new(),
         }
@@ -171,6 +182,7 @@ pub fn AppShell(props: AppShellProps) -> Element {
         _ => width_prop.get(),
     };
     let resizing = props.resizing;
+    let panel_background = props.panel_background;
     // Under a drag every geometry transition is zeroed, inline, so the
     // edge stays under the pointer.
     let at_once = || Some(Transition::new(0, Easing::Linear));
@@ -481,7 +493,7 @@ pub fn AppShell(props: AppShellProps) -> Element {
         }
         ui! {
             view(style = panel_style) {
-                Surface(background = SurfaceColor::Surface, grow = 1.0) {
+                Surface(background = panel_background, grow = 1.0) {
                     view(style = seat_style, safe_area = PANEL_SAFE_AREA) {
                         children
                     }
