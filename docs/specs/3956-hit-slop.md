@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built, waiting for review and for T-14 and T-16 |
-| Version | 0.3.0 |
+| Status | [Reviewed](reviews/3956-hit-slop.md) as ready, waiting for T-14 and T-16 |
+| Version | 0.3.1 |
 | Author | Hit slop coordinator session (Opus), 2026-12-30 |
 | LumiTask | [#3956](https://lumitask.app/lumi/idealyst/t/3956); later backends [#4298](https://lumitask.app/lumi/idealyst/t/4298) |
 | Design | None needed: nothing is drawn |
@@ -279,12 +279,16 @@ Others:
   a pressable, press-down pressable, `<button>`, link and field. Each
   fires exactly once, `data-iy-pressed` comes and goes, and the app-level
   pointer source reports one `Down`. BR-9, BR-12.
+  Real mouse and touch input, with the real Checkbox and Radio, in
+  `hit_slop_input_tests.rs`.
 - **T-12** Web: `scrollWidth` and `scrollHeight` don't change. BR-1.
 - **T-13** iOS, unit: the press-owner decision from plain facts.
 - **T-14** iOS, simulator, only on Nicho's go: UC-1 to UC-6, a UIKit
   `button` and a toggle firing from slop.
 - **T-15** Android, unit: px and dp conversion, press-owner decision, and
   pointer shifts over a two-finger gesture.
+  `tests/hit-slop/run-host.sh` runs the Kotlin over Android's own
+  `MotionEvent` and dispatch where Android Studio is installed.
 - **T-16** Android, emulator, only on Nicho's go: UC-1 to UC-7.
 - **T-17** idea-ui: the four slots in API-6 carry `min_hit_size` 44 below
   the release and 0 above, and none of them has a `min_width` or
@@ -506,3 +510,4 @@ everything against this spec and asks Nicho before T-14 and T-16.
   properties, not the shared reset (WP-2).
 - 0.3.0 2026-12-30: WP-1 to WP-5 built. API-5: how a moving finger maps on
   Android.
+- 0.3.1 2026-12-30: reviewed. T-11 and T-15 name the tests the review added.
