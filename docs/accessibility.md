@@ -432,8 +432,8 @@ A stack route drawn over the screen beneath (see "Presented screens" in
 navigator saves the focused element before a surface opens and gives it back
 when the surface closes, and does the same around a breakpoint crossing that
 moves a live screen. Focus stays where it is when the saved element is gone
-or the user has focused something else. A container that only holds focus to
-trap it doesn't count.
+or the user has focused something else. What only holds focus to trap it, or
+to hear the app's keys, doesn't count.
 
 | Backend | Saved and restored | Text selection | Focus trap of a modal portal |
 | --- | --- | --- | --- |

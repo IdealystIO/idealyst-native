@@ -153,7 +153,7 @@ declare_class!(
     unsafe impl ClassType for IdealystKeyResponder {
         type Super = UIView;
         type Mutability = mutability::MainThreadOnly;
-        const NAME: &'static str = "IdealystKeyResponder";
+        const NAME: &'static str = crate::key_input_policy::KEY_RESPONDER_CLASS;
     }
 
     impl DeclaredClass for IdealystKeyResponder {
@@ -278,7 +278,7 @@ declare_class!(
     unsafe impl ClassType for IdealystEscapeResponder {
         type Super = UIView;
         type Mutability = mutability::MainThreadOnly;
-        const NAME: &'static str = "IdealystEscapeResponder";
+        const NAME: &'static str = crate::key_input_policy::ESCAPE_RESPONDER_CLASS;
     }
 
     impl DeclaredClass for IdealystEscapeResponder {

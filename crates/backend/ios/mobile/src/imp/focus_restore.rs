@@ -53,11 +53,16 @@ fn save(host: Option<&UIView>) -> Option<Box<dyn Any>> {
 }
 
 /// Whether the user moved on: a view other than the saved one is first
-/// responder.
+/// responder, and not one of the backend's own that only hears keys
+/// (`key_input_policy::user_moved_on`).
 fn moved_on(view: &UIView) -> bool {
-    window_of(view)
-        .and_then(|window| first_responder(&window))
-        .is_some_and(|other| !std::ptr::eq(&*other, view))
+    let holder = window_of(view).and_then(|window| first_responder(&window));
+    let is_saved = holder.as_ref().is_some_and(|holder| std::ptr::eq(&**holder, view));
+    let class = holder.as_ref().map(|holder| {
+        let object: &AnyObject = holder;
+        object.class().name()
+    });
+    crate::key_input_policy::user_moved_on(class, is_saved)
 }
 
 fn restore(saved: Box<dyn Any>) -> bool {

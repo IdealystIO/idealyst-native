@@ -10,6 +10,27 @@ use std::collections::HashSet;
 
 use runtime_shared::primitives::key::{AppKeyEvent, KeyPhase};
 
+/// ObjC class of the app key listeners' responder (`imp/keyboard.rs`).
+pub(crate) const KEY_RESPONDER_CLASS: &str = "IdealystKeyResponder";
+/// ObjC class of the overlays' Escape responder (`imp/keyboard.rs`).
+pub(crate) const ESCAPE_RESPONDER_CLASS: &str = "IdealystEscapeResponder";
+
+/// Whether the user has moved focus since it was saved, from the class of the
+/// view that is first responder now (`None`: none is) and whether it is the
+/// saved one.
+///
+/// The two responders above are first responder only so that hardware keys
+/// reach the app, and take it on their own: an open surface listens for
+/// Escape, so the key responder becomes first responder the moment a surface
+/// opens. Focus goes back past them.
+pub(crate) fn user_moved_on(holder: Option<&str>, holder_is_saved: bool) -> bool {
+    match holder {
+        None => false,
+        Some(KEY_RESPONDER_CLASS | ESCAPE_RESPONDER_CLASS) => false,
+        Some(_) => !holder_is_saved,
+    }
+}
+
 // `UIKeyModifierFlags` bits.
 pub(crate) const FLAG_SHIFT: isize = 1 << 17;
 pub(crate) const FLAG_CONTROL: isize = 1 << 18;
@@ -318,6 +339,20 @@ mod tests {
         assert_eq!((keypad_enter.key.as_str(), keypad_enter.code.as_str()), ("Enter", "NumpadEnter"));
         let modded = translate(KeyPhase::Down, 0x06, FLAG_COMMAND | FLAG_ALTERNATE, Some("c"));
         assert!(modded.meta && modded.alt && !modded.ctrl && !modded.shift);
+    }
+
+    /// LumiTask #4328: rotating from push back to a drawer or an inline
+    /// region opens a surface, whose Escape listener makes the key responder
+    /// first responder while the detail's field is between outlets. That
+    /// counted as the user moving on, so the field never got focus back.
+    #[test]
+    fn regression_4328_the_key_responder_does_not_keep_focus_from_a_moved_field() {
+        assert!(!user_moved_on(Some(KEY_RESPONDER_CLASS), false));
+        assert!(!user_moved_on(Some(ESCAPE_RESPONDER_CLASS), false));
+        assert!(!user_moved_on(None, false));
+        assert!(!user_moved_on(Some("IdealystTextField"), true), "it has focus already");
+        assert!(user_moved_on(Some("IdealystTextField"), false), "another field is the user's choice");
+        assert!(user_moved_on(Some("IdealystTouchView"), false), "so is a focusable view");
     }
 
     /// A swallowed `began` swallows its `ended`; a forwarded one forwards its

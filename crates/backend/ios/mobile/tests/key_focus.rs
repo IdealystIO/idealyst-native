@@ -18,6 +18,11 @@
 //! simulator); the test checks who holds first responder, the command it
 //! offers, and runs its action.
 //!
+//! REGRESSION (LumiTask #4328): a field that moves to a new parent while an
+//! app key listener is installed gets its focus back. The key responder
+//! takes first responder when it is installed, and that counted as the user
+//! having moved on.
+//!
 //! `harness = false`: UIKit is main-thread only. Build for the simulator
 //! and run the binary there:
 //!
@@ -48,8 +53,9 @@ mod imp {
     use objc2_ui_kit::{UIView, UIWindow};
     use runtime_scene::Host;
     use runtime_shared::accessibility::AccessibilityProps;
+    use runtime_shared::primitives::key::{KeyOutcome, KeyboardSink};
     use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
-    use runtime_vocabulary::caps::{IntrospectionOps, PortalOps, TextInputOps, ViewOps};
+    use runtime_vocabulary::caps::{AppEnvOps, IntrospectionOps, PortalOps, TextInputOps, ViewOps};
     use runtime_vocabulary::escape_dismiss;
 
     #[link(name = "UIKit", kind = "framework")]
@@ -215,11 +221,47 @@ mod imp {
         println!("key_focus: escape responder ok");
     }
 
+    /// LumiTask #4328 (the module docs): what a crossing from the pushed
+    /// form to a surface does to the detail's field.
+    fn regression_4328_a_moved_field_gets_focus_back_past_the_key_responder(mtm: MainThreadMarker) {
+        let mut backend = IosBackend::new(mtm);
+        let (window, host) = host(mtm, &mut backend);
+        let field = input(&mut backend);
+        let other = input(&mut backend);
+        place(&host, &field, 0.0);
+        place(&host, &other, 1.0);
+        let focus = |node: &IosNode| -> bool { unsafe { msg_send![node.as_view(), becomeFirstResponder] } };
+        assert!(focus(&field));
+        spin_runloop();
+
+        // The field leaves its outlet, the surface opens and listens for
+        // Escape, then the field is in its new outlet.
+        let saved = backend.save_focus().expect("the field has focus");
+        unsafe { field.as_view().removeFromSuperview() };
+        backend.set_keyboard_sink(Some(KeyboardSink::new(|_| KeyOutcome::Default, || {})));
+        let holder = first_responder_in(&window).expect("the key responder took first responder");
+        assert!(!std::ptr::eq(&*holder, field.as_view()));
+        place(&host, &field, 2.0);
+        assert!(backend.restore_focus(saved), "the key responder is nobody's choice of focus");
+        spin_runloop();
+        assert_eq!(backend.is_focused(&field), Some(true));
+
+        // A field the user went to meanwhile keeps focus.
+        let saved = backend.save_focus().expect("the field has focus");
+        assert!(focus(&other));
+        assert!(!backend.restore_focus(saved));
+        spin_runloop();
+        assert_eq!(backend.is_focused(&other), Some(true));
+        backend.set_keyboard_sink(None);
+        println!("key_focus: focus restore ok");
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         regression_tab_moves_between_the_window_text_inputs(mtm);
         regression_escape_reaches_an_open_overlay_with_nothing_focused(mtm);
-        println!("key_focus: 2 passed");
+        regression_4328_a_moved_field_gets_focus_back_past_the_key_responder(mtm);
+        println!("key_focus: 3 passed");
     }
 }

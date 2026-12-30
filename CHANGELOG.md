@@ -8408,6 +8408,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **On iOS a field keeps focus when rotating back to the wide form**
+  (`backend-ios-mobile` patch; #4328). Opening the drawer or region took
+  first responder for its Escape listener, and that passed for the user
+  having focused something else.
+
 - **On iOS and Android the screen reader reaches what a labelled `Region`
   holds** (`runtime-shared` and `backend-ios-mobile` patch; #4329). The label
   made the region one element, so an inline detail's fields and buttons were
