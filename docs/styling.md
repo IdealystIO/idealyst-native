@@ -967,8 +967,7 @@ The decision is `runtime_shared::touch::hit_slop::resolve`, over a
 backend's view tree (`HitSlopTree`), with `HitSlop::of(&rules)` reading the
 style; it is pure Rust, so every backend decides the same way.
 
-**Per backend.** Web and iOS act on the fields; Android doesn't yet, and
-ignores them, so a press there lands on the box as before. macOS and the GPU,
+**Per backend.** Web, iOS and Android act on the fields. macOS and the GPU,
 CPU, Windows and Linux backends come later (LumiTask #4298), and `roku`,
 `terminal` and email have no touch.
 
@@ -1004,6 +1003,29 @@ recognizer. Only a press event uses slop: hover, pointer-region and nil
 events see the box, and so does a secondary click. A popover's slop ends at
 its content's frame, as the container answers touches only there.
 
+On Android the activity window's callback sees every touch before the
+views. On a primary pointer's down (a finger, a pen or the primary mouse
+button; hover, wheel and `ACTION_BUTTON_PRESS` never use slop) it asks Rust
+for the decision once, and not at all while no view asks for slop. A press
+that goes to a control through its slop has that pointer's coordinates moved
+into the control's box for the rest of the gesture, until the pointer's up
+or the gesture's cancel, so Android's own dispatch, pressed state, focus,
+long press and an ancestor scroller's interception run as for a press on the
+box. A second finger resolves on its own down. The press completes only if
+the finger lifts within the tap area: inside it the moved position stays
+within the box, outside it the position lies past the box and Android's touch
+slop, so the press ends. `apply_style` resolves the numbers and hands them
+to Kotlin, which keeps them weakly by view; the view tree is read when the
+press begins, in the order `ViewGroup` offers the touch to its children
+(highest `View.z` first, through each child's matrix and the parent's
+scroll, skipping views that aren't visible). An owner is a clickable or
+long-clickable view (a disabled one still takes the press), an `EditText` or
+a view with `on_touch`; a `SeekBar` is an owner that gets no slop. A view
+clips its descendants' slop with `clipToOutline` or by being a scroller.
+`on_touch` handlers and `RustPressDownLayout` hear the finger's own position.
+Android doesn't implement `pointer_events` elsewhere; the slop walk alone
+reads it, so an always-mounted `None` overlay doesn't count as a layer.
+
 Known limits on web:
 
 - A drag handle pressed in its slop by a finger, inside a scroller, can't
@@ -1014,6 +1036,18 @@ Known limits on web:
   caret where the finger is.
 - A browser without `@property` (Safari before 16.4, Firefox before 128)
   uses boxes only.
+
+Known limits on Android:
+
+- A cover that takes no presses, in the same layer, lets a press through to
+  the control under it. That is true of the control's own box today, so slop
+  there does the same.
+- A press the activity window never sees (a system dialog, the screen
+  recorder's private layer window) uses boxes only.
+- A view that is only focusable, with no click handler or `on_touch`, owns no
+  press and gets no slop.
+- Text with links (`RustLabel`, selectable text) finds a link at the box
+  position the press was moved to, not where the finger is.
 
 ### `z_index` — sibling stacking
 

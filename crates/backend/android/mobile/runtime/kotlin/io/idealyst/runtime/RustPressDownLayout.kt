@@ -91,10 +91,19 @@ class RustPressDownLayout(context: Context) : FrameLayout(context) {
      */
     private fun reportHeld(event: MotionEvent, phase: Int) {
         getLocationOnScreen(screenLoc)
-        nativeHeldPress(phase, screenLoc[0] + event.x, screenLoc[1] + event.y)
+        var x = event.x
+        var y = event.y
+        // A press that went through hit slop reaches this view as one on its
+        // box; report where the finger is.
+        if (RustHitSlop.localDelta(this, event.getPointerId(0), shiftBack)) {
+            x += shiftBack[0]
+            y += shiftBack[1]
+        }
+        nativeHeldPress(phase, screenLoc[0] + x, screenLoc[1] + y)
     }
 
     private val screenLoc = IntArray(2)
+    private val shiftBack = FloatArray(2)
 
     private external fun nativeHeldPress(phase: Int, screenXPx: Float, screenYPx: Float)
 

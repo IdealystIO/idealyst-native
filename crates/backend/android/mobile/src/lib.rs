@@ -104,6 +104,13 @@ mod selectable_link_source_tests;
 /// half lives in `imp/style.rs`.
 mod transform_transition_policy;
 
+/// Hit slop: which events use it, which views take a press, the walk of the
+/// view tree `RustHitSlop.kt` reports, the registry, and the remap of a slop
+/// press. Un-gated like `sticky_compute` so the tests run on the host; the
+/// JNI half is `imp/hit_slop.rs`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod hit_slop_policy;
+
 /// The packed `TouchResponse` bits `RustTouchListener.kt` reads (consumed,
 /// claim, observe). Un-gated like `sticky_compute` so its test runs on the
 /// host; the JNI export lives in `imp/jni_exports.rs`.

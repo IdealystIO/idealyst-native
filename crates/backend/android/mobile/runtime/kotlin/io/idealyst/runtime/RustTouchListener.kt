@@ -48,6 +48,7 @@ class RustTouchListener(private val nativePtr: Long) : View.OnTouchListener {
     }
 
     private val screenLoc = IntArray(2)
+    private val shiftBack = FloatArray(2)
 
     override fun onTouch(v: View, event: MotionEvent): Boolean {
         // Snapshot the view's screen position once per MotionEvent so
@@ -72,26 +73,26 @@ class RustTouchListener(private val nativePtr: Long) : View.OnTouchListener {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = event.actionIndex
-                val resp = dispatch(event, idx, PHASE_BEGAN, screenX, screenY, density, timestampNs)
+                val resp = dispatch(v, event, idx, PHASE_BEGAN, screenX, screenY, density, timestampNs)
                 if (resp and RESP_CONSUMED != 0) anyConsumed = true
                 if (resp and RESP_CLAIM != 0) anyClaim = true
                 if (resp and RESP_OBSERVE != 0) RustTouchObservers.add(event.getPointerId(idx), v, this)
             }
             MotionEvent.ACTION_MOVE -> {
                 for (i in 0 until event.pointerCount) {
-                    val resp = dispatch(event, i, PHASE_MOVED, screenX, screenY, density, timestampNs)
+                    val resp = dispatch(v, event, i, PHASE_MOVED, screenX, screenY, density, timestampNs)
                     if (resp and RESP_CONSUMED != 0) anyConsumed = true
                     if (resp and RESP_CLAIM != 0) anyClaim = true
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val idx = event.actionIndex
-                val resp = dispatch(event, idx, PHASE_ENDED, screenX, screenY, density, timestampNs)
+                val resp = dispatch(v, event, idx, PHASE_ENDED, screenX, screenY, density, timestampNs)
                 if (resp and RESP_CONSUMED != 0) anyConsumed = true
             }
             MotionEvent.ACTION_CANCEL -> {
                 for (i in 0 until event.pointerCount) {
-                    val resp = dispatch(event, i, PHASE_CANCELLED, screenX, screenY, density, timestampNs)
+                    val resp = dispatch(v, event, i, PHASE_CANCELLED, screenX, screenY, density, timestampNs)
                     if (resp and RESP_CONSUMED != 0) anyConsumed = true
                 }
             }
@@ -109,6 +110,7 @@ class RustTouchListener(private val nativePtr: Long) : View.OnTouchListener {
     }
 
     private fun dispatch(
+        view: View,
         event: MotionEvent,
         pointerIndex: Int,
         phase: Int,
@@ -117,11 +119,19 @@ class RustTouchListener(private val nativePtr: Long) : View.OnTouchListener {
         density: Float,
         timestampNs: Long,
     ): Int {
-        val id = event.getPointerId(pointerIndex).toLong()
+        val pointerId = event.getPointerId(pointerIndex)
+        // A press that went through hit slop reaches the view as one on its
+        // box; the app hears where the finger is, so take the shift off.
+        var px = event.getX(pointerIndex)
+        var py = event.getY(pointerIndex)
+        if (RustHitSlop.localDelta(view, pointerId, shiftBack)) {
+            px += shiftBack[0]
+            py += shiftBack[1]
+        }
         // px → dp (screenX/screenY are already dp).
-        val x = event.getX(pointerIndex) / density
-        val y = event.getY(pointerIndex) / density
-        return invoke(id, phase, x, y, x + screenX, y + screenY, timestampNs, event.getPressure(pointerIndex))
+        val x = px / density
+        val y = py / density
+        return invoke(pointerId.toLong(), phase, x, y, x + screenX, y + screenY, timestampNs, event.getPressure(pointerIndex))
     }
 
     /** One touch to the Rust handler, coordinates already in dp. Also how

@@ -20,7 +20,7 @@ use super::callbacks::{
     PointerSinkCallback,
     SelectionCallback, SliderChangeCallback, StateCallback, TextChangeCallback, ToggleChangeCallback, TouchCallback,
 };
-use jni::objects::{JObject, JValue};
+use jni::objects::{JClass, JObject, JValue};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;
 
@@ -782,6 +782,28 @@ pub extern "system" fn Java_io_idealyst_runtime_RustUserActivity_nativeReport(
     _class: JObject,
 ) {
     run_void_callback("user-activity", crate::newcore::report_user_activity);
+}
+
+/// `RustHitSlop.nativeResolve` (static): where the press that begins at a
+/// window point goes through hit slop. UI thread, once per primary pointer
+/// down while any view asks for slop. A panic aborts like the other
+/// trampolines: nothing here runs author code, so one is a bug to see.
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_runtime_RustHitSlop_nativeResolve<'l>(
+    env: JNIEnv<'l>,
+    class: JClass<'l>,
+    x: jfloat,
+    y: jfloat,
+    density: jfloat,
+    tool_type: jint,
+    button_state: jint,
+) -> jfloatArray {
+    run_returning_callback(
+        "hit-slop",
+        std::panic::AssertUnwindSafe(|| {
+            crate::imp::hit_slop::resolve(env, class, x, y, density, tool_type, button_state)
+        }),
+    )
 }
 
 /// Root-view size-change trampoline — the `RustViewportResizeListener`

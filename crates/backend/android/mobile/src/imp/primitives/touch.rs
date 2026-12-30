@@ -37,6 +37,9 @@ pub(crate) fn install(_b: &AndroidBackend, node: &GlobalRef, handler: runtime_sh
             &[JValue::Object(&listener)],
         )
         .expect("setOnTouchListener call failed");
+        // `RustStateListener` takes the same listener slot, so the slot
+        // can't tell hit slop the view owns its press.
+        crate::imp::hit_slop::mark_touch_owner(env, node.as_obj());
     });
 }
 

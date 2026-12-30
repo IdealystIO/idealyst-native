@@ -43,7 +43,9 @@ import java.lang.ref.WeakReference
  *
  * The wrapper OBSERVES ONLY: every member calls straight through to the
  * original callback and returns its result unchanged; nothing is consumed,
- * delayed or reordered. When [RustGlobalPointerListener] later wraps the
+ * delayed or reordered. The one thing it changes is where a touch lands: a
+ * press that begins in a control's hit slop is handed to the views as a
+ * press on the control ([RustHitSlop], [RustActivityWindowCallback]). When [RustGlobalPointerListener] later wraps the
  * window on top of this one and consumes a mouse event (`PreventDefault`),
  * that event never reaches this wrapper, so the pointer wrapper reports it
  * itself ([onMotion]).
@@ -94,7 +96,17 @@ object RustUserActivity {
  * Pass-through `Window.Callback` installed by [RustUserActivity.install]:
  * reports, then delegates to [base] and returns its answer untouched. Touches
  * also feed [RustKeyboardDismiss] and [RustTouchObservers], which sit here for
- * the same reason.
+ * the same reason, and go through [RustHitSlop] on the way to the views.
+ *
+ * Which position each hears. The report ([RustUserActivity.onMotion]), the
+ * observers and the app-level pointer source ([RustGlobalPointerListener]
+ * wraps this window's callback from above) hear the finger's real position.
+ * The views and [RustKeyboardDismiss] hear the position of a press on the
+ * control's box when the press went through hit slop, so a tap in a text
+ * field's slop doesn't close the keyboard. [RustTouchListener] and
+ * [RustPressDownLayout] take that shift back off before telling the app.
+ * Hover, wheel and `ACTION_BUTTON_PRESS` arrive in
+ * [dispatchGenericMotionEvent] and are never moved.
  */
 internal class RustActivityWindowCallback(
     val base: Window.Callback,
@@ -104,16 +116,26 @@ internal class RustActivityWindowCallback(
     override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
         if (event == null) return base.dispatchTouchEvent(event)
         RustUserActivity.onMotion(event)
-        RustKeyboardDismiss.beforeDispatch(window, event)
-        // Touch observers hear each event before the views; once one has
-        // taken its pointer over, the views hear nothing more of the gesture.
-        if (RustTouchObservers.beforeDispatch(event) { base.dispatchTouchEvent(it) }) {
-            RustKeyboardDismiss.afterDispatch(event)
-            return true
+        // A press that lands in a control's hit slop reaches the views, and
+        // the keyboard-dismiss check, as a press on the control's box;
+        // `routed` is the event with that pointer moved, or `event` itself.
+        // Touch observers hear the real event: they report the finger's own
+        // position. `routed` is recycled in `finish`, exactly once.
+        val routed = RustHitSlop.prepare(window, event)
+        try {
+            RustKeyboardDismiss.beforeDispatch(window, routed)
+            // Touch observers hear each event before the views; once one has
+            // taken its pointer over, the views hear nothing more of the gesture.
+            if (RustTouchObservers.beforeDispatch(event) { base.dispatchTouchEvent(it) }) {
+                RustKeyboardDismiss.afterDispatch(routed)
+                return true
+            }
+            val handled = RustHitSlop.dispatch(routed, base)
+            RustKeyboardDismiss.afterDispatch(routed)
+            return handled
+        } finally {
+            RustHitSlop.finish(event, routed)
         }
-        val handled = base.dispatchTouchEvent(event)
-        RustKeyboardDismiss.afterDispatch(event)
-        return handled
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent?): Boolean {
