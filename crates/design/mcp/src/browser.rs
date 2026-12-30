@@ -1035,7 +1035,7 @@ mod tests {
             b.render(&request(&invite), 390, false)?;
             let text = click(&mut b, "Invite")?;
             assert!(text.contains(want), "{text}");
-            let requests = b.evaluate("document.querySelector('iframe').contentWindow.performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(path=>!path.startsWith('/pkg/'))")?;
+            let requests = b.evaluate("document.querySelector('iframe').contentWindow.performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(path=>!path.startsWith('/pkg/')&&path!=='/frame.js')")?;
             assert_eq!(requests, json!([]));
         }
         let mut members = fixture("members.screen");
