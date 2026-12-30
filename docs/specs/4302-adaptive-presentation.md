@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing |
-| Version | 0.3.2 |
+| Version | 0.3.3 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -403,7 +403,9 @@ No database.
 
   - Each has an options form: size, outside press on or off, scrim on or
     off, header on or off, label overrides, slot styles.
-  - Leading and Trailing follow the reading direction.
+  - Leading is the left edge and Trailing the right, like `DrawerSide`.
+    The framework has no reading direction yet; one helper maps the
+    edges, so right-to-left support later changes one place.
   - `Edge` is new. `DrawerSide` keeps its two values.
   - Serves: UC-1 to UC-4.
 
@@ -970,3 +972,5 @@ No open questions.
   follow them.
 - 0.3.2 2026-12-30: WP-1 done (25d730997); its extra files added to its Owns.
   Status Implementing.
+- 0.3.3 2026-12-30: API-10 says Leading is left and Trailing right, since the
+  framework has no reading direction (WP-4 question).
