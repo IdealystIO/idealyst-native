@@ -158,9 +158,11 @@ phone. It does on web and desktop, where pressing a control can take focus.
 A pressable whose role is `Role::Dialog` (a modal's card, which swallows
 taps) or that is hidden from assistive technology (a backdrop's hit area)
 counts as blank space. A view that only watches touches (`on_touch`) is not a
-control either: a tap on the label of an idea-ui `Checkbox`, `Radio` or
-`Switch`, whose row is one, dismisses like blank space. A tap on the box, dot
-or track itself keeps the keyboard.
+control either. One that acts as a control marks itself
+`preserves_focus(true)`, as the labelled row of an idea-ui `Checkbox`, `Radio`
+or `Switch` does, so a tap on the label keeps the keyboard like a tap on the
+box, ring or track. On web and desktop the mark also means a click anywhere in
+that row, the box, ring or track included, leaves focus in the text field.
 
 The field's `on_blur` may return `BlurOutcome::Keep`, and then focus and
 keyboard stay.

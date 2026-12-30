@@ -398,8 +398,12 @@ pub fn Checkbox(props: &CheckboxProps) -> Element {
     // `style`/`test_id`/a11y props and DROPS anything else, so an
     // `on_touch = …` attribute there would silently never attach.
     let row_tap = tap(TapRecognizer::new(), move || (toggle)());
+    // `preserves_focus`: a row that only watches touches is blank space to
+    // the phone backends, so a tap on the label would put the soft keyboard
+    // away, unlike a tap on the box (`docs/keyboard.md`).
     runtime_core::view(vec![box_el, label])
         .with_style(CheckboxStyles::row().values(&values).overridden(styles.row.as_ref()))
+        .preserves_focus(true)
         .on_touch(move |ev| row_tap(ev))
         .into_element()
 }
@@ -646,5 +650,21 @@ mod tests {
     fn regression_disabled_checkbox_label_row_tap_does_not_fire() {
         assert_eq!(row_tap_hits(false), 1, "an enabled row tap fires");
         assert_eq!(row_tap_hits(true), 0, "a disabled row tap is ignored");
+    }
+
+    /// Regression (#4319): the labelled row only watches touches, which the
+    /// phone backends read as blank space, so a tap on the label dismissed
+    /// the soft keyboard. A tap on the box kept it.
+    #[test]
+    fn regression_4319_checkbox_label_row_keeps_the_keyboard() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            let props = CheckboxProps { label: Reactive::Static(Some("Email".into())), ..Default::default() };
+            let kept = match classify(Checkbox(&props)) {
+                P::View { preserves_focus, .. } => preserves_focus,
+                _ => panic!("a labelled Checkbox renders a plain View row"),
+            };
+            assert!(kept, "a press on the label must not take focus off a text field");
+        });
     }
 }

@@ -339,8 +339,12 @@ fn radio_row(
             (on_select)()
         }
     });
+    // `preserves_focus`: a row that only watches touches is blank space to
+    // the phone backends, so a tap on the label would put the soft keyboard
+    // away, unlike a tap on the ring (`docs/keyboard.md`).
     runtime_core::view(vec![indicator, label_el])
         .with_style(RadioStyles::row().values(&values).overridden(styles.row.as_ref()))
+        .preserves_focus(true)
         .on_touch(move |ev| row_tap(ev))
         .into_element()
 }
@@ -783,5 +787,21 @@ mod tests {
     fn regression_disabled_radio_label_row_tap_does_not_fire() {
         assert_eq!(row_tap_hits(false), 1, "an enabled row tap fires");
         assert_eq!(row_tap_hits(true), 0, "a disabled row tap is ignored");
+    }
+
+    /// Regression (#4319): the labelled row only watches touches, which the
+    /// phone backends read as blank space, so a tap on the label dismissed
+    /// the soft keyboard. A tap on the ring kept it.
+    #[test]
+    fn regression_4319_radio_label_row_keeps_the_keyboard() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            let props = RadioProps { label: Reactive::Static(Some("Email".into())), ..Default::default() };
+            let kept = match classify(Radio(&props)) {
+                P::View { preserves_focus, .. } => preserves_focus,
+                _ => panic!("a labelled Radio renders a plain View row"),
+            };
+            assert!(kept, "a press on the label must not take focus off a text field");
+        });
     }
 }

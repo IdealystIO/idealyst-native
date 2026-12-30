@@ -8382,6 +8382,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Tapping the label of a `Checkbox`, `Radio` or `Switch` keeps the soft
+  keyboard up** (`idea-ui` patch; #4319). On iOS and Android it dismissed the
+  keyboard, while a tap on the box, ring or track kept it. The labelled row is
+  now `preserves_focus`, so on web and desktop a click anywhere in it also
+  leaves focus in the text field.
+
 - **`ui!` takes `on_back` on `overlay` and `anchored_overlay`**
   (`runtime-macros-expand` and `mcp-catalog` patch; #4326). The setter existed
   on the builders, and `ui!` rejected it.
