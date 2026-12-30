@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.12.0 |
+| Version | 0.13.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -1820,8 +1820,8 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
     nothing, and one line follows: "SalesChart is Rust, so it draws as a
     labelled box here. Your app and design_preview --project-host draw
     it." Once WP-X6 links a real one in, the box, tag and line go.
-  - **Token sets and themes** are still JSON (G-13), so UI-10 and UI-11 are
-    unchanged. A `#[derive(Tokens)]` struct isn't listed.
+  - **Token sets and themes** are still JSON until WP-X8c (9.7), so UI-10
+    and UI-11 are unchanged. A `#[derive(Tokens)]` struct isn't listed.
   - **A JSON definition left behind** is listed, drawn, and tagged "JSON".
     If a Rust component has its name, the Rust one is drawn wherever the
     name is placed.
@@ -2759,7 +2759,7 @@ and `remove: Event<()>`:
 |---|---|
 | `#[derive(Tokens)]` struct | `tokens.json` groups |
 | `#[tokens(tones)] intent: ToneGroup<Intent>` | a theme tone group `intent` whose `tokens` are `Intent`'s (4.3, D-28) |
-| `#[tokens(default)]` | the theme's `"tokens"` (shared by all modes) |
+| `#[tokens(default)]` | the starting mode's fn, when it is a `#[theme]` (9.7) |
 | light and dark values | `"modes"`, overriding only what differs |
 | idea-theme `extend` | `"extends": "base"` plus keys under each group (4.3) |
 | Rust-computed shades | `"derive": {"intent.*.hover-bg": "mix(intent.*.solid-bg, black, 10%)"}` (4.3) |
@@ -2877,8 +2877,8 @@ everywhere.
 - `component_styles!` and `stylesheet!` whose sheets are data (D-31);
 - choice enums deriving `PropControl`, and record structs deriving
   `IdealystSchema` with fields the format has;
-- `#[derive(Tokens)]` structs. Theme values have no declarative Rust form
-  yet (G-13), so a theme stays a JSON file or ordinary Rust;
+- `#[derive(Tokens)]` structs, and `#[theme]` fns, which hold a theme's
+  values (9.7, WP-X8c);
 - doc comments, and ordinary comments.
 
 No `#[cfg]` on an item: a tool reading the file can't know which side is
@@ -2947,12 +2947,14 @@ Rust theme they were written against, which the design project's token set
 may not have. The compiler has already checked those names, so the design
 check doesn't refuse them. A token's value is, in order:
 1. the design theme's, when it has a token of that name and kind;
-2. the default of the library that declares it, read from the design data
-   the crate ships (`design/tokens.json` and `design/themes/`, as idea-theme
-   does), at the library theme's starting mode in every mode of the
-   design's (D-84). The check warns (`library-token`), naming the tokens;
+2. the default of the library that declares it, at the library theme's
+   starting mode in every mode of the design's (D-84). It is read from the
+   crate's own `#[theme]` fns (9.7, WP-X8c); until then, and for a crate
+   without them, from the design data it ships (`design/tokens.json` and
+   `design/themes/`, as idea-theme does). The check warns
+   (`library-token`), naming the tokens;
 3. none: the check warns (`unread-token`) and the property draws as the
-   zero of its kind. This is a Rust theme with no data form (G-13).
+   zero of its kind. This is a theme written as ordinary Rust.
 
 The project's own JSON definitions still see only the project's token set:
 the fallback never makes a token usable in them. Tone groups follow the same
@@ -2982,6 +2984,111 @@ that.
 **Costs**, accepted with the decision: Rust is noisier than a format of
 our own; the marker is per item; and write-back is harder than writing
 JSON.
+
+### 9.7 Declarative themes (D-85)
+
+A theme's values are data-only Rust too: one fn per mode, marked
+`#[theme]`, that returns a `#[derive(Tokens)]` struct. The app installs
+what the fn returns, as today. The design tools read the same fn from
+source, by the path 9.6 describes, so any dependency's theme shows in every
+mode it has, with no compile.
+
+```rust
+#[theme(name = "acme", mode = "light", scheme = "light")]
+pub fn acme_light() -> AppTokens {
+    AppTokens {
+        color: AppTokensColor {
+            background: Color("#F7F8FA".into()),
+            border: Color("#DADDE3".into()),
+            border_strong: derived!(mix(color.border, black, 10%)),
+        },
+        spacing: SPACING,
+        radius: AppTokensRadius { sm: Length::Px(4.0), pill: Length::Full },
+    }
+}
+
+#[theme(name = "acme", mode = "dark", scheme = "dark")]
+pub fn acme_dark() -> AppTokens {
+    let light = acme_light();
+    AppTokens {
+        color: AppTokensColor {
+            background: Color("#0F1115".into()),
+            border: Color("#2A2F38".into()),
+            ..light.color
+        },
+        ..light
+    }
+}
+```
+
+**The attribute.** `name` is the theme's, and fns in one crate with the same
+name are its modes. `mode` is the mode's. `scheme` is `"light"`, `"dark"` or
+absent (4.2). `default_mode` may be given on one of them; absent, 4.2's rule
+applies. The macro checks the body against the list below and otherwise
+leaves the fn as written, so a theme costs nothing at run time. The return
+type must be the crate's own token set or a dependency's.
+
+**What the body may hold.** Anything else is refused at its place, with the
+reason, as a component's body is (9.2).
+- A struct literal of a token set or of one of its namespaces, with every
+  field given or taken from `..` a base.
+- A value: `Color("#…".into())` or an `rgba(…)` string, `Length::Px`,
+  `Length::Pct` and `Length::Full`, a number, a token newtype around one of
+  those, and `.into()` on a literal. idea-theme's `tok("color-x", "#…")` is
+  its literal when the name is the field's own token, and a formula naming
+  the other token when it isn't.
+- `derived!(…)`, a formula (below).
+- A `const` of the crate or a dependency whose value is one of these, with
+  `.clone()` allowed, and a `let`, both substituted (9.2's rule).
+- A call to a `#[theme]` fn with no arguments, as a base.
+- A call to a private fn in the same file whose body is itself such a value:
+  its arguments are substituted. This is for idea-theme's rows of six
+  colours, which are `macro_rules!` today; a macro call is refused.
+- `ToneGroup` with literal keys (4.3).
+- A field marked `#[tokens(skip)]` may hold any expression: it isn't a token
+  (idea-theme's `font`).
+
+**Formulas.** A formula is evaluated when the theme installs, after every
+base and override, so a theme that recolours `border` moves
+`border_strong` with it; 4.3's `derive` means the same. A value computed in
+the constructor couldn't do that. So a field that may hold one has the type
+`Derived<Color>`: a value of its own, or a formula from `derived!`. A value
+set directly wins. `derived!` takes 4.3's five functions, token names as
+sheets write them (`color.border`), `self.` for a sibling in the same tone,
+and colour literals, and refuses anything else at compile time. The
+accessor is still a `Color` token's. `computed(name: Color = "…")` on a
+token struct (a token with no field) accepts the same formulas beside a fn
+path, for idea-theme's soft hover and pressed steps.
+
+One implementation evaluates them. 4.3's integer arithmetic moves from
+`design_model::v3::derive` to `runtime-shared`, on `Srgb8` as D-22 says, and
+design-model calls it there.
+
+**What it lowers to.** The token set comes from the struct: its fields with
+`prefix`, `rename`, `as`, `flatten`, `computed` and `skip` applied, exactly
+as the derive names them. The theme comes from its fns:
+
+| Rust | JSON |
+|---|---|
+| a value equal in every mode | the theme's `tokens` |
+| a value that differs | `modes.<mode>.tokens` |
+| `..other_theme_light()`, where that fn is another theme's | `"extends"`, and only the fields given. Each mode must take the base's mode of the same name, else its values are written out |
+| `..acme_light()` in the same theme | nothing: equal values go to `tokens` |
+| `derived!(mix(color.border, black, 10%))` | `"derive": {"color-border-strong": "mix(color-border, black, 10%)"}`. A formula must be the same in every mode, or be a value in some |
+| the same `self.` formula in every member of a tone group | one `derive` entry with `*` |
+| `#[tokens(tones)] intent: ToneGroup<Intent>` | the tone group `intent` (9.4) |
+| `#[tokens(tones)]` on a namespace whose fields all have one type | a tone group with those fields as members (idea-theme's `Intents` and `Palette`). The struct and its accessors don't change |
+| `#[tokens(tones, also = "intent")]` | the members of `intent` too, each token a formula naming that member's own (idea-theme's `palette`, 4.3) |
+
+**Names.** A design names a Rust theme as it names a component:
+`app::acme`, `idea_theme::idea`. The app file's `themes` and a theme's
+`extends` take that beside a file path. It is read only until WP-X9 edits
+`.rs` files.
+
+**The reverse.** `design_generate` writes this form in place of today's
+constructors (9.3): shared values once, `..` for a mode and for `extends`,
+and `derived!` for a formula. The round trip compares meaning, as for
+components. A formula in `derive` makes its field `Derived<…>`.
 
 ## 10 Acceptance and idea-ui migration
 
@@ -3132,7 +3239,7 @@ this spec. Each needs a WP or a D item before it is closed.
 | G-10 | no app or navigator module codegen for a format-3 app | `design_generate` writes definitions and tokens, not the app | WP-H |
 | G-11 | codegen refuses a number prop's `min`/`max`: `#[prop]` has no range | | WP-H |
 | G-12 | **Closed** by WP-X4 (#4080; c448152c6: the `generated-v3` gate is gone and every fixture definition compiles). the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile. Q-11 is decided (D-45, D-46): WP-X4 does the ones with events | `design_generate check=true`, WP-K's "generated crate compiles", and write-back to source (9.6) | WP-H; WP-V3 closed it for event-free definitions (`generated_definition_modules_compile` runs, `design_generate check=true` passes on the four event-free ones; 81cdafa7c); WP-X4 closes the remainder |
-| G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stays JSON or ordinary Rust | 0.6.0 |
+| G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stays JSON or ordinary Rust. Decided by D-85 (9.7), built by WP-X8c | 0.6.0 |
 | G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Decided by D-55, built by WP-X6; until then the caller passes formatted text | 0.6.0 |
 | G-15 | the static site export has no host op or tool for format 3: `export_site_v3` exists as a library function (`host/src/site.rs`), but the `export_site` protocol op took format 2 only and goes with it (WP-Z) | exporting a format-3 app's pages from the tools | WP-Z survey |
 | G-16 | the stock renderer registers no icon choices (`previews::set_icon_choices`), so an icon given to a native component's icon prop matches none and isn't drawn, with no note. Format 3 never had them: only the format-2 path registered any | `{"icon": …}` on a native component such as `idea_ui::Button`, in the stock preview; the `icon` primitive isn't affected | WP-Z review |
@@ -3297,6 +3404,7 @@ runs the existing tests of the crates it touches.
 | WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started | |
 | WP-X8a (#4084, #4317) | split from WP-X8 in 0.12.0 (D-80); in progress | |
 | WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
+| WP-X8c | added in 0.13.0 (D-85); not started, waits for Nicho's go | |
 | WP-X11 (#4155) | done 2026-12-29 | 33976bb42 |
 | WP-ST1 (#4149) | done | 5d7863884, 289da2dab |
 | WP-ST2 (#4150) | done | ce51ce799 |
@@ -3557,7 +3665,7 @@ Split from WP-X8 by D-80 and built ahead of WP-X5.
 - **Done when:** T-29
 - **Not in it:** editing a `.rs` file (WP-X8b, WP-X9); studio rows for Rust
   components and the restyled placeholder (UI-13, WP-X9); reading a Rust
-  theme's values (G-13); patching a running app (WP-X10)
+  theme's values (WP-X8c); patching a running app (WP-X10)
 - **Notes:** `design_check`, `vocabulary`, `design_preview` and the live
   preview take the definitions; `Catalogued` gains them beside `natives`.
   A declarative component still placed with `"native": true` stays valid
@@ -3580,6 +3688,38 @@ Split from WP-X8 by D-80 and built ahead of WP-X5.
   ranges, as macros-parse has. `UiNode::Component` has no end span today;
   add one. One op at a time; an op that isn't supported yet is refused by
   name.
+
+#### WP-X8c: declarative themes
+
+- **Implements:** D-85, T-30; 9.7; closes G-13
+- **Owns:** `crates/runtime/macros-expand/src/tokens_derive.rs`, a new
+  `theme.rs` beside it and its entry in `crates/runtime/macros/`; the
+  formula arithmetic in `crates/runtime/shared/src/`, with
+  `crates/design/model/src/v3/derive.rs` calling it; `Derived` and
+  `derived!` in `crates/runtime/vocabulary/src/tokens.rs`;
+  `crates/mcp/catalog/` and `crates/mcp/catalog-scan/` (the theme entry);
+  `crates/design/source/`; theme names in `crates/design/model/src/v3/`
+  and `crates/design/mcp/src/`; `crates/design/codegen/src/v3/tokens.rs`;
+  `crates/ui/idea-theme/src/`, `crates/ui/idea-ui-layout/src/theme.rs`;
+  `crates/design/README.md` and the design and theme guides
+- **Depends on:** WP-X8a. Not WP-X5 or WP-X8b
+- **Size:** L (3–4 days), one worker. It can stop after idea-theme reads
+  from source and land codegen second
+- **Done when:** T-30
+- **Not in it:** editing a Rust theme from the studio or `design_edit`
+  (WP-X9); retiring the JSON theme file (Q-19); the app file's Rust form
+- **Notes:** additive for apps: `light_theme()`, `dark_theme()`,
+  `IdeaThemeDefaults` and `LayoutTheme::standard()` keep their names and
+  types, and an app's own constructors keep working unmarked. idea-theme's
+  `intent_colors!` and `palette_colors!` become private fns, without the
+  token name: `canonicalize_colors` already names a colour by its field.
+  `#[theme]` also goes on an associated fn (`LayoutTheme::standard`).
+  `catalog-scan` refuses `#[derive(Tokens)]` with `default` today because it
+  can't evaluate the values; a `#[theme]` default is what it can. Once
+  idea-theme reads from source, `design_data.rs` and `design/*.json` stay
+  only as the comparison in T-30, and are then deleted with their tests.
+  Themes go in the catalog as data from the macro, not by running the fn, so
+  the compiled catalog and the reader agree.
 
 #### WP-X9: design tools edit `.rs` components
 
@@ -4231,6 +4371,24 @@ is a pass 3, not sized here.
      doesn't reach the macros is never opened, and a second read with no
      change expands nothing.
   Unit and integration.
+- **T-30** Declarative themes (WP-X8c):
+  1. idea-theme's `idea` theme read from source equals the shipped
+     `design/tokens.json` and `idea.theme.json`, both modes, tone groups and
+     formulas included, and resolves to what `light_theme()` and
+     `dark_theme()` install, byte for byte;
+  2. idea-ui-layout's theme reads with its `layout` prefix;
+  3. in a fixture project, `idea_theme::idea` as the design's theme draws
+     dark in dark mode with no build, and an app theme that extends it from
+     Rust moves a derived shade with its base colour;
+  4. each value outside 9.7's list is refused at its place, by a compile
+     test, and the reader names the same place;
+  5. `derived!` gives the same bytes in the app, the interpreter and the
+     check for every formula 4.3 pins;
+  6. every fixture theme, `extends`, tones and `derive` included, generates
+     Rust that compiles and reads back to the same theme;
+  7. an unmarked theme still installs as before, and a definition naming its
+     tokens gets `unread-token`.
+  Unit and integration.
 
 ## 13 Decisions and questions
 
@@ -4797,15 +4955,15 @@ The studio design and its questions, 2026-12-29.
 - **Q-19** When and how is the design JSON format retired, and what
   replaces it for projects with no Rust (D-54)? JSON is today the source
   for definitions and screens in such projects, and for token sets, themes
-  and the app file in every design project; themes have no Rust form
-  (G-13). The catalog and the dev server also pass the lowered JSON
+  and the app file in every design project; themes get a Rust form with
+  WP-X8c (9.7). The catalog and the dev server also pass the lowered JSON
   between programs, which this question may leave alone. Options for
   projects with no Rust: (a) plain `.rs` files that the tools read and
   patch without a build (9.6 reads a loose file and its siblings); (b)
   `design_new` creates a minimal crate, so library references resolve,
   which needs cargo installed; (c) they keep JSON indefinitely.
-  - Pick: (a) for source files, after WP-X9 has landed and G-13 and a form
-    for the app file are settled, in its own spec revision.
+  - Pick: (a) for source files, after WP-X9 and WP-X8c have landed and a form
+    for the app file is settled, in its own spec revision.
   - Owner: Nicho. Blocks: nothing in this phase.
 - ~~**Q-20**~~ Does the studio fill empty props with sample values by
   default? Closed by D-59.
@@ -4910,6 +5068,14 @@ manager to confirm.
   library's.
   - By: Nicho, 2026-12-30, relayed by the manager (was Q-24).
 
+- **D-85** A theme gets a declarative form: its values are data-only Rust,
+  lowered as declarative components are, so the reader takes any
+  dependency's theme, dark mode included, from source (9.7). WP-X8c builds
+  it after WP-X8a and closes G-13.
+  - By: Nicho, 2026-12-30, relayed by the manager. The form (one marked fn
+    per mode, formulas as values) by WP-X8a's worker, for Nicho to confirm
+    with the go for WP-X8c.
+
 ## 14 Alternatives considered
 
 - **Keep idea-ui as the base and add primitives beside it**
@@ -4960,6 +5126,13 @@ manager to confirm.
 - **A second registry for hot reload.** Rejected by D-49: previews
   already register every component by path, on both platforms.
 - **A helper for the emit, busy, error loop.** `mutation` does it.
+- **A `theme!` macro with every mode in one block**, for D-85. It would keep
+  the JSON's shape, but it is a second notation for values that struct
+  literals already spell, existing constructors couldn't be marked in place,
+  and rust-analyzer couldn't check a field as it is typed.
+- **Formulas as plain functions in the constructor** (`mix(&border, …)`),
+  for D-85. The shade would be fixed when the base theme was built, so a
+  theme that recolours the base would keep the old one.
 
 ## Changelog
 
@@ -5143,3 +5316,5 @@ manager to confirm.
   (writing back, after WP-X5) by D-80, and reading covers every dependency
   (D-81). 9.6 says how reading works and where a Rust definition's tokens
   come from; T-29 added and T-26 narrowed. D-82 to D-84 added.
+- 0.13.0 (2026-12-30): themes get a declarative Rust form. Added 9.7, D-85,
+  WP-X8c and T-30; G-13 is decided and closes with WP-X8c.
