@@ -123,6 +123,7 @@ classes! {
     WheelEvent: MouseEvent, UiEvent, Event = "WheelEvent";
     DragEvent: MouseEvent, UiEvent, Event = "DragEvent";
     KeyboardEvent: UiEvent, Event = "KeyboardEvent";
+    ClipboardEvent: Event = "ClipboardEvent";
     FocusEvent: UiEvent, Event = "FocusEvent";
     DataTransfer = "DataTransfer";
     FileList = "FileList";
