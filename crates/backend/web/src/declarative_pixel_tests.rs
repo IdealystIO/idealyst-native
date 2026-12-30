@@ -1,8 +1,7 @@
-//! What Chromium paints for idea-ui-layout components that moved (or are
-//! about to move) to `#[component(declarative)]`: the pixel half of the
-//! migration's look check, beside the server snapshots in
-//! `crates/ui/idea-ui-layout/tests/declarative_snapshots.rs`. Those show
-//! the rules; this shows the client's own style path, laid out and painted.
+//! What Chromium paints for idea-ui and idea-ui-layout components that
+//! moved (or are about to move) to `#[component(declarative)]`: the pixel
+//! half of the migration's look check, beside the server snapshots in each
+//! crate's `tests/declarative_snapshots.rs`. Those show the rules; this shows the client's own style path, laid out and painted.
 //!
 //! The pictures are compared between two runs on one machine, one built
 //! before a rewrite and one after. They aren't committed, because fonts
@@ -21,8 +20,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use icons_lucide::LIST_FILTER;
-use idea_ui::{tone, variant, Button, Field, Stack, StackAxis, StackGap};
-use idea_ui_layout::{DialogFooter, FieldGrid, FieldGridRow, SheetHeading, Toolbar, ToolbarButton, ToolbarSearch};
+use idea_ui::{
+    tone, variant, Button, Center, Divider, DividerAxis, Field, Spacer, Spinner, SpinnerSize, Stack, StackAxis, StackGap,
+};
+use idea_ui_layout::{
+    DialogFooter, FieldGrid, FieldGridRow, Flow, FlowStep, SheetHeading, Toolbar, ToolbarButton, ToolbarSearch,
+};
 use runtime_core::{signal, ui, Element};
 use runtime_scene::{realize, Registry};
 use runtime_vocabulary::view;
@@ -128,7 +131,52 @@ fn states() -> Vec<Element> {
     ]
 }
 
-async fn draw(name: &str, width: u32, height: u32) {
+/// idea-ui's layout pieces and spinners.
+fn basics() -> Vec<Element> {
+    vec![
+        ui! { Center { text { "Centred" } Button(label = "Under it") } },
+        ui! { Stack(axis = StackAxis::Row) { text { "Title" } Spacer() text { "Save" } } },
+        ui! { Divider() },
+        ui! {
+            Stack(axis = StackAxis::Row, gap = StackGap::Lg) {
+                text { "Left" }
+                Divider(axis = DividerAxis::Vertical)
+                text { "Right" }
+            }
+        },
+        ui! {
+            Stack(axis = StackAxis::Row, gap = StackGap::Lg) {
+                Spinner()
+                Spinner(size = SpinnerSize::Large)
+            }
+        },
+    ]
+}
+
+/// A flow's step list: a done row that goes back, the step on show and one
+/// ahead. A phone keeps the list in a closed sheet.
+fn flow() -> Vec<Element> {
+    let steps = vec![
+        FlowStep::new("Shifts").status(Some("Two shifts".to_string())),
+        FlowStep::new("Crew"),
+        FlowStep::new("Notes").optional(),
+    ];
+    let on_step: Option<Rc<dyn Fn(usize)>> = Some(Rc::new(|_| {}));
+    vec![ui! {
+        view {
+            Flow(
+                header = ui! { text { "New day" } },
+                steps = steps,
+                current = 1_usize,
+                on_step = on_step,
+                body = ui! { text { "The step's content" } },
+                actions = ui! { Button(label = "Next") },
+            )
+        }
+    }]
+}
+
+async fn draw(name: &str, width: u32, height: u32, states: fn() -> Vec<Element>) {
     crate::tests::install_mount();
     crate::scheduler::install_scheduler();
     let backend = Rc::new(RefCell::new(WebBackend::new("#app")));
@@ -137,6 +185,10 @@ async fn draw(name: &str, width: u32, height: u32) {
     runtime_vocabulary::register_builtins(&mut registry);
     let registry = Rc::new(registry);
     let world = World::new();
+    // A spinner turns for ever: hold every animation at its first frame.
+    let still = web_glue::dom::window().unwrap().document().unwrap().create_element("style").unwrap();
+    still.set_text_content(Some("*, *::before, *::after { animation-play-state: paused !important; }"));
+    web_glue::dom::window().unwrap().document().unwrap().head().unwrap().append_child(&still).unwrap();
     let mut count = 0;
     let realized = world.enter(|| {
         idea_theme::theme::install_idea_theme(idea_theme::theme::light_theme());
@@ -177,14 +229,35 @@ async fn draw(name: &str, width: u32, height: u32) {
     drop(realized);
     host.remove();
     page.remove_attribute("style").unwrap();
+    still.remove();
 }
 
 #[wasm_bindgen_test]
 async fn declarative_pixels_on_a_desktop() {
-    draw("layout-desktop", 1280, 800).await;
+    draw("layout-desktop", 1280, 800, states).await;
 }
 
 #[wasm_bindgen_test]
 async fn declarative_pixels_on_a_phone() {
-    draw("layout-phone", 390, 1200).await;
+    draw("layout-phone", 390, 1200, states).await;
+}
+
+#[wasm_bindgen_test]
+async fn declarative_pixels_of_basics_on_a_desktop() {
+    draw("basics-desktop", 1280, 800, basics).await;
+}
+
+#[wasm_bindgen_test]
+async fn declarative_pixels_of_basics_on_a_phone() {
+    draw("basics-phone", 390, 800, basics).await;
+}
+
+#[wasm_bindgen_test]
+async fn declarative_pixels_of_a_flow_on_a_desktop() {
+    draw("flow-desktop", 1280, 800, flow).await;
+}
+
+#[wasm_bindgen_test]
+async fn declarative_pixels_of_a_flow_on_a_phone() {
+    draw("flow-phone", 390, 800, flow).await;
 }

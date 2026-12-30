@@ -459,3 +459,46 @@ mod tests {
         assert_eq!(trigger_activation(Some(PressActivation::Release), PointerKind::Fine), PressActivation::Release);
     }
 }
+
+/// The declarative migration's look check for the private heading row
+/// (`tests/declarative_snapshots.rs` says what the files hold).
+#[cfg(test)]
+mod declarative_snapshots {
+    use super::*;
+    use crate::declarative_snapshot_support::{check, render, write_live};
+
+    #[test]
+    fn menu_heading() {
+        let mut out = String::new();
+        out.push_str(&render("no heading", || ui! { MenuHeading() }));
+        out.push_str(&render("a heading", || ui! { MenuHeading(source = Some("3 people".to_string())) }));
+        out.push_str(&render("the live label, a heading", || ui! { LiveMenuLabel(source = Some("3 people".to_string())) }));
+        out.push_str(&render("the live label, none", || ui! { LiveMenuLabel() }));
+        check("menu_heading.txt", &out);
+    }
+
+    /// The row comes and goes with the heading, and a changed heading is
+    /// written into the same text.
+    #[test]
+    fn menu_heading_live() {
+        let h = host_mock::Harness::new();
+        let (source, tree) = h.world.enter(|| {
+            idea_ui::install_idea_theme(idea_ui::light_theme());
+            let source = signal(None::<String>);
+            let live = rx!(source.get());
+            (source, ui! { view { MenuHeading(source = live) } })
+        });
+        let _mounted = h.mount(tree);
+        h.flush();
+        let mut out = String::new();
+        for heading in [None, Some("One"), Some("Two"), None, Some("Three")] {
+            h.world.enter(|| source.set(heading.map(str::to_string)));
+            h.flush();
+            out.push_str(&format!("== {heading:?}\n"));
+            for root in h.live_roots() {
+                write_live(&h, root, 0, &mut out);
+            }
+        }
+        check("menu_heading_live.txt", &out);
+    }
+}

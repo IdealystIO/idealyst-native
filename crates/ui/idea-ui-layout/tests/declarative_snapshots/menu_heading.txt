@@ -1,0 +1,19 @@
+== no heading
+<div data-iv="">
+
+== a heading
+<div data-iv="">
+  <span>
+    | & { color: var(--color-text-muted, #686866); font-size: calc(var(--typography-overline-size, 11px) * var(--iy-ts, 1)); padding-top: var(--spacing-xs, 4px); padding-right: var(--spacing-md, 12px); padding-bottom: var(--spacing-xs, 4px); padding-left: var(--spacing-md, 12px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 600; letter-spacing: calc(0.8px * var(--iy-ts, 1)); text-transform: uppercase }
+    "3 people"
+
+== the live label, a heading
+<div data-iv="">
+  <span>
+    | & { color: var(--color-text-muted, #686866); font-size: calc(var(--typography-overline-size, 11px) * var(--iy-ts, 1)); padding-top: var(--spacing-xs, 4px); padding-right: var(--spacing-md, 12px); padding-bottom: var(--spacing-xs, 4px); padding-left: var(--spacing-md, 12px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 600; letter-spacing: calc(0.8px * var(--iy-ts, 1)); text-transform: uppercase }
+    "3 people"
+
+== the live label, none
+<div data-iv="">
+  <span>
+    | & { color: var(--color-text-muted, #686866); font-size: calc(var(--typography-overline-size, 11px) * var(--iy-ts, 1)); padding-top: var(--spacing-xs, 4px); padding-right: var(--spacing-md, 12px); padding-bottom: var(--spacing-xs, 4px); padding-left: var(--spacing-md, 12px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 600; letter-spacing: calc(0.8px * var(--iy-ts, 1)); text-transform: uppercase }

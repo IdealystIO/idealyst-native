@@ -1,0 +1,13 @@
+== None
+n0 view
+== Some("One")
+n0 view
+  n2 text "One"
+== Some("Two")
+n0 view
+  n2 text "Two"
+== None
+n0 view
+== Some("Three")
+n0 view
+  n3 text "Three"

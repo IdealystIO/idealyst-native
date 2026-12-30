@@ -1306,3 +1306,55 @@ stylesheet! {
         }
     }
 }
+
+/// The declarative migration's look check for the private step row
+/// (`tests/declarative_snapshots.rs` says what the file holds).
+#[cfg(test)]
+mod declarative_snapshots {
+    use super::*;
+    use crate::declarative_snapshot_support::{check, render};
+
+    #[test]
+    fn flow_step_row() {
+        let jump = || -> Option<Rc<dyn Fn()>> { Some(Rc::new(|| {})) };
+        let mut out = String::new();
+        for touch in [false, true] {
+            out.push_str(&render(&format!("done, a way back, touch {touch}"), || {
+                ui! {
+                    FlowStepRow(number = 1_usize, title = "Shifts".to_string(), status = Some("Two".to_string()),
+                        done = true, on_jump = jump(), touch = touch)
+                }
+            }));
+            out.push_str(&render(&format!("done, read only, touch {touch}"), || {
+                ui! { FlowStepRow(number = 1_usize, title = "Shifts".to_string(), done = true, touch = touch) }
+            }));
+            out.push_str(&render(&format!("on show, touch {touch}"), || {
+                ui! { FlowStepRow(number = 2_usize, title = "Crew".to_string(), active = true, touch = touch) }
+            }));
+            out.push_str(&render(&format!("ahead, optional, touch {touch}"), || {
+                ui! {
+                    FlowStepRow(number = 3_usize, title = "Notes".to_string(), tag = Some("Optional".to_string()),
+                        status = Some("None yet".to_string()), touch = touch)
+                }
+            }));
+        }
+        check("flow_step_row.txt", &out);
+    }
+
+    /// The done row's press target goes back to its step.
+    #[test]
+    fn a_done_row_presses() {
+        let h = host_mock::Harness::new();
+        let pressed = Rc::new(std::cell::Cell::new(0));
+        let tree = h.world.enter(|| {
+            idea_ui::install_idea_theme(idea_ui::light_theme());
+            let seen = pressed.clone();
+            let jump: Rc<dyn Fn()> = Rc::new(move || seen.set(seen.get() + 1));
+            ui! { FlowStepRow(number = 1_usize, title = "Shifts".to_string(), done = true, on_jump = Some(jump)) }
+        });
+        let _mounted = h.mount(tree);
+        h.flush();
+        (h.press_handler(0))();
+        assert_eq!(pressed.get(), 1);
+    }
+}

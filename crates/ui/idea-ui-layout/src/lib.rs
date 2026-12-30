@@ -56,6 +56,8 @@
 //! are anchored or centred with a pointer and a bottom [`Sheet`] on a
 //! phone; see the [`overlay`] module.
 
+#[cfg(test)]
+mod declarative_snapshot_support;
 mod action;
 mod app_frame;
 mod defaults;
