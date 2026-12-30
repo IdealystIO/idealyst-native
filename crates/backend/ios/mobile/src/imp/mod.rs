@@ -5,6 +5,7 @@ pub(crate) mod app_state;
 pub(crate) mod button;
 pub mod callbacks;
 pub(crate) mod ffi_guard;
+mod focus_restore;
 pub(crate) mod focus_within;
 pub(crate) mod focus_traversal;
 pub(crate) mod graphics;

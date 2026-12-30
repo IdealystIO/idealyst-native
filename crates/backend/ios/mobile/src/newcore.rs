@@ -1860,6 +1860,14 @@ mod ios_impl {
         fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
             Some(IosBackend::portal_focus_release_impl(self, node))
         }
+
+        fn save_focus(&self) -> Option<Box<dyn std::any::Any>> {
+            IosBackend::save_focus_impl(self)
+        }
+
+        fn restore_focus(&self, saved: Box<dyn std::any::Any>) -> bool {
+            IosBackend::restore_focus_impl(self, saved)
+        }
     }
 
     impl caps::PresenceOps for IosBackend {

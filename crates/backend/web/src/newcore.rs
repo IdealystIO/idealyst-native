@@ -2045,6 +2045,14 @@ impl caps::PortalOps for WebBackend {
         Some(crate::primitives::portal::focus_release(node))
     }
 
+    fn save_focus(&self) -> Option<Box<dyn std::any::Any>> {
+        crate::focus_restore::save()
+    }
+
+    fn restore_focus(&self, saved: Box<dyn std::any::Any>) -> bool {
+        crate::focus_restore::restore(saved)
+    }
+
     fn make_portal_handle(&self, node: &Self::Node) -> primitives::portal::PortalHandle {
         WebBackend::make_portal_handle_impl(self, node)
     }

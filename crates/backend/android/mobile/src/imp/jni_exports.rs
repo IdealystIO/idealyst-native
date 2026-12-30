@@ -1017,7 +1017,7 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustOverlayDismissListene
 }
 
 /// `RustModalOverlay.dispatchKeyEvent` dismiss — a modal overlay's
-/// Back / Escape (a key nothing inside it consumed) closes it: invoke the
+/// Escape (a key nothing inside it consumed) closes it: invoke the
 /// user's `on_dismiss` if `inner` is still set, no-op once
 /// `release_portal` blanks it.
 ///
@@ -1042,6 +1042,30 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustModalOverlay_nativeDi
     let maybe_cb = cb.inner.borrow().clone();
     if let Some(dismiss) = maybe_cb {
         run_void_callback("overlay-back-dismiss", std::panic::AssertUnwindSafe(|| dismiss()));
+    }
+}
+
+/// `RustModalOverlay.dispatchKeyEvent`'s system Back (`KEYCODE_BACK`): the
+/// portal's `on_back` if it has one, else its `on_dismiss`. No-op once
+/// `release_portal` blanks both.
+///
+/// # Safety
+///
+/// As [`Java_io_idealyst_runtime_RustModalOverlay_nativeDismiss`].
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustModalOverlay_nativeBack(
+    _env: JNIEnv,
+    _this: JObject,
+    ptr: jlong,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let cb = &*(ptr as *const OverlayDismissCallback);
+    // Cloned out before the call, as in `nativeDismiss`.
+    let back = cb.back.borrow().clone().or_else(|| cb.inner.borrow().clone());
+    if let Some(back) = back {
+        run_void_callback("overlay-back", std::panic::AssertUnwindSafe(|| back()));
     }
 }
 

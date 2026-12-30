@@ -13,6 +13,7 @@ pub(crate) mod animated;
 pub(crate) mod border;
 pub(crate) mod button;
 pub(crate) mod callbacks;
+pub(crate) mod focus_restore;
 pub(crate) mod focus_view;
 pub(crate) mod glyph_tint;
 pub(crate) mod gradient;

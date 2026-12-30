@@ -46,7 +46,15 @@ import androidx.activity.OnBackPressedCallback
  * the Activity (a kiosk's root); an unlocked root leaves the callback off and
  * Back takes the Activity's default. Same as `RustNavigator`. The handler
  * reconciles its logical stack WITHOUT calling [pop] again (that would
- * pop twice). The dispatcher is LIFO, so a stack mounted inside a pushed
+ * pop twice).
+ *
+ * While a surface (a modal, a panel) is open over the top screen, the
+ * handler sets [setBackOverridden]: Back then goes to it through
+ * [nativeBackOverride] and nothing pops here. The callback is enabled for
+ * that even with only the root stacked. Turning it off instead would hand
+ * the press to an enclosing stack's callback.
+ *
+ * The dispatcher is LIFO, so a stack mounted inside a pushed
  * screen registers later and takes Back first, which is the nesting
  * order a user expects.
  */
@@ -81,8 +89,15 @@ class RustStackPresenter(private val outlet: ViewGroup) {
     /** The top screen locked Back ([setBackEnabled]). */
     private var backLocked = false
 
+    /** A surface is open over the top screen ([setBackOverridden]). */
+    private var backOverridden = false
+
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
+            if (backOverridden) {
+                nativeBackOverride(nativePtr)
+                return
+            }
             if (hosts.size <= 1 || backLocked) return
             pop()
             nativeUserPop(nativePtr)
@@ -94,6 +109,13 @@ class RustStackPresenter(private val outlet: ViewGroup) {
      *  calls this after every navigation. */
     fun setBackEnabled(enabled: Boolean) {
         backLocked = !enabled
+        syncBack()
+    }
+
+    /** Send system Back to the handler (the surface over the top screen)
+     *  instead of popping natively. */
+    fun setBackOverridden(overridden: Boolean) {
+        backOverridden = overridden
         syncBack()
     }
 
@@ -111,6 +133,25 @@ class RustStackPresenter(private val outlet: ViewGroup) {
         for (h in hosts) container.removeView(h)
         hosts.clear()
         hosts.add(wrap(view))
+        syncBack()
+    }
+
+    /** Show exactly [views], bottom first, unanimated: a breakpoint
+     *  crossing moved a screen into a surface or back, or several levels
+     *  changed at once. A view left out is freed from its wrapper, so it
+     *  can be attached elsewhere. */
+    fun restack(views: Array<View>) {
+        finishRunning()
+        for (h in hosts) {
+            h.removeAllViews()
+            container.removeView(h)
+        }
+        hosts.clear()
+        views.forEachIndexed { index, view ->
+            val host = wrap(view)
+            if (index < views.size - 1) host.visibility = View.GONE
+            hosts.add(host)
+        }
         syncBack()
     }
 
@@ -174,7 +215,7 @@ class RustStackPresenter(private val outlet: ViewGroup) {
     }
 
     private fun syncBack() {
-        backCallback.isEnabled = hosts.size > 1 || backLocked
+        backCallback.isEnabled = hosts.size > 1 || backLocked || backOverridden
     }
 
     private fun finishRunning() {
@@ -222,6 +263,8 @@ class RustStackPresenter(private val outlet: ViewGroup) {
     }
 
     private external fun nativeUserPop(ptr: Long)
+
+    private external fun nativeBackOverride(ptr: Long)
 
     companion object {
         /** Material shared-axis travel distance. */

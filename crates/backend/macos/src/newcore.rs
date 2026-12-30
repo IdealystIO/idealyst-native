@@ -1731,6 +1731,14 @@ impl caps::PortalOps for MacosBackend {
         Some(MacosBackend::portal_focus_release_impl(self, node))
     }
 
+    fn save_focus(&self) -> Option<Box<dyn std::any::Any>> {
+        MacosBackend::save_focus_impl(self)
+    }
+
+    fn restore_focus(&self, saved: Box<dyn std::any::Any>) -> bool {
+        MacosBackend::restore_focus_impl(self, saved)
+    }
+
     fn update_portal_target(&mut self, node: &Self::Node, target: primitives::portal::PortalTarget) {
         MacosBackend::update_portal_target_impl(self, node, target)
     }

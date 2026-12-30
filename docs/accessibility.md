@@ -422,6 +422,37 @@ change of the setting while it is mounted moves the text, not the rows.
 
 ---
 
+## Focus and Back around presented screens
+
+A stack route drawn over the screen beneath (see "Presented screens" in
+[`primitives.md`](./primitives.md)) keeps keyboard focus with the user. The
+navigator saves the focused element before a surface opens and gives it back
+when the surface closes, and does the same around a breakpoint crossing that
+moves a live screen. Focus stays where it is when the saved element is gone
+or the user has focused something else. A container that only holds focus to
+trap it doesn't count.
+
+| Backend | Saved and restored | Text selection | Focus trap of a modal portal |
+| --- | --- | --- | --- |
+| Web | the active element | kept by the field itself | yes |
+| iOS, iPadOS | first responder, and the VoiceOver element | not restored | VoiceOver confinement (`accessibilityViewIsModal`) |
+| Android | the focused view | kept by the field itself | yes |
+| macOS | first responder (the field, for a field being typed into) | restored | none |
+| Linux, Windows, GPU, CPU, terminal, SSR | no | | as their portals do |
+
+VoiceOver always has focus on something, so it can't tell whether the user
+moved on: the element it was on takes it back while it is still on screen.
+
+**System Back.** On Android, Back closes an open surface before it pops the
+native stack beneath, and a modal portal sends Back to its `on_back` and
+Escape to its `on_dismiss`. A portal needs an `on_dismiss` to hear either.
+Stacks register for Back in the order they mount, so a stack nested inside
+the screen *beneath* a surface pops its own screens before the surface
+closes. On iOS the swipe-back acts on the screen beneath, and popping it
+closes the surfaces over it.
+
+---
+
 ## Per-platform realization
 
 | Backend | Maps `AccessibilityProps` to |

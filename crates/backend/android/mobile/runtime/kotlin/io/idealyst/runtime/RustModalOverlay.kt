@@ -9,7 +9,8 @@ import android.widget.FrameLayout
  * into (`imp/primitives/overlay.rs`). Back (button, or the gesture's
  * synthesized `KEYCODE_BACK`) and Escape close it, as an `android.app.Dialog`
  * closes on cancel and as every other backend closes an overlay with an
- * `on_dismiss`.
+ * `on_dismiss`. A portal that also has an `on_back` gets Back there instead,
+ * so one with steps of its own goes back one.
  *
  * The handling is in [dispatchKeyEvent], after the children: the key first
  * goes down the focus path, so a focused field inside the modal gets it, and
@@ -63,10 +64,15 @@ class RustModalOverlay(context: Context, private val dismissPtr: Long) : FrameLa
             val claimedDown = downClaimedBelow
             downClaimedBelow = false
             if (claimedDown) return true
-            if (!event.isCanceled) nativeDismiss(dismissPtr)
+            // Back goes one step (the portal's `on_back`); Escape dismisses.
+            if (!event.isCanceled) {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) nativeBack(dismissPtr) else nativeDismiss(dismissPtr)
+            }
         }
         return true
     }
 
     private external fun nativeDismiss(ptr: Long)
+
+    private external fun nativeBack(ptr: Long)
 }

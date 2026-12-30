@@ -1990,6 +1990,18 @@ mod native {
             AndroidBackend::create_portal_impl(self, target, on_dismiss, trap_focus, a11y)
         }
 
+        fn set_portal_on_back(&mut self, node: &Self::Node, on_back: Rc<dyn Fn()>) {
+            AndroidBackend::set_portal_on_back_impl(self, node, flushing0(on_back))
+        }
+
+        fn save_focus(&self) -> Option<Box<dyn std::any::Any>> {
+            AndroidBackend::save_focus_impl(self)
+        }
+
+        fn restore_focus(&self, saved: Box<dyn std::any::Any>) -> bool {
+            AndroidBackend::restore_focus_impl(self, saved)
+        }
+
         fn release_portal(&mut self, node: &Self::Node) {
             AndroidBackend::release_portal_impl(self, node)
         }

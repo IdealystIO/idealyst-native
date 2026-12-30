@@ -43,7 +43,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use jni::objects::{GlobalRef, JObject, JValue};
-use jni::sys::jlong;
+use jni::sys::{jlong, jsize};
 use jni::JNIEnv;
 use runtime_vocabulary::handlers::nav_native_push::{NativePushHandle, StackPresenter};
 
@@ -58,6 +58,9 @@ struct PresenterState {
     screens: RefCell<Vec<GlobalRef>>,
     /// The handler's logical-only pop, installed via `set_user_pop`.
     user_pop: RefCell<Option<Rc<dyn Fn()>>>,
+    /// What system Back runs instead of popping, while a surface is open
+    /// (`set_back_override`).
+    back_override: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl PresenterState {
@@ -81,6 +84,59 @@ impl PresenterState {
                     let _ = env.exception_clear();
                 }
                 panic!("RustStackPresenter.{method} failed; rebuild the idealyst CLI");
+            }
+        });
+    }
+
+    /// Show exactly `screens`, bottom first. Every screen is unhosted
+    /// first, so one leaving for a surface lays out as that surface's child.
+    fn restack(&self, screens: Vec<GlobalRef>) {
+        self.drop_all();
+        for s in &screens {
+            self.host(s);
+        }
+        backend_android::with_jni_env(|env| {
+            let views = env
+                .new_object_array(screens.len() as jsize, "android/view/View", JObject::null())
+                .expect("View[]");
+            for (at, s) in screens.iter().enumerate() {
+                env.set_object_array_element(&views, at as jsize, s.as_obj()).expect("View[] element");
+            }
+            let called = env.call_method(
+                self.controller.as_obj(),
+                "restack",
+                "([Landroid/view/View;)V",
+                &[JValue::Object(&views)],
+            );
+            if called.is_err() {
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_describe();
+                    let _ = env.exception_clear();
+                }
+                panic!("RustStackPresenter.restack failed; rebuild the idealyst CLI");
+            }
+        });
+        *self.screens.borrow_mut() = screens;
+    }
+
+    fn set_back_override(&self, back: Option<Rc<dyn Fn()>>) {
+        let overridden = back.is_some();
+        *self.back_override.borrow_mut() = back;
+        backend_android::with_jni_env(|env| {
+            let called = env.call_method(
+                self.controller.as_obj(),
+                "setBackOverridden",
+                "(Z)V",
+                &[JValue::Bool(overridden.into())],
+            );
+            if called.is_err() {
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_clear();
+                }
+                log::warn!(
+                    "RustStackPresenter.setBackOverridden unavailable; system Back pops under an open \
+                     surface. Rebuild the idealyst CLI to pick up the runtime change."
+                );
             }
         });
     }
@@ -171,6 +227,7 @@ impl StackPresenter for AndroidStackPresenter {
             controller: controller.clone(),
             screens: RefCell::new(Vec::new()),
             user_pop: RefCell::new(None),
+            back_override: RefCell::new(None),
         });
         let ptr = Box::into_raw(Box::new(state.clone())) as jlong;
         backend_android::with_jni_env(|env| {
@@ -272,6 +329,19 @@ impl StackPresenter for AndroidStackPresenter {
             }) as Rc<dyn Fn(bool)>
         };
 
+        let restack = {
+            let life = life.clone();
+            Rc::new(move |nodes: Vec<Rc<dyn Any>>| {
+                life.state.restack(nodes.iter().filter_map(screen_view).collect());
+            }) as Rc<dyn Fn(Vec<Rc<dyn Any>>)>
+        };
+
+        let set_back_override = {
+            let life = life.clone();
+            Rc::new(move |back: Option<Rc<dyn Fn()>>| life.state.set_back_override(back))
+                as Rc<dyn Fn(Option<Rc<dyn Fn()>>)>
+        };
+
         Some(NativePushHandle {
             host: Rc::new(container),
             seat,
@@ -281,8 +351,8 @@ impl StackPresenter for AndroidStackPresenter {
             reset,
             set_user_pop,
             set_back_enabled,
-            restack: Rc::new(|_| {}),
-            set_back_override: Rc::new(|_| {}),
+            restack,
+            set_back_override,
         })
     }
 }
@@ -322,6 +392,36 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustStackPresenter_native
         // Crash loud, as the backend's own exports do: unwinding into
         // the JVM is undefined behaviour.
         log::error!("RustStackPresenter.nativeUserPop panicked");
+        std::process::abort();
+    }
+}
+
+/// System Back reached the container while a surface is open over it
+/// (`setBackOverridden`): run the handler's Back for the surface.
+///
+/// # Safety
+///
+/// As `nativeUserPop`.
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustStackPresenter_nativeBackOverride(
+    _env: JNIEnv,
+    _this: JObject,
+    ptr: jlong,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let state = (*(ptr as *const Rc<PresenterState>)).clone();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // Cloned out: the Back re-publishes the override.
+        let back = state.back_override.borrow().clone();
+        if let Some(back) = back {
+            back();
+        }
+        backend_android::newcore::schedule_flush();
+    }));
+    if result.is_err() {
+        log::error!("RustStackPresenter.nativeBackOverride panicked");
         std::process::abort();
     }
 }

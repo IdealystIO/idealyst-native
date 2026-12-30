@@ -153,6 +153,18 @@ mod tests {
         assert!(kt.contains("if(claimedDown)returntrue"), "a claimed down's up does not dismiss: {kt}");
     }
 
+    /// Back goes to the portal's `on_back` and Escape stays on
+    /// `on_dismiss`, so a dialog with steps of its own goes back one. The
+    /// JNI half is in `imp`, so this pins the Kotlin.
+    #[test]
+    fn a_modal_sends_back_and_escape_their_own_ways() {
+        let kt = code(MODAL_OVERLAY_KT);
+        assert!(
+            kt.contains("if(event.keyCode==KeyEvent.KEYCODE_BACK)nativeBack(dismissPtr)elsenativeDismiss(dismissPtr)"),
+            "{kt}"
+        );
+    }
+
     /// From API 37 a focused field took Escape to blur itself, so a modal
     /// whose field held focus never saw it and stayed open (the robot-e2e
     /// demo on `showcase_api37`). The field is a `RustEditText`, which

@@ -110,6 +110,7 @@ pub mod logger;
 mod page_meta;
 mod pending_focus;
 mod focus_keep;
+mod focus_restore;
 mod scroll_keep;
 mod phase_timer;
 mod primitives;

@@ -52,6 +52,8 @@ use objc2_ui_kit::{
 };
 use runtime_vocabulary::handlers::nav_native_push::{NativePushHandle, StackPresenter};
 
+use crate::stack_policy::{restack, user_pops};
+
 // ---------------------------------------------------------------------------
 // Delegate — the reverse channel for user-initiated pops
 // ---------------------------------------------------------------------------
@@ -109,7 +111,8 @@ declare_class!(
             let ivars = self.ivars();
             let actual = unsafe { nav.viewControllers().count() };
             let believed = ivars.vcs.borrow().len();
-            if actual >= believed || !ivars.in_step.get() {
+            let popped = user_pops(actual, believed, ivars.in_step.get());
+            if popped == 0 {
                 // We drove this transition (or nothing moved).
                 return;
             }
@@ -121,7 +124,6 @@ declare_class!(
             // `tracked` is updated BEFORE the callbacks so a re-entrant
             // `didShow` (UIKit can nest these during a fast gesture)
             // cannot double-report the same level.
-            let popped = believed - actual;
             ivars.vcs.borrow_mut().truncate(actual);
             let cb = ivars.user_pop.borrow().clone();
             if let Some(cb) = cb {
@@ -439,6 +441,28 @@ impl StackPresenter for IosStackPresenter {
             }) as Rc<dyn Fn(bool)>
         };
 
+        // Exactly these screens, unanimated (a breakpoint crossing, or a
+        // base that uncovers several levels). `wanted` changes before UIKit
+        // hears of it, so `didShow` takes it for our own move.
+        let restack_container = {
+            let container = container.clone();
+            Rc::new(move |nodes: Vec<Rc<dyn Any>>| {
+                let views: Vec<Retained<UIView>> = nodes.iter().filter_map(screen_view).collect();
+                let held = container.wanted.borrow().clone();
+                let (next, dropped) = restack(
+                    &held,
+                    &views,
+                    |vc, view| holds_screen(vc, view),
+                    |view| mount_screen_in_vc(mtm, view),
+                );
+                for at in dropped {
+                    free_screen(&held[at]);
+                }
+                *container.wanted.borrow_mut() = next;
+                container.show(false);
+            }) as Rc<dyn Fn(Vec<Rc<dyn Any>>)>
+        };
+
         Some(NativePushHandle {
             host: Rc::new(IosNode::View(nav_view)),
             seat,
@@ -448,9 +472,33 @@ impl StackPresenter for IosStackPresenter {
             reset,
             set_user_pop,
             set_back_enabled,
-            restack: Rc::new(|_| {}),
+            restack: restack_container,
+            // The swipe-back acts on the base screen, and the handler closes
+            // the surfaces along with it.
             set_back_override: Rc::new(|_| {}),
         })
+    }
+}
+
+/// Whether `screen` is the one `vc` shows.
+fn holds_screen(vc: &UIViewController, screen: &UIView) -> bool {
+    let (Some(vc_view), Some(parent)) = (vc.view(), screen.superview()) else { return false };
+    std::ptr::eq(&*vc_view, &*parent)
+}
+
+/// Take the screen out of a controller leaving the container, so it can be
+/// a surface's child. `mount_screen_in_vc` adds it above its own observer,
+/// pinned with constraints, which leave with it; frames are Taffy's again.
+fn free_screen(vc: &UIViewController) {
+    let Some(vc_view) = vc.view() else { return };
+    let subviews = vc_view.subviews();
+    if subviews.count() < 2 {
+        return;
+    }
+    let Some(screen) = (unsafe { subviews.lastObject() }) else { return };
+    unsafe {
+        screen.removeFromSuperview();
+        let _: () = msg_send![&*screen, setTranslatesAutoresizingMaskIntoConstraints: true];
     }
 }
 

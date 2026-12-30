@@ -32,6 +32,7 @@
 mod chrome;
 mod presenter;
 mod stack;
+mod stack_policy;
 
 use backend_ios::IosNode;
 use objc2::rc::Retained;

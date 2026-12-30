@@ -134,6 +134,15 @@ pub(crate) enum PortalHost {
     },
 }
 
+impl PortalInstance {
+    /// The portal's full-window container.
+    pub(crate) fn overlay(&self) -> &GlobalRef {
+        match &self.host {
+            PortalHost::ViewOverlay { overlay, .. } | PortalHost::Anchored { overlay, .. } => overlay,
+        }
+    }
+}
+
 pub(crate) struct PortalInstance {
     /// The overlay view (+ anchored placement state). Held as a
     /// `GlobalRef` so the JVM doesn't GC it while shown.
@@ -203,6 +212,7 @@ fn create_overlay_portal(
 
     let dismiss_cb_ptr = leak(OverlayDismissCallback {
         inner: RefCell::new(on_dismiss.clone()),
+        back: RefCell::new(None),
     });
 
     let overlay = make_overlay_view(b, trap_focus, on_dismiss.is_some(), dismiss_cb_ptr);
@@ -366,7 +376,7 @@ fn make_overlay_view(
 }
 
 /// The Activity window's decor view, or `None` when `context` has no window.
-fn window_decor_view<'a>(env: &mut JNIEnv<'a>, context: &JObject) -> Option<JObject<'a>> {
+pub(crate) fn window_decor_view<'a>(env: &mut JNIEnv<'a>, context: &JObject) -> Option<JObject<'a>> {
     let window = env
         .call_method(context, "getWindow", "()Landroid/view/Window;", &[])
         .and_then(|v| v.l());
@@ -537,6 +547,7 @@ fn create_anchored_portal(
 ) -> GlobalRef {
     let dismiss_cb_ptr = leak(OverlayDismissCallback {
         inner: RefCell::new(on_dismiss.clone()),
+        back: RefCell::new(None),
     });
     // The same in-window overlay the viewport portal uses — NOT a
     // `PopupWindow` (a second window placed once, unmeasured; see
@@ -718,6 +729,23 @@ pub(crate) fn update_target(b: &mut AndroidBackend, node: &GlobalRef, target: Po
     crate::imp::scheduler::schedule_layout_pass_retry(0);
 }
 
+/// `PortalOps::set_portal_on_back`: `RustModalOverlay` sends
+/// `KEYCODE_BACK` here and leaves `KEYCODE_ESCAPE` on `on_dismiss`. A
+/// portal without an `on_dismiss` is no `RustModalOverlay` and hears no key.
+pub(crate) fn set_on_back(b: &mut AndroidBackend, node: &GlobalRef, on_back: Rc<dyn Fn()>) {
+    let key = AndroidBackend::node_key_of(node);
+    let Some(instance) = b.portal_instances.get(&key) else { return };
+    if instance.dismiss_cb_ptr == 0 {
+        return;
+    }
+    // SAFETY: the box `create_portal` leaked, never freed.
+    let cb = unsafe { &*(instance.dismiss_cb_ptr as *const OverlayDismissCallback) };
+    if cb.inner.borrow().is_none() {
+        log::warn!("a portal's on_back needs an on_dismiss on Android; the system Back passes the portal by");
+    }
+    *cb.back.borrow_mut() = Some(on_back);
+}
+
 /// `PortalOps::update_portal_trap_focus`.
 pub(crate) fn update_trap_focus(b: &mut AndroidBackend, node: &GlobalRef, trap: bool) {
     let key = AndroidBackend::node_key_of(node);
@@ -789,6 +817,7 @@ pub(crate) fn release(b: &mut AndroidBackend, node: &GlobalRef) {
         if instance.dismiss_cb_ptr != 0 {
             let cb = &*(instance.dismiss_cb_ptr as *const OverlayDismissCallback);
             *cb.inner.borrow_mut() = None;
+            *cb.back.borrow_mut() = None;
         }
     }
 

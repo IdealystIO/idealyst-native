@@ -18,6 +18,7 @@ pub(crate) mod hosted_root;
 #[cfg(feature = "async-driver")]
 pub(crate) mod async_executor;
 pub(crate) mod callbacks;
+pub(crate) mod focus_restore;
 mod font;
 mod jni_exports;
 mod live;
@@ -3966,6 +3967,15 @@ impl AndroidBackend {
     pub(crate) fn portal_focus_release_impl(&self, node: &GlobalRef) -> Box<dyn FnOnce()> {
         let container = node.clone();
         Box::new(move || primitives::text_input::blur_focus_within(&container))
+    }
+
+    /// Every portal's full-window container.
+    pub(crate) fn portal_overlays(&self) -> Vec<GlobalRef> {
+        self.portal_instances.values().map(|p| p.overlay().clone()).collect()
+    }
+
+    pub(crate) fn set_portal_on_back_impl(&mut self, node: &GlobalRef, on_back: Rc<dyn Fn()>) {
+        primitives::overlay::set_on_back(self, node, on_back)
     }
 
     pub(crate) fn set_portal_hidden_impl(&mut self, node: &GlobalRef, hidden: bool) {

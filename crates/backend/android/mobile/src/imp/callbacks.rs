@@ -130,6 +130,9 @@ pub(crate) struct SliderChangeCallback {
 /// listener fires → user closure runs again).
 pub(crate) struct OverlayDismissCallback {
     pub(crate) inner: RefCell<Option<Rc<dyn Fn()>>>,
+    /// The portal's `on_back`, which the system Back runs in place of
+    /// `inner`. Blanked with it.
+    pub(crate) back: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 /// Leak a `Box<T>` and return its raw pointer as a `jlong`. Trivial
