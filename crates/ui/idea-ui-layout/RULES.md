@@ -51,6 +51,8 @@ sits against it.**
 | `Flat` | sidebar and screen on one surface, a rule between them | the screen edge to edge; the sidebar a drawer |
 | `Raised` | the screen on a card, the sidebar on the ground behind it | the same as `Flat`: no card |
 
+- The rule runs the whole height of the sidebar, under the status bar and
+  home indicator. While the sidebar is a drawer, both looks draw it.
 - The card is drawn only while the sidebar is pinned. With the sidebar
   away there is nothing for the screen to be raised above.
 - The look is the frame's, normally chosen once for the app. It can

@@ -13,8 +13,8 @@ use idea_ui::{
 use idea_ui_nav::{AppShell, SIDEBAR_SLIDE_MS};
 use runtime_core::{
     accessibility::{AccessibilityTraits, Role},
-    component, derived, pressable, rx, signal, stylesheet, ui, AlignItems, Breakpoint, ChildList, Easing, Element,
-    FlexDirection, IconData, IdealystSchema, IntoElement, JustifyContent, Length, LiveValue, Overflow, Position, Reactive,
+    component, derived, rx, signal, stylesheet, ui, AlignItems, Breakpoint, ChildList, Easing, Element,
+    FlexDirection, IconData, IdealystSchema, JustifyContent, Length, LiveValue, Overflow, Position, Reactive,
     Shadow, Signal, SlotOverride, StyleRules, Tokenized, Transition, ViewHandle,
 };
 
@@ -226,6 +226,11 @@ impl Default for AppFrameProps {
 /// status bar and the home indicator too; only its content is inset from
 /// them. Add no safe-area spacer to `sidebar`.
 ///
+/// The rule between sidebar and screen is the panel's, so it runs the full
+/// height too: the `Flat` look draws it pinned and as a drawer, `Raised`
+/// only as a drawer, where there is no card to part them. A sidebar adds no
+/// trailing border of its own.
+///
 /// The frame does not avoid the soft keyboard: the app viewport never
 /// shrinks for it, and only a `keyboard_avoiding_view` moves out of its
 /// way. On a phone, wrap the frame in one so a field near the bottom of a
@@ -299,6 +304,13 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
             FrameSurface::Raised => SurfaceColor::Background,
         })
     };
+    // The rule between sidebar and screen. The shell draws it on the
+    // edge-to-edge panel; a border on `FrameSidebar` would stop at the safe
+    // areas. A pinned raised sidebar has none: the card's edge parts them.
+    let panel_edge = {
+        let surface = surface.clone();
+        Reactive::derive(move || matches!(surface.get(), FrameSurface::Flat) || state.is_drawer())
+    };
     // One sheet per look for the content rather than a variant: a
     // variant arm cannot be scoped to a breakpoint, and the card is the
     // desktop's alone. The seat picks between the two sheets, so a
@@ -362,6 +374,7 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
                 width = width,
                 resizing = dragging,
                 panel_background = panel_background,
+                panel_edge = panel_edge,
                 sheet_width = Some(sheet_width),
             ) {
                 view(style = content_style) { screen }
@@ -658,27 +671,26 @@ pub fn SidebarItem(props: &SidebarItemProps) -> Element {
         sidebar.drawer.set(false);
         go();
     };
-    // `pressable` takes its children by value: `ui!` owns no pressable
-    // tag, so the vec is the primitive's signature.
-    let row = pressable(vec![seat, trail], press).with_style(row_style);
     // The active row is the open screen: `CURRENT` (web
     // `aria-current="page"`, selected natively), so assistive tech says
     // which destination is open as well as the wash shows it. A live
     // `active` writes it in place, keeping focus; a `Static(false)` row
     // carries no binding.
+    let current = |on: bool| if on { AccessibilityTraits::CURRENT } else { AccessibilityTraits::empty() };
     let row = match active.live() {
-        LiveValue::Static(false) => row,
-        LiveValue::Static(true) => row.a11y_traits(AccessibilityTraits::CURRENT),
-        live => row.a11y_state(move || match live.get() {
-            true => AccessibilityTraits::CURRENT,
-            false => AccessibilityTraits::empty(),
-        }),
+        LiveValue::Static(on) => ui! {
+            pressable(on_click = press, style = row_style, a11y_traits = current(on), test_id = test_id) {
+                seat
+                trail
+            }
+        },
+        live => ui! {
+            pressable(on_click = press, style = row_style, a11y_state = move || current(live.get()), test_id = test_id) {
+                seat
+                trail
+            }
+        },
     };
-    let row = match test_id {
-        Some(id) => row.test_id(id),
-        None => row,
-    }
-    .into_element();
     ui! {
         // The rail has no label to read, so the row says its name on
         // hover; with the label on show it would only repeat it.
@@ -825,9 +837,9 @@ stylesheet! {
 stylesheet! {
     // Fills the shell's panel seat and paints over it, so the sidebar
     // takes the frame's look at both of its seats. Flat: the screen's
-    // surface and a rule. Raised: the ground, and no rule, since the
-    // card's own edge parts them. The seat is inset from the safe areas,
-    // so `panel_background` must name the same colour as each arm here.
+    // surface. Raised: the ground. The seat is inset from the safe areas,
+    // so `panel_background` must name the same colour as each arm here, and
+    // the rule beside it is the shell's `panel_edge`.
     FrameSidebar<idea_ui::IdeaThemeRef> {
         base(_t) {
             flex_direction: FlexDirection::Column,
@@ -839,11 +851,7 @@ stylesheet! {
         }
         variant surface {
             #[default]
-            flat(t) {
-                background: t.color.surface(),
-                border_right_width: 1.0,
-                border_right_color: t.color.border(),
-            }
+            flat(t) { background: t.color.surface() }
             raised(t) { background: t.color.background() }
         }
     }

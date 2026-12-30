@@ -40,6 +40,12 @@
 //! it there: a fill on the sidebar content stops at the safe area, and the
 //! panel's shows above and below it.
 //!
+//! The panel also draws the rule that parts it from the page, on its
+//! trailing side (`panel_edge`, on by default). It runs the full height,
+//! under the status bar and home indicator, which a border on the sidebar's
+//! content cannot. A sidebar that draws its own trailing border passes
+//! `panel_edge = false`.
+//!
 //! The author's hamburger (in a header inside `children`) toggles `is_open`
 //! and hides itself when [`sidebar_pinned`] reports true; sidebar links close
 //! the drawer only when unpinned (`if !sidebar_pinned(pin_at) { is_open.set(false) }`).
@@ -59,9 +65,11 @@
 //! the pointer passes `resizing` while the drag runs, so it is followed at
 //! once, and a saved width passes `sheet_width`.
 
+use idea_theme::extensible::with_idea_theme;
+use idea_theme::theme::IdeaTheme;
 use idea_ui::{Surface, SurfaceColor};
 use runtime_core::{
-    component, current_breakpoint, pressable, ui, Breakpoint, ChildList, Color, Easing, Element,
+    component, current_breakpoint, ui, Breakpoint, ChildList, Color, Easing, Element,
     FlexDirection, IdealystSchema, Length, PointerEvents, Position, Reactive, SafeAreaSides,
     Signal, StyleApplication, StyleRules, StyleSheet, Tokenized, Transform, Transition,
 };
@@ -85,6 +93,10 @@ const DRAWER_Z: i32 = 3;
 /// back while a rail widens — lands on the rail rather than being cut off
 /// by it.
 const PINNED_PANEL_Z: i32 = 0;
+
+/// The width of the panel's trailing rule: the hairline the kit's other
+/// rules are drawn at. The theme has no token for a border's width.
+const PANEL_EDGE_WIDTH: f32 = 1.0;
 
 /// The screen edges the panel touches, pinned or as a drawer: it runs the
 /// full height on the leading edge, so its content clears the status bar,
@@ -136,6 +148,12 @@ pub struct AppShellProps {
     /// than on the sidebar's content, which is inset from the status bar
     /// and the home indicator. A signal or `rx!` repaints in place.
     pub panel_background: SurfaceColor,
+    /// A rule in the theme's border colour on the panel's trailing side,
+    /// pinned or as a drawer, running the panel's whole height, safe areas
+    /// included. Default `true`. Turn it off for a sidebar that draws its
+    /// own trailing border, or for a look with no rule. A signal or `rx!`
+    /// adds and removes it in place.
+    pub panel_edge: bool,
     /// With a live `width`, the width the shell's sheets are built for.
     /// Default: `width`'s value at build. Pass a constant when that value is
     /// the reader's (a saved width): under `--premint-only` a sheet for a
@@ -158,6 +176,7 @@ impl Default for AppShellProps {
             width: Reactive::Static(280.0),
             resizing: Reactive::Static(false),
             panel_background: Reactive::Static(SurfaceColor::Surface),
+            panel_edge: Reactive::Static(true),
             sheet_width: None,
             children: Vec::new(),
         }
@@ -183,6 +202,9 @@ pub fn AppShell(props: AppShellProps) -> Element {
     };
     let resizing = props.resizing;
     let panel_background = props.panel_background;
+    let panel_edge = props.panel_edge;
+    // A token reference, so the rule follows a theme swap.
+    let edge_color = with_idea_theme(|theme| theme.colors().border.clone());
     // Under a drag every geometry transition is zeroed, inline, so the
     // edge stays under the pointer.
     let at_once = || Some(Transition::new(0, Easing::Linear));
@@ -377,6 +399,10 @@ pub fn AppShell(props: AppShellProps) -> Element {
     // No compound needed: the `open` arm sets only the transform, which
     // agrees with the pinned arm's (translateX(0)), so merge order
     // between them cannot matter.
+    // The trailing rule is the `edge` axis, on the panel itself: the panel
+    // runs edge to edge, where the content seat inside it stops at the
+    // safe areas. Its border insets the `Surface` by its width, so the
+    // sidebar never paints over it.
     let panel_sheet = runtime_core::cached_stylesheet(
         cache_key(width, pin_axis, 2),
         move || {
@@ -411,6 +437,11 @@ pub fn AppShell(props: AppShellProps) -> Element {
             .variant("open", "on", |_| StyleRules {
                 transform: Some(vec![Transform::TranslateX(Length::Px(0.0))]),
                 ..Default::default()
+            })
+            .variant("edge", "on", move |_| StyleRules {
+                border_right_width: Some(Tokenized::Literal(PANEL_EDGE_WIDTH)),
+                border_right_color: Some(edge_color.clone()),
+                ..Default::default()
             });
             if let Some(axis) = pin_axis {
                 sheet = sheet.variant(axis, "on", |_| StyleRules {
@@ -431,6 +462,10 @@ pub fn AppShell(props: AppShellProps) -> Element {
             if open {
                 app = app.with("open", "on");
             }
+            let edge = panel_edge.get();
+            if edge {
+                app = app.with("edge", "on");
+            }
             if width_live {
                 // Same three states the sheet's arms encode — closed
                 // drawer parked off-canvas by its own width, open drawer
@@ -439,13 +474,18 @@ pub fn AppShell(props: AppShellProps) -> Element {
                 // included.
                 let w = width_prop.get();
                 let shown = open || sidebar_pinned(pin_at);
+                // A border keeps its width in a panel 0 wide, so a sidebar
+                // collapsed to nothing parks its rule just past the edge.
+                let offset = if w <= 0.0 {
+                    if edge { -PANEL_EDGE_WIDTH } else { 0.0 }
+                } else if shown {
+                    0.0
+                } else {
+                    -w
+                };
                 app = app.with_inline(StyleRules {
                     width: Some(Length::Px(w).into()),
-                    transform: Some(vec![Transform::TranslateX(Length::Px(if shown {
-                        0.0
-                    } else {
-                        -w
-                    }))]),
+                    transform: Some(vec![Transform::TranslateX(Length::Px(offset))]),
                     width_transition: resizing.get().then(at_once).flatten(),
                     transform_transition: resizing.get().then(at_once).flatten(),
                     ..Default::default()
@@ -456,11 +496,9 @@ pub fn AppShell(props: AppShellProps) -> Element {
     };
 
     let close = move || is_open.set(false);
-    let scrim = pressable(Vec::new(), close).with_style(scrim_style);
-    let scrim: Element = match idea_ui::testing::part(test_id, "scrim") {
-        Some(id) => scrim.test_id(id),
-        None => scrim,
-    }.into();
+    let scrim: Element = ui! {
+        pressable(on_click = close, style = scrim_style, test_id = idea_ui::testing::part(test_id, "scrim")) {}
+    };
 
     // The panel's content seat: the column the sidebar's children lay out
     // in, padded clear of the system chrome on the three screen edges the
@@ -637,6 +675,34 @@ mod tests {
                     "panel declares itself a flex column (pinned = {pinned})"
                 );
             }
+        });
+    }
+
+    /// #4311: the trailing rule is the panel's own border, on unless the
+    /// author turns it off, pinned and as a drawer, and a live
+    /// `panel_edge` adds and removes it in place.
+    #[test]
+    fn panel_edge_is_on_by_default_and_live() {
+        with_test_world(|| {
+            let edge = |panel: &TStyle, pinned| {
+                let rules = resolve(panel, pinned);
+                let color = rules.border_right_color.as_ref().and_then(|c| c.name().map(str::to_string));
+                (rules.border_right_width.clone(), color)
+            };
+            let drawn = (Some(Tokenized::Literal(PANEL_EDGE_WIDTH)), Some("color-border".to_string()));
+            let (_, _, panel) = parts(shell(runtime_core::signal(false)));
+            assert_eq!(edge(&panel, false), drawn);
+            assert_eq!(edge(&panel, true), drawn);
+
+            let on = runtime_core::signal(false);
+            let (_, _, panel) = parts(AppShell(AppShellProps {
+                panel_edge: Reactive::derive(move || on.get()),
+                ..Default::default()
+            }));
+            assert_eq!(edge(&panel, false), (None, None));
+            on.set(true);
+            commit();
+            assert_eq!(edge(&panel, false), drawn);
         });
     }
 
