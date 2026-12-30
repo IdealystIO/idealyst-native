@@ -142,6 +142,8 @@ pub struct IosBackend {
     mtm: MainThreadMarker,
     host_root: Option<Retained<UIView>>,
     callback_targets: Vec<Retained<NSObject>>,
+    /// Target and delegate of every tap-to-dismiss-the-keyboard recognizer.
+    keyboard_dismiss_target: Option<Retained<callbacks::KeyboardDismissTarget>>,
     /// The app-level key source installed by `set_keyboard_sink` (an
     /// invisible first-responder view overriding the four `presses*`
     /// methods, plus its app-resign-active observer). Retained here;
@@ -840,6 +842,7 @@ impl IosBackend {
             mtm,
             host_root: None,
             callback_targets: Vec::new(),
+            keyboard_dismiss_target: None,
             app_keyboard: None,
             app_pointer: None,
             cursor_hider: None,
@@ -1252,32 +1255,8 @@ impl IosBackend {
         };
         self.callback_targets.push(kb_obj);
 
-        // Tap-to-dismiss: a tap outside any text input ends editing, blurring
-        // the active field — iOS parity with web/macOS (clicking outside an
-        // input blurs it). `cancelsTouchesInView = NO` so the tap still reaches
-        // what is under it; a control that takes the tap dismisses itself
-        // (`press_dismiss_policy`). The target's `shouldReceiveTouch:` skips
-        // taps on text inputs so field→field focus transfer stays a clean
-        // native handoff. The field's `on_blur` veto still applies via
-        // `textFieldShouldEndEditing:`.
-        let dismiss_target = callbacks::KeyboardDismissTarget::new(self.mtm);
-        let tap: Retained<NSObject> = unsafe {
-            let alloc: *mut NSObject = msg_send![objc2::class!(UITapGestureRecognizer), alloc];
-            let inited: *mut NSObject = msg_send![
-                alloc,
-                initWithTarget: &*dismiss_target,
-                action: objc2::sel!(dismiss:),
-            ];
-            Retained::from_raw(inited).expect("UITapGestureRecognizer init returned nil")
-        };
-        let _: () = unsafe { msg_send![&tap, setCancelsTouchesInView: false] };
-        let _: () = unsafe { msg_send![&tap, setDelegate: &*dismiss_target] };
-        let _: () = unsafe { msg_send![&view, addGestureRecognizer: &*tap] };
-        let dt_obj: Retained<NSObject> = unsafe {
-            let ptr = Retained::as_ptr(&dismiss_target) as *mut NSObject;
-            Retained::retain(ptr).unwrap()
-        };
-        self.callback_targets.push(dt_obj);
+        // Tap-to-dismiss on the page; a portal gets its own.
+        self.install_keyboard_dismiss(&view);
 
         // The overlay responder's home: Escape with nothing focused
         // (`keyboard`, "Escape closes the topmost overlay").
@@ -2160,14 +2139,7 @@ impl IosBackend {
             self.set_button_icons(&button, leading_icon, trailing_icon);
         }
 
-        // Weak: the target outlives a released button until its own release.
-        let pressed = objc2::rc::WeakId::from_retained(&button);
-        let fire = on_click.fire.clone();
-        let on_press = Rc::new(move || {
-            let dismisses = pressed.load().is_some_and(|b| callbacks::press_dismisses_keyboard(&b));
-            crate::press_dismiss_policy::press(dismisses, || fire());
-        });
-        let target = CallbackTarget::new(self.mtm, on_press);
+        let target = CallbackTarget::new(self.mtm, on_click.fire.clone());
         let sel = objc2::sel!(invoke);
         let _: () = unsafe {
             msg_send![&button, addTarget: &*target, action: sel, forControlEvents: 64u64]
@@ -3314,6 +3286,7 @@ impl IosBackend {
         let view: Retained<UIView> = Retained::into_super(touch_view);
         let _: () = unsafe { msg_send![&view, setUserInteractionEnabled: true] };
         self.install_press_recognizer(&view, on_click, runtime_shared::PressActivation::Release);
+        Self::mark_surface_press(&view, a11y);
 
         let _ = self.layout_for_view(&view);
         let node = IosNode::View(view);
@@ -3340,6 +3313,7 @@ impl IosBackend {
         let view: Retained<UIView> = Retained::into_super(touch_view);
         let _: () = unsafe { msg_send![&view, setUserInteractionEnabled: true] };
         self.install_press_recognizer(&view, on_press, runtime_shared::PressActivation::Down);
+        Self::mark_surface_press(&view, a11y);
 
         let _ = self.layout_for_view(&view);
         let node = IosNode::View(view);
@@ -3349,6 +3323,54 @@ impl IosBackend {
             Some(runtime_shared::accessibility::Role::Button),
         );
         node
+    }
+
+    /// A tap on blank space under `view` ends editing: iOS parity with
+    /// web/macOS, where clicking outside an input blurs it. Installed on the
+    /// host root and on each portal container (which is in the window beside
+    /// the root). `cancelsTouchesInView = NO` so the tap still reaches what is
+    /// under it; the target's `shouldReceiveTouch:` skips text inputs, so
+    /// field→field focus transfer stays a clean native handoff, and
+    /// `preserves_focus` regions. The field's `on_blur` veto still applies via
+    /// `textFieldShouldEndEditing:`.
+    fn install_keyboard_dismiss(&mut self, view: &UIView) {
+        let mtm = self.mtm;
+        let target = self
+            .keyboard_dismiss_target
+            .get_or_insert_with(|| callbacks::KeyboardDismissTarget::new(mtm));
+        let tap: Retained<NSObject> = unsafe {
+            let alloc: *mut NSObject = msg_send![objc2::class!(UITapGestureRecognizer), alloc];
+            let inited: *mut NSObject = msg_send![
+                alloc,
+                initWithTarget: &**target,
+                action: objc2::sel!(dismiss:),
+            ];
+            Retained::from_raw(inited).expect("UITapGestureRecognizer init returned nil")
+        };
+        let _: () = unsafe { msg_send![&tap, setCancelsTouchesInView: false] };
+        let _: () = unsafe { msg_send![&tap, setDelegate: &**target] };
+        let _: () = unsafe { msg_send![view, addGestureRecognizer: &*tap] };
+    }
+
+    /// A pressable that is a dialog surface, or hidden from assistive tech (a
+    /// backdrop's hit area), only swallows taps: name its recognizer so a tap
+    /// on it also dismisses the keyboard
+    /// ([`callbacks::SURFACE_RECOGNIZER_NAME`]).
+    fn mark_surface_press(view: &UIView, a11y: &runtime_shared::accessibility::AccessibilityProps) {
+        let surface = a11y.hidden || a11y.role == Some(runtime_shared::accessibility::Role::Dialog);
+        if !surface {
+            return;
+        }
+        let recognizers: *mut NSObject = unsafe { msg_send![view, gestureRecognizers] };
+        if recognizers.is_null() {
+            return;
+        }
+        let name = NSString::from_str(callbacks::SURFACE_RECOGNIZER_NAME);
+        let count: usize = unsafe { msg_send![recognizers, count] };
+        for i in 0..count {
+            let recognizer: *mut NSObject = unsafe { msg_send![recognizers, objectAtIndex: i] };
+            let _: () = unsafe { msg_send![recognizer, setName: &*name] };
+        }
     }
 
     /// The recognizer that is a pressable's press.
@@ -4854,6 +4876,8 @@ impl IosBackend {
         );
         let key = &*content_view as *const UIView as usize;
         self.portal_instances.insert(key, entry);
+        // The host root's dismiss recognizer never sees a touch in a portal.
+        self.install_keyboard_dismiss(&content_view);
 
         // Register the container in the layout tree as a Taffy root.
         // It's orphan (no parent in Taffy because `insert` skips its

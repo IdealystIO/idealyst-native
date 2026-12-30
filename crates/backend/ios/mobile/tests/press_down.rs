@@ -51,7 +51,7 @@ mod imp {
     use objc2_ui_kit::{UIView, UIWindow};
     use runtime_shared::accessibility::AccessibilityProps;
     use runtime_shared::{TouchEvent, TouchPhase, TouchResponse};
-    use runtime_vocabulary::caps::{ButtonOps, InputOps, PressableOps, ViewOps};
+    use runtime_vocabulary::caps::{InputOps, PortalOps, PressableOps, ViewOps};
 
     // UIGestureRecognizerState.
     const POSSIBLE: isize = 0;
@@ -292,46 +292,36 @@ mod imp {
         }
     }
 
-    /// #4314: a tap on a pressable or a `button` left the field being typed
-    /// in focused, because the host root's dismiss recognizer never gets a
-    /// tap a control takes. Each now dismisses from its own action, unless it
-    /// sits in a focus-preserving view. The touch has no view here (`UITouch`
-    /// can't be given one), so the preserving case runs on the `button`,
-    /// which reads its own ancestors.
-    fn regression_4314_a_press_dismisses_the_keyboard(mtm: MainThreadMarker, backend: &mut IosBackend) {
-        use runtime_shared::TextEntryFocus;
-        let field = Rc::new_cyclic(|me: &std::rc::Weak<TextEntryFocus>| {
-            let me = me.clone();
-            TextEntryFocus::with_blur(Rc::new(move || me.upgrade().unwrap().set(false)))
-        });
+    /// #4314: a tap on a control keeps the keyboard up and a tap on blank
+    /// space puts it away, in a portal too. UIKit can't be made to run a real
+    /// touch from a test process, so this pins what decides it: a control's
+    /// recognizer allows no other to recognize with it, a surface pressable's
+    /// does, and a portal carries the dismiss recognizer.
+    fn regression_4314_only_blank_taps_dismiss_the_keyboard(_mtm: MainThreadMarker, backend: &mut IosBackend) {
+        use runtime_shared::accessibility::Role;
+        use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
 
-        let fx = fixture(mtm, backend, false);
-        let gr = &recognizers(fx.node.as_view())[0];
-        let target: Retained<AnyObject> = unsafe { msg_send_id![&**gr, delegate] };
-        let touch: Retained<AnyObject> = unsafe { msg_send_id![class!(UITouch), new] };
-        field.set(true);
-        let _: Bool = unsafe { msg_send![&*target, gestureRecognizer: &**gr, shouldReceiveTouch: &*touch] };
-        assert!(field.is_focused(), "not at touch-down: it may become a scroll");
-        let _: () = unsafe { msg_send![&*target, invoke] };
-        assert_eq!(fx.presses.get(), 1);
-        assert!(!field.is_focused(), "a pressable's tap dismisses");
-
-        let a11y = AccessibilityProps::default();
-        let action = runtime_shared::IntoAction::into_action(|| {});
-        let button = backend.create_button("Menu", &action, None, None, &a11y);
-        let wrap = backend.create_view(&a11y);
-        // UIControlEventTouchUpInside = 1 << 6.
-        let tap = |b: &IosNode| {
-            let _: () = unsafe { msg_send![b.as_view(), sendActionsForControlEvents: 64usize] };
+        let portal = backend.create_portal(
+            PortalTarget::Viewport(ViewportPlacement::FullScreen),
+            None,
+            false,
+            &AccessibilityProps::default(),
+        );
+        let dismiss = &recognizers(portal.as_view())[0];
+        let target: Retained<AnyObject> = unsafe { msg_send_id![&**dismiss, delegate] };
+        let with = |a11y: AccessibilityProps, backend: &mut IosBackend| {
+            let node = backend.create_pressable(Rc::new(|| {}), &a11y);
+            let press = &recognizers(node.as_view())[0];
+            let both: Bool = unsafe {
+                msg_send![&*target, gestureRecognizer: &**dismiss, shouldRecognizeSimultaneouslyWithGestureRecognizer: &**press]
+            };
+            both.as_bool()
         };
-        let _: () = unsafe { msg_send![wrap.as_view(), addSubview: button.as_view()] };
-        backend.mark_preserves_focus(&wrap);
-        field.set(true);
-        tap(&button);
-        assert!(field.is_focused(), "a focus-preserving ancestor keeps the keyboard");
-        backend.set_preserves_focus(&wrap, false);
-        tap(&button);
-        assert!(!field.is_focused(), "a button's tap dismisses");
+        assert!(!with(AccessibilityProps::default(), backend), "a control keeps the keyboard");
+        let dialog = AccessibilityProps { role: Some(Role::Dialog), ..Default::default() };
+        assert!(with(dialog, backend), "a modal's card is blank space");
+        let hidden = AccessibilityProps { hidden: true, ..Default::default() };
+        assert!(with(hidden, backend), "so is a backdrop");
     }
 
     pub fn run() {
@@ -351,7 +341,7 @@ mod imp {
                 "regression_press_down_reports_the_held_fingers_travel",
                 regression_press_down_reports_the_held_fingers_travel,
             ),
-            ("regression_4314_a_press_dismisses_the_keyboard", regression_4314_a_press_dismisses_the_keyboard),
+            ("regression_4314_only_blank_taps_dismiss_the_keyboard", regression_4314_only_blank_taps_dismiss_the_keyboard),
             ("voiceover_and_handle_click_fire_once", voiceover_and_handle_click_fire_once),
         ];
         for (name, t) in tests {
