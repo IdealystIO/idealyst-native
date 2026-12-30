@@ -13,6 +13,12 @@ The probe app is `examples/hit-slop-demo`: sections 1 to 13 hold the steps below
 Every press that should reach a control fires exactly once and shows the
 pressed state while the finger is down.
 
+`run-host.sh` in this folder checks the moved events without an emulator:
+it runs `RustHitSlop.kt` over Android's own `MotionEvent` and view dispatch
+(layoutlib, from Android Studio), and `cargo test -p backend-android-mobile`
+runs it too. It does not cover the JNI call or the scan for controls, which
+need a window; the steps below do.
+
 ## Use cases
 
 1. **UC-1 near miss.** Tap 6 dp below a 28 dp icon button on empty space:

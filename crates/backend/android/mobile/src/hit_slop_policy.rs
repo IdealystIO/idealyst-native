@@ -53,7 +53,9 @@
 //! work as on the view's box. A move costs no JNI call, so the arithmetic is
 //! in Kotlin; this module computes the numbers it needs once, at the press's
 //! start ([`SlopShift`]), and `shift_model` states the arithmetic so the rule
-//! is testable here. Per axis, with the finger at `v`:
+//! is testable here. `tests/hit_slop_host.rs` runs the Kotlin itself, over
+//! Android's own events and view dispatch, where Android Studio is
+//! installed. Per axis, with the finger at `v`:
 //!
 //! - inside the tap area: `v + shift`, held inside the view's box (and less
 //!   than Android's touch slop past it), so the press stays down;
