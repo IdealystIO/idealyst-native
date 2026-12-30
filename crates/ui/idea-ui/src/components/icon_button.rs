@@ -21,8 +21,8 @@
 //! glyph, in the fill's foreground).
 //!
 //! The square is its `size` step's side at every width. On a phone the
-//! `root` slot also takes presses up to 44 pt around it (a tap area,
-//! [`crate::touch::tap_area`]); nothing moves or is drawn. One button opts
+//! `root` slot takes presses in an area of at least 44 x 44 pt centred on it
+//! ([`crate::touch::tap_area`]); nothing moves or is drawn. One button opts
 //! out with `styles = IconButtonSlotStyles::default().root(no_tap_area())`,
 //! an app with `IconButtonStyles::restyle(|s| { s.root().base(|_| no_tap_area()); })`.
 //! To grow the square itself instead, restyle with

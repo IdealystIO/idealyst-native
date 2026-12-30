@@ -53,7 +53,7 @@ pub fn button() -> Element {
                 P(content = "Sm / Md / Lg drive padding and font scale together.".to_string())
                 DemoSurface { button_size_row() }
                 P(content = "Every size keeps its natural size at every width. On a phone (below the \
-                    `Md` breakpoint) the button also takes presses up to 44 pt around it, a tap area \
+                    `Md` breakpoint) the button takes presses in an area of at least 44 x 44 pt \
                     (`min_hit_size` of `idea_ui::touch::MIN_TOUCH_TARGET_PX`): nothing moves and nothing \
                     is drawn. It ships as build-time CSS (`@media` on web) like every other arm. Opt one \
                     button out with the root slot override, or every Button with a restyle:".to_string())
@@ -319,8 +319,8 @@ pub fn icon_button() -> Element {
         ui! {
             Section(title = "Sizes".to_string()) {
                 P(content = "Sm / Md / Lg map to 24 / 32 / 48 px squares — a closed enum \
-                    because the size controls the square footprint. On a phone every size also takes \
-                    presses up to 44 pt around it, as on Button: below the `Md` breakpoint the square \
+                    because the size controls the square footprint. On a phone every size takes \
+                    presses in an area of at least 44 x 44 pt, as on Button: below the `Md` breakpoint the square \
                     carries a `min_hit_size` of `idea_ui::touch::MIN_TOUCH_TARGET_PX`, and its box stays \
                     its size. Opt one out with `styles = IconButtonSlotStyles::default().root(no_tap_area())`.".to_string())
                 DemoSurface { icon_button_size_row() }

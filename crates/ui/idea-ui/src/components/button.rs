@@ -21,8 +21,8 @@
 //! style is a class lookup.
 //!
 //! The box is its `size` step's natural size at every width. On a phone the
-//! `root` slot also takes presses up to 44 pt around it (a tap area,
-//! [`crate::touch::tap_area`]); nothing moves or is drawn. One button opts
+//! `root` slot takes presses in an area of at least 44 x 44 pt centred on it
+//! ([`crate::touch::tap_area`]); nothing moves or is drawn. One button opts
 //! out with `styles = ButtonSlotStyles::default().root(no_tap_area())`, an
 //! app with `ButtonStyles::restyle(|s| { s.root().base(|_| no_tap_area()); })`.
 //! To grow the box itself instead, restyle with

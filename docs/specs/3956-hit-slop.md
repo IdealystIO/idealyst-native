@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Approved, 2026-12-30 |
-| Version | 0.2.2 |
+| Status | Built, waiting for review and for T-14 and T-16 |
+| Version | 0.3.0 |
 | Author | Hit slop coordinator session (Opus), 2026-12-30 |
 | LumiTask | [#3956](https://lumitask.app/lumi/idealyst/t/3956); later backends [#4298](https://lumitask.app/lumi/idealyst/t/4298) |
 | Design | None needed: nothing is drawn |
@@ -211,7 +211,11 @@ No database. The new `StyleRules` fields, placed right after
   it asks Rust to `resolve`. For a slop press it moves that pointer's
   coordinates by (probe − touch) for the whole gesture, so Android's own
   dispatch, press state and scroll interception all run as for a press on
-  the box.
+  the box. On an axis no ancestor can scroll, the moved point is held near
+  the box while the finger is in the tap area and pushed clear of it
+  outside, so the press ends where BR-12 says. On a scrollable axis it
+  isn't, so a scroll follows the finger; a lift just outside the tap area,
+  within Android's touch slop, may still complete there.
 
 - **API-6 `idea_ui::touch::tap_area(slot)`** and `no_tap_area()`:
   `min_hit_size` 44 on the base, 0 from `touch_target_release()` up, and
@@ -500,3 +504,5 @@ everything against this spec and asks Nicho before T-14 and T-16.
   point is left out; it doesn't end the search, which would break BR-3.
 - 0.2.2 2026-12-30: API-3 and T-10: the web backend registers the custom
   properties, not the shared reset (WP-2).
+- 0.3.0 2026-12-30: WP-1 to WP-5 built. API-5: how a moving finger maps on
+  Android.

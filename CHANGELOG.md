@@ -144,10 +144,10 @@ releases.
   (`mcp-design-server` patch) says so.
 
 - **Buttons, icon buttons, checkboxes and radios take presses past their
-  edge on a phone** (`idea-ui` minor; #3956). On a phone (below `md`) a press
-  that lands up to 44 pt around a `Button`, an `IconButton`, a `Checkbox`'s
-  square or a `Radio`'s ring goes to that control, as a press on its own box
-  does. Nothing moves and nothing is drawn: the box keeps its size, and
+  edge on a phone** (`idea-ui` minor; #3956). On a phone (below `md`) a
+  `Button`, an `IconButton`, a `Checkbox`'s square and a `Radio`'s ring take
+  presses in an area of at least 44 x 44 pt centred on them, as they do on
+  their own box: a 32 pt button reaches 6 pt past each edge. Nothing moves and nothing is drawn: the box keeps its size, and
   layout, scroll extents and painting are as before. From `md` up the area is
   the box. A press never goes past a view that takes it itself, so a control
   beside another keeps its own box, and a gap between two small controls

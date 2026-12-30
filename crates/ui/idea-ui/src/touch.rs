@@ -36,8 +36,8 @@
 //! Choosing for a new component: give a small pressable the tap area when
 //! its neighbours can spare the room. Use the touch target when the control
 //! must be 44 pt in the layout itself, such as a row in a list or a field
-//! that sits beside others of that height, and for anything a tap area
-//! cannot reach (a text field takes focus from its own box only).
+//! that sits beside others of that height, and where neighbours are so
+//! close that they would share the gap and each end up under 44 pt.
 //!
 //! Where two tap areas meet, a view's own box always wins, and a gap
 //! between two small controls is split down the middle, each taking the

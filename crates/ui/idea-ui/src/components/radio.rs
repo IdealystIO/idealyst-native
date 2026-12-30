@@ -178,7 +178,8 @@ fn group_gap(s: &mut SlotRestyle<'_, RadioStyles>) {
     });
 }
 
-/// The phone tap area (`tap_area`), the selected ring's stroke — the tone's solid accent, not the recipe's
+/// The phone tap area (`tap_area`), then the selected ring's stroke: the
+/// tone's solid accent, not the recipe's
 /// foreground (for Filled that is the on-fill contrast color, white: an
 /// invisible ring on a light surface) — and, above it, the 2px focus
 /// ring. The stroke is a compound, so the focus ring is one too.
