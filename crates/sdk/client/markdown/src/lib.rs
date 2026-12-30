@@ -79,7 +79,7 @@ use runtime_scene::{item, Element, Host, MountCx, Registry};
 use runtime_vocabulary::caps::{IntrospectionOps, ScrollOps, TextOps};
 use runtime_vocabulary::glue::{effect, switch, BuildElement, IntoElement, Reactive};
 use runtime_vocabulary::robot_ext::ExtensionElement;
-use runtime_vocabulary::style_attach::StyleServices;
+use runtime_vocabulary::style_attach::{themed_text_rules, StyleServices};
 
 use styles::{overlay, track_rule_tokens, track_run_tokens, InlineLooks, Look, Part, SharedStyles, Slot};
 
@@ -522,12 +522,18 @@ fn apply_styles<H>(
 ) where
     H: StyleServices + TextOps + 'static,
 {
+    // A native text node takes the theme's colour and font where its slots
+    // name none, as a `text` element does.
+    let themed = themed_text_rules(backend);
     let backend = backend.clone();
     let mut first = true;
     let _styling = effect(move || {
         for (node, look) in &looks {
-            let rules = Rc::new(look.rules(&styles, line_height));
+            let mut rules = Rc::new(look.rules(&styles, line_height));
             track_rule_tokens(&rules);
+            if look.draws_text {
+                rules = themed(rules);
+            }
             backend.borrow_mut().apply_style(node, &rules);
         }
         for (node, runs) in &texts {
@@ -591,13 +597,7 @@ where
                 // HTML collapses those, and the marker touched its text.
                 let marker = backend.borrow_mut().create_text(&item.marker, &b.a11y);
                 drop(ExtensionElement::text(item.marker.clone()).register(backend, &marker));
-                b.looks.push((
-                    marker.clone(),
-                    Look::new(
-                        StyleRules::default(),
-                        vec![(Slot::Root, Part::Text), (Slot::ListItem, Part::Text), (Slot::ListMarker, Part::Text)],
-                    ),
-                ));
+                b.looks.push((marker.clone(), Look::text([Slot::Root, Slot::ListItem, Slot::ListMarker])));
                 backend.borrow_mut().insert(&mut row, marker);
 
                 let content = backend.borrow_mut().create_element("div");
@@ -697,10 +697,7 @@ where
     ));
     let txt = backend.borrow_mut().create_text(text, &b.a11y);
     drop(ExtensionElement::text(text.to_string()).register(backend, &txt));
-    b.looks.push((
-        txt.clone(),
-        Look::new(StyleRules::default(), vec![(Slot::Root, Part::Text), (Slot::CodeBlock, Part::Text)]),
-    ));
+    b.looks.push((txt.clone(), Look::text([Slot::Root, Slot::CodeBlock])));
     backend.borrow_mut().insert(&mut pre, txt);
     let mut scroller = scroller;
     backend.borrow_mut().insert(&mut scroller, pre);
@@ -767,7 +764,7 @@ where
         }
         backend.borrow_mut().set_text_link_handler(&node, activate);
     }
-    let mut look = Look::new(StyleRules::default(), slots.iter().map(|s| (*s, Part::Text)).collect());
+    let mut look = Look::text(slots.iter().copied());
     look.over = over;
     b.looks.push((node.clone(), look));
     if text_runs.iter().any(|r| r.style.is_some()) {

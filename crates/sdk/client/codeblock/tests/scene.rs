@@ -9,11 +9,17 @@
 //! emission order or per-span styling drifts, these fail before the SSG
 //! diff does.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
 use codeblock::{code_block, code_editor, Decoration, DecorationStyle, Underline};
 use host_mock::Harness;
 use runtime_scene::Realized;
-use runtime_shared::{Color, StyleRules, Tokenized};
+use runtime_shared::text_scale::{self as ts, TextScaler};
+use runtime_shared::{Color, FontFamily, Length, StyleRules, Tokenized};
 use runtime_vocabulary::glue::IntoElement;
+use runtime_vocabulary::theme::set_default_text_font;
 use runtime_world::{signal, Signal};
 
 fn harness() -> Harness {
@@ -432,4 +438,79 @@ fn a_typeahead_replaces_the_partial_reference_through_the_bound_handle() {
     assert_eq!(h.world.enter(|| src.get()), done);
     assert_eq!(handle.selection(), Some(done.len()..done.len()));
     assert!(handle.caret_anchor().rect().is_some(), "the caret is measurable");
+}
+
+// ---------------------------------------------------------------------------
+// A native host's text takes the theme's colour and font
+// ---------------------------------------------------------------------------
+
+/// A harness that answers as iOS and Android do (no defaults of its own) and
+/// records each node's last applied colour and font.
+fn native_harness() -> (Harness, Rc<RefCell<BTreeMap<u32, String>>>) {
+    let h = Harness::with_registry(|r| codeblock::register(r));
+    h.theme_unstyled_text();
+    let applied: Rc<RefCell<BTreeMap<u32, String>>> = Rc::default();
+    let sink = applied.clone();
+    h.set_style_line(move |n, rules| {
+        let color = match &rules.color {
+            Some(Tokenized::Token { name, .. }) => name.to_string(),
+            Some(Tokenized::Literal(c)) => c.0.clone(),
+            None => "-".into(),
+        };
+        let font = match &rules.font_family {
+            Some(FontFamily::System(name)) => name.to_string(),
+            Some(_) => "typeface".into(),
+            None => "-".into(),
+        };
+        sink.borrow_mut().insert(n, format!("color={color} font={font}"));
+        format!("style n{n}")
+    });
+    (h, applied)
+}
+
+fn set_font(h: &Harness, name: &'static str) {
+    h.world.enter(|| set_default_text_font(Some(FontFamily::System(name.into()))));
+    h.flush();
+}
+
+/// #4291: the SDK styled its text on the backend, past the vocabulary's
+/// theme fill, so a native code block's spans kept the toolkit's font.
+#[test]
+fn regression_codeblock_native_text_skips_theme_color_and_font() {
+    let (h, applied) = native_harness();
+    set_font(&h, "Brand");
+    let _r = h.mount(code_block(spans()).into_element());
+    let texts = |applied: &BTreeMap<u32, String>| applied.values().cloned().collect::<Vec<_>>();
+    assert_eq!(texts(&applied.borrow()), ["color=#888 font=Brand", "color=#0a0 font=Brand"]);
+
+    set_font(&h, "Other");
+    assert_eq!(texts(&applied.borrow()), ["color=#888 font=Other", "color=#0a0 font=Other"], "a theme swap");
+}
+
+/// #4291, the editor's drawn layer: it names its own colour and font (the
+/// editor's metrics), which are kept, and it follows the OS text size as the
+/// editing layer over it does.
+#[test]
+fn regression_code_editor_native_decorated_text_skips_the_text_size() {
+    ts::reset_text_scale_for_tests();
+    let (h, _) = native_harness();
+    let sizes: Rc<RefCell<BTreeMap<u32, f32>>> = Rc::default();
+    let sink = sizes.clone();
+    h.set_style_line(move |n, rules| {
+        if let Some(Tokenized::Literal(Length::Px(size))) = &rules.font_size {
+            sink.borrow_mut().insert(n, *size);
+        }
+        format!("style n{n}")
+    });
+    let value: Signal<String> = h.world.enter(|| signal("let x".to_string()));
+    let _r = h.mount(code_editor(value, move |next| value.set(next)).into_element());
+    h.flush();
+    ts::report_text_scale(TextScaler::linear(2.0));
+    h.flush();
+    // The `<pre>` box draws no text; the drawn text node and the text area
+    // over it must be at one size.
+    let drawn: Vec<f32> = sizes.borrow().values().copied().filter(|s| *s > 13.0).collect();
+    assert_eq!(drawn.len(), 2, "{:?}", sizes.borrow());
+    assert_eq!(drawn[0], drawn[1]);
+    ts::reset_text_scale_for_tests();
 }

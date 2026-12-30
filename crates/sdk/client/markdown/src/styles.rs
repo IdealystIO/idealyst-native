@@ -255,11 +255,20 @@ pub(crate) struct Look {
     pub over: StyleRules,
     /// A list row's nesting depth: its `margin_left` is multiplied by it.
     pub indent_depth: Option<u8>,
+    /// Whether the node draws text, so it also takes a `text` element's
+    /// theme defaults (`style_attach::themed_text_rules`).
+    pub draws_text: bool,
 }
 
 impl Look {
     pub(crate) fn new(under: StyleRules, slots: Vec<(Slot, Part)>) -> Self {
-        Self { under, slots, over: StyleRules::default(), indent_depth: None }
+        Self { under, slots, over: StyleRules::default(), indent_depth: None, draws_text: false }
+    }
+
+    /// The look of a text node: the text fields of `slots`, in order.
+    pub(crate) fn text(slots: impl IntoIterator<Item = Slot>) -> Self {
+        let slots = slots.into_iter().map(|slot| (slot, Part::Text)).collect();
+        Self { draws_text: true, ..Self::new(StyleRules::default(), slots) }
     }
 
     /// The rules to apply now. Run inside the document's style effect:

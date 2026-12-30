@@ -331,14 +331,12 @@ where
         robot_label_fn,
         crate::robot::MountActions::default(),
     );
-    if let Some(style) = prim.style {
-        // A text node: its style follows the OS text size even when it sets
-        // no size (`crate::text_scaling`).
-        crate::text_scaling::attaching_text(|| attach_style(&backend, &node, style));
-        #[cfg(feature = "robot")]
+    #[cfg(feature = "robot")]
+    let styled = prim.style.is_some();
+    crate::style_attach::attach_text_style(&backend, &node, prim.style);
+    #[cfg(feature = "robot")]
+    if styled {
         crate::robot::link_interaction(&_robot);
-    } else {
-        crate::text_scaling::follow_unstyled(&backend, &node, crate::text_scaling::TextKind::Label);
     }
     if let Some(fill) = prim.ref_fill {
         let handle = backend.borrow().make_text_handle(&node);

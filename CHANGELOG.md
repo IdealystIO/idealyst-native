@@ -11,6 +11,16 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`markdown` and `codeblock` text takes the theme's colour and font on a
+  native host** (`runtime-vocabulary` minor, `markdown` and `codeblock`
+  patch; #4291). Both styled their text on the backend, past the theme fill,
+  so markdown drew in the system font, a code block's spans too where one
+  handler draws the `<pre>`, and neither followed a font swap. Their text
+  now follows the OS text size as well, which the code editor's drawn layer
+  did not while its editing layer did. Colours and fonts a slot, token or
+  span names are kept. `style_attach` gains `attach_text_style`,
+  `style_text` and `themed_text_rules` for other handlers.
+
 - **`Button` and `IconButton` are their natural size on a phone**
   (`idea-ui` minor; #4297). Both were floored at 44 × 44 below `md` by
   growing the real box, which moved the layout around them. Neither is now,

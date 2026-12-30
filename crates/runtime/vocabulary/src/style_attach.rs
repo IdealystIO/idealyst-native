@@ -563,6 +563,61 @@ pub(crate) mod report {
     }
 }
 
+// ===========================================================================
+// Text a handler creates itself
+// ===========================================================================
+//
+// An SDK handler that calls `TextOps::create_text` / `create_styled_text`
+// styles that node through one of these instead of `StyleOps::apply_style`,
+// so the node gets what a `text` element gets on a native host: the theme's
+// colour and font where its rules name none, again on a theme swap, and the
+// OS text size. A host with its own text defaults
+// (`StyleOps::keeps_own_text_defaults`) is handed the rules as they are.
+
+/// Style a text node as a `text` element is: `style`, or with `None` the
+/// look of an unstyled `text`. Call once per node.
+pub fn attach_text_style<H: StyleServices>(backend: &Rc<RefCell<H>>, node: &H::Node, style: Option<StyleProp>) {
+    match style {
+        Some(style) => {
+            text_scaling::attaching_text(|| attach_style(backend, node, style));
+        }
+        None => text_scaling::follow_unstyled(backend, node, text_scaling::TextKind::Label),
+    }
+}
+
+/// [`attach_text_style`] for rules the handler builds itself. A host with
+/// its own text defaults gets a plain `apply_style`, with no teardown or
+/// theme bookkeeping.
+pub fn style_text<H: StyleServices>(backend: &Rc<RefCell<H>>, node: &H::Node, rules: Rc<StyleRules>) {
+    if backend.borrow().keeps_own_text_defaults() {
+        backend.borrow_mut().apply_style(node, &rules);
+    } else {
+        attach_text_style(backend, node, Some(StyleProp::Static(rules)));
+    }
+}
+
+/// For a handler that re-applies its text nodes' rules from an effect of its
+/// own: returns what turns a node's rules into the ones to apply. Call the
+/// returned function inside that effect. On a native host it subscribes the
+/// effect to theme swaps and the text size; elsewhere it returns the rules
+/// unchanged and subscribes to nothing.
+pub fn themed_text_rules<H: StyleServices>(
+    backend: &Rc<RefCell<H>>,
+) -> impl Fn(Rc<StyleRules>) -> Rc<StyleRules> + 'static {
+    let host = text_scaling::attaching_text(|| text_scaling::TextHost::of(backend));
+    let version = host.themed.then(|| {
+        theme::ensure_theme_driver(backend);
+        theme::theme_ctx().version()
+    });
+    move |rules| match version {
+        Some(version) => {
+            let _ = version.get();
+            text_scaling::scale_rules(rules, host)
+        }
+        None => rules,
+    }
+}
+
 /// Attach `style` to an already-created `node`. Returns the node's
 /// interaction-state setter (`Rc<dyn Fn(StateBits, bool)>`) — a real
 /// signal-flip on the event-driven dynamic paths, a no-op elsewhere — so

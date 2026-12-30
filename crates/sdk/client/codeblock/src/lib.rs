@@ -95,7 +95,9 @@ use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::{Color, StyleRules, Tokenized};
 use runtime_vocabulary::caps::TextOps;
 use runtime_vocabulary::glue::IntoElement;
-use runtime_vocabulary::style_attach::{attach_style, IntoStyleProp, StyleProp, StyleServices};
+#[cfg(feature = "gpu")]
+use runtime_vocabulary::style_attach::attach_text_style;
+use runtime_vocabulary::style_attach::{attach_style, style_text, IntoStyleProp, StyleProp, StyleServices};
 
 pub mod decoration;
 pub mod editor;
@@ -237,7 +239,7 @@ where
         let span = backend.borrow_mut().create_text(text, &a11y);
         let mut rules = StyleRules::default();
         rules.color = Some(Tokenized::Literal(color.clone()));
-        backend.borrow_mut().apply_style(&span, &Rc::new(rules));
+        style_text(&backend, &span, Rc::new(rules));
         backend.borrow_mut().insert(&mut pre, span);
     }
     attach_author_style(&backend, &pre, prim);
@@ -310,7 +312,8 @@ fn mount_code_block_gpu(
 ) -> render_wgpu::WgpuNode {
     let backend = cx.backend().clone();
     let (scroll, text) = gpu::build(&prim.spans, &mut backend.borrow_mut());
-    attach_author_style(&backend, &text, prim);
+    // The author style goes on the text node, so it is attached as a text's.
+    attach_text_style(&backend, &text, prim.style.borrow_mut().take());
     scroll
 }
 

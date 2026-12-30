@@ -829,6 +829,14 @@ platform's. A backend whose unstyled text is already right answers
 terminal paints no app background). A `button` or text input is not a `text`:
 with no style it keeps its widget's look.
 
+An SDK handler that creates a text node itself (`TextOps::create_text` /
+`create_styled_text`) styles it through `runtime_vocabulary::style_attach`
+rather than `StyleOps::apply_style`, so the node gets the same colour, font
+and OS text size: `style_text` for rules it builds once,
+`attach_text_style` for an author's `StyleProp` or none, and
+`themed_text_rules` inside an effect that re-applies the rules itself.
+`markdown` and `codeblock` do this.
+
 ### `pointer_events` — hit-transparency
 
 `StyleRules::pointer_events` follows CSS semantics: `None` makes the

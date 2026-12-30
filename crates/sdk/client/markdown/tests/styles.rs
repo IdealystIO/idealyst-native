@@ -9,8 +9,9 @@ use std::rc::Rc;
 use host_mock::Harness;
 use markdown::{markdown, MarkdownSlotStyles, MarkdownStyles};
 use runtime_scene::Realized;
-use runtime_shared::{Color, FontWeight, Length, StyleRules, TokenEntry, TokenValue, Tokenized};
+use runtime_shared::{Color, FontFamily, FontWeight, Length, StyleRules, TokenEntry, TokenValue, Tokenized};
 use runtime_vocabulary::glue::IntoElement;
+use runtime_vocabulary::theme::set_default_text_font;
 
 /// A harness that keeps every node's last applied rules.
 fn harness() -> (Harness, Rc<RefCell<HashMap<u32, StyleRules>>>) {
@@ -151,4 +152,40 @@ fn a_theme_switch_restyles_the_document_in_place() {
         !log.iter().any(|op| op.starts_with("update_styled_text") && !op.contains(&format!("n{paragraph_text} "))),
         "a text with only plain runs has nothing to re-realize: {log:?}"
     );
+}
+
+/// #4291: markdown styled its text on the backend, past the vocabulary's
+/// theme fill, so on a native host its text kept the toolkit's font (and,
+/// where no slot names one, its colour).
+#[test]
+fn regression_markdown_native_text_skips_theme_color_and_font() {
+    let (h, styles) = harness();
+    h.theme_unstyled_text();
+    let set_font = |name: &'static str| {
+        h.world.enter(|| set_default_text_font(Some(FontFamily::System(name.into()))));
+        h.flush();
+    };
+    set_font("Brand");
+    let _r: Realized<u32> = h.mount(markdown("- item\n\n```\ncode\n```").into_element());
+    let b = blocks(&h);
+    let row = h.children_of(b[0])[0];
+    let marker = h.children_of(row)[0];
+    let item_text = h.children_of(h.children_of(row)[1])[0];
+    // scroll view > pre > text
+    let code_text = h.children_of(h.children_of(b[1])[0])[0];
+    let font = |node: u32| styles.borrow()[&node].font_family.clone();
+    let named = |name: &str| Some(FontFamily::System(name.to_string().into()));
+
+    assert_eq!(font(marker), named("Brand"), "a list marker");
+    assert_eq!(font(item_text), named("Brand"), "an item's words");
+    assert!(
+        matches!(font(code_text), Some(FontFamily::System(f)) if f.contains("monospace")),
+        "code keeps its slot's font"
+    );
+    let color = |node: u32| styles.borrow()[&node].color.as_ref().and_then(|c| c.name());
+    assert_eq!(color(item_text), Some("color-text"), "the root slot's");
+    assert_eq!(font(row), None, "a box draws no text");
+
+    set_font("Other");
+    assert_eq!(font(item_text), named("Other"), "a theme swap");
 }

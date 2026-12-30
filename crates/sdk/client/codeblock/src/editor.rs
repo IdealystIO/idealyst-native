@@ -154,7 +154,7 @@ use runtime_shared::{
 use runtime_vocabulary::builders;
 use runtime_vocabulary::caps::TextOps;
 use runtime_vocabulary::glue::IntoElement;
-use runtime_vocabulary::style_attach::{attach_style, IntoStyleProp, StyleProp, StyleServices};
+use runtime_vocabulary::style_attach::{attach_style, style_text, IntoStyleProp, StyleProp, StyleServices};
 use runtime_world::{effect, ReadSignal, Signal};
 
 use crate::decoration::{flatten, Decoration, DecorationStyle};
@@ -896,9 +896,7 @@ where
     let decorated = backend
         .borrow_mut()
         .create_styled_text(&initial_runs, &a11y);
-    backend
-        .borrow_mut()
-        .apply_style(&decorated, &Rc::new(decorated_text_style(&prim.metrics)));
+    style_text(&backend, &decorated, Rc::new(decorated_text_style(&prim.metrics)));
     backend.borrow_mut().insert(&mut pre, decorated.clone());
     backend.borrow_mut().insert(&mut stack, pre);
 
