@@ -20,6 +20,14 @@ that stopped the module.
 Such a page has `window.__wasmTestScreenshots` set to true; a test sets
 `data-screenshot="<name> <width> <height>"` on `<html>` and waits for the
 attribute to go. The window has that size while `<name>.png` is taken.
+
+A test can also ask for real (trusted) mouse and touch input, which no
+script can make. The page has `window.__wasmTestInput` set to true, so a
+test under another driver can tell and skip. The test sets
+`data-wasm-input` on `<html>` and waits for the attribute to go. Its value
+is `mouse` or `touch` followed by steps, each `down`, `move` or `up` with x
+and y in CSS px of the viewport: `touch down 114 134 up 114 134`. The mouse
+button counts as held only within one request, so a drag is one request.
 """
 
 import base64
@@ -108,10 +116,15 @@ def run(browser, url, idle_limit):
         "Target.attachToTarget", {"targetId": page["targetId"], "flatten": True}
     )["sessionId"]
     browser.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, session)
+    browser.call("Page.enable", {}, session)
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {"source": "window.__wasmTestInput = true"},
+        session,
+    )
     shots = os.environ.get("WASM_TEST_SCREENSHOTS")
     if shots:
         os.makedirs(shots, exist_ok=True)
-        browser.call("Page.enable", {}, session)
         browser.call(
             "Page.addScriptToEvaluateOnNewDocument",
             {"source": "window.__wasmTestScreenshots = true"},
@@ -125,7 +138,8 @@ def run(browser, url, idle_limit):
         reply = browser.call(
             "Runtime.evaluate",
             {
-                "expression": "(document.getElementById('output') || {}).textContent || ''",
+                "expression": "[(document.getElementById('output') || {}).textContent || '',"
+                " document.documentElement?.dataset.wasmInput || '']",
                 "returnByValue": True,
             },
             session,
@@ -136,13 +150,45 @@ def run(browser, url, idle_limit):
         if shots:
             take_screenshot(browser, session, shots)
         # No value while the navigation replaces the page's context.
-        text = reply.get("result", {}).get("value", output)
+        text, steps = reply.get("result", {}).get("value", (output, ""))
+        if steps:
+            send_input(browser, session, steps)
         if text != output:
             output, changed = text, time.monotonic()
         if re.search(r"^test result:", output, re.M):
             return output, True
         time.sleep(0.1)
     return output, False
+
+
+def send_input(browser, session, request):
+    """Send the mouse or touch steps a test asked for, then tell it."""
+    device, *words = request.split()
+    held = False
+    for kind, x, y in zip(words[::3], words[1::3], words[2::3]):
+        at = {"x": float(x), "y": float(y)}
+        if device == "touch":
+            method = "Input.dispatchTouchEvent"
+            params = {
+                "type": {"down": "touchStart", "move": "touchMove", "up": "touchEnd"}[kind],
+                "touchPoints": [] if kind == "up" else [at],
+            }
+        else:
+            method = "Input.dispatchMouseEvent"
+            held = kind == "down" or (held and kind == "move")
+            params = {
+                "type": {"down": "mousePressed", "move": "mouseMoved", "up": "mouseReleased"}[kind],
+                "button": "left" if held or kind == "up" else "none",
+                "buttons": 1 if held else 0,
+                "clickCount": 0 if kind == "move" else 1,
+                **at,
+            }
+        browser.call(method, params, session)
+    browser.call(
+        "Runtime.evaluate",
+        {"expression": "delete document.documentElement.dataset.wasmInput"},
+        session,
+    )
 
 
 def take_screenshot(browser, session, directory):

@@ -82,6 +82,8 @@ mod declarative_pixel_tests;
 #[cfg(test)]
 mod header_layout_tests;
 #[cfg(test)]
+mod hit_slop_input_tests;
+#[cfg(test)]
 mod label_value_wrap_tests;
 #[cfg(test)]
 mod glyph_tint_tests;

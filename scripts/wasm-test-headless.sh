@@ -46,6 +46,10 @@
 # (`crates/backend/web/src/declarative_pixel_tests.rs`), to compare two
 # builds on one machine.
 #
+# A test can ask for real mouse and touch input, which a script in the page
+# cannot make: see `data-wasm-input` in `wasm-test-headless.py`, and
+# `crates/backend/web/src/hit_slop_input_tests.rs` for its use.
+#
 # Needs: Playwright's `chrome-headless-shell` under
 # ~/Library/Caches/ms-playwright (or $PLAYWRIGHT_BROWSERS_PATH), installed
 # by any Playwright setup. Override the binary with HEADLESS_SHELL.
@@ -75,7 +79,7 @@ free_port() {
 }
 
 usage() {
-    sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
