@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.13.0 |
+| Version | 0.14.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -1411,14 +1411,15 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
 
 #### UI-2 File list
 
-- **Serves:** WP-F, WP-X9; D-53. Mockup: [UI-2][m2].
+- **Serves:** WP-F, WP-X8a, WP-X9; D-53, D-86. Mockup: [UI-2][m2].
 - **Layout:** in the file side:
   1. A full-width `SegmentedControl` **Files | Images**.
   2. The filter `Field`, placeholder "Find a design", with `search`, or ✕
      once it has text. It doesn't take over Ctrl/Cmd-F.
   3. Groups, in this order, each shown only when it has rows: **Apps**,
-     **Screens**, **Components**, **Themes**. Rows sort by name. In Themes
-     the token set comes first.
+     **Screens**, **Components**, one group per **dependency crate**
+     (below), **Themes**. Rows sort by name. In Themes the token set comes
+     first.
   4. Fixed at the foot: **Follow edits** and its `Switch` (UI-14).
 - **A row** is a 28 px `ListItem`: the definition's `name` (needs S-1;
   until then the file name without its suffix), one line, cut with an
@@ -1435,6 +1436,33 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
 | `Tag` "JSON", warning | a JSON definition in a project whose components are Rust (D-53) | "This project's components are Rust. Generate this one, then delete the JSON file." |
 | 7 px primary dot | its revision is newer than when it was last open here | "Changed since you opened it" |
 
+- **Dependency crates** (D-86, needs S-9): a group for each crate the
+  project's designs can name that has components, in name order. The crates
+  are the direct dependencies in its `Cargo.toml`; with no Cargo project
+  they are the ones the stock preview links: `idea_ui`, `idea_ui_layout` and
+  `idea_ui_nav`.
+  - *Heading:* the name a placement uses, so a dependency renamed in
+    `Cargo.toml` shows its new name, then its count and a chevron. Its
+    tooltip is the package and version. Groups start closed; a click opens
+    or closes one, and the browser remembers it. While the filter has text,
+    a group with a match is open.
+  - *Rows* are the crate's public components, read only. A row's identity
+    and hash is the path that places it, `#idea_ui::Divider`; its tooltip
+    adds the file and line. A component private to its crate isn't listed,
+    since nothing outside can place it.
+  - *A component with no declarative definition* has a neutral `Tag`
+    "Rust", tooltip "Written in Rust, so its parts can't be opened here".
+    "Error" goes on a declarative one whose definition can't be read.
+  - *Opened,* it is a component like any other: frames, props (UI-7), slots
+    and events (UI-8), modes, themes and the event log. A Rust one draws
+    itself where the renderer links it, and otherwise as UI-13's labelled
+    box. Its props are the ones whose type the format has; the rest are
+    listed by name in one muted line, "Set in Rust: `on_layout`, `source`".
+  - *Placing one:* **Copy for your agent** gives its path (UI-14), which is
+    what a design's `component` takes.
+  - These rows are not the project's designs: they don't end the *Empty
+    project* state, whose text then stands above the groups, and Follow
+    edits never opens one. Editing a path dependency redraws an open one.
 - **Actions:** a row opens the file and puts its path in the URL's hash.
   The filter matches name and path, ignoring case, and hides empty groups.
   Up and Down move between rows; Enter opens. Escape clears the filter.
@@ -1802,7 +1830,8 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
   - **Rows are components, not files.** Each `#[component(declarative)]`
     in the project is a row under Components, or Screens when the app file
     routes to it. A file with three gives three rows. Private ones are
-    listed. Ordinary components aren't.
+    listed. Ordinary components aren't. (A dependency's components are
+    listed differently, in UI-2's crate groups.)
   - **A row's identity** is path and name: the hash is
     `#src/ui/badge.rs::Badge`, its tooltip `src/ui/badge.rs:12`. Renaming a
     component removes one row and adds another.
@@ -1837,6 +1866,7 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
 | From | Text |
 |---|---|
 | The settings head | `design/badge.component.json › Badge`, or `src/ui/badge.rs › Badge` |
+| …for a dependency's component | the path that places it: `idea_ui::Divider` |
 | …with props set | the same, then ` with {"label":{"text":"Overdue"},"tone":{"tone":"danger"}}`: the set props only, as `design_preview`'s `state` takes them |
 | …in a theme or mode other than the default | then ` in night_shift, dark` |
 | An error | the reference, then each error on its own line as `place: message` |
@@ -1874,8 +1904,10 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
 | S-6 | renderer: after drawing, whether the root has visible content | UI-4 "draws nothing" | the line isn't shown |
 | S-7 | interpreter notes sent to the page as events are | UI-9 "not run here" | only events are logged |
 | S-8 | the root component's seat (24 px) in the renderer, off for `design_preview` | UI-3 | components sit at the edge |
+| S-9 | the dependency crates: the name a placement uses, package, version, and each public component's path, name, whether it is declarative, `file:line` and `errors`; and an upload for `idea_ui::Divider` as for a file | UI-2's crate groups | no crate groups |
 
-WP-ST1 builds these (D-61; the slot half of S-5 is WP-ST5). Every
+WP-ST1 builds these (D-61; the slot half of S-5 is WP-ST5), except S-9,
+which is WP-X8a's. Every
 "without it" column is a complete studio, which is what a UI item shows
 when the data is absent.
 
@@ -3404,7 +3436,7 @@ runs the existing tests of the crates it touches.
 | WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started | |
 | WP-X8a (#4084, #4317) | split from WP-X8 in 0.12.0 (D-80); in progress | |
 | WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
-| WP-X8c | added in 0.13.0 (D-85); not started, waits for Nicho's go | |
+| WP-X8c | added in 0.13.0 (D-85); Nicho's go given 2026-12-30, form as written in 9.7; starts after WP-X8a lands | |
 | WP-X11 (#4155) | done 2026-12-29 | 33976bb42 |
 | WP-ST1 (#4149) | done | 5d7863884, 289da2dab |
 | WP-ST2 (#4150) | done | ce51ce799 |
@@ -3649,8 +3681,9 @@ Sonnet) working from this spec, except WP-X10.
 
 Split from WP-X8 by D-80 and built ahead of WP-X5.
 
-- **Implements:** D-80, D-81, T-29; the reading half of 9.6; 8.6's "a library
-  whose own components are declarative is drawn in full". Fixes #4317
+- **Implements:** D-80, D-81, D-86, T-29; the reading half of 9.6; 8.6's "a
+  library whose own components are declarative is drawn in full"; UI-2's
+  dependency crates with S-9. Fixes #4317
 - **Owns:** new `crates/design/source/`; `crates/mcp/catalog-scan/` (a scan
   that skips what it can't read, and the `cargo metadata` plan, moved from
   `crates/tools/cli/src/cmd/scan_plan.rs` so both use it);
@@ -3658,13 +3691,14 @@ Split from WP-X8 by D-80 and built ahead of WP-X5.
   `crates/design/mcp/src/`; `crates/design/live/src/v3/`,
   `crates/design/preview/src/` (the upload's definitions, tokens and
   placeholders; the stock vocabulary's generator); component placement in
-  `crates/design/codegen/src/v3/`; `crates/design/README.md`
+  `crates/design/codegen/src/v3/`; `crates/design/studio/src/` (UI-2's
+  crate groups); `crates/design/README.md`
 - **Depends on:** WP-X4. Not WP-X5: a component whose slot takes data is
   refused by the lowering today and stays native until then
-- **Size:** M
+- **Size:** L
 - **Done when:** T-29
-- **Not in it:** editing a `.rs` file (WP-X8b, WP-X9); studio rows for Rust
-  components and the restyled placeholder (UI-13, WP-X9); reading a Rust
+- **Not in it:** editing a `.rs` file (WP-X8b, WP-X9); studio rows for the
+  project's own Rust components and the restyled placeholder (UI-13, WP-X9); reading a Rust
   theme's values (WP-X8c); patching a running app (WP-X10)
 - **Notes:** `design_check`, `vocabulary`, `design_preview` and the live
   preview take the definitions; `Catalogued` gains them beside `natives`.
@@ -4369,7 +4403,12 @@ is a pass 3, not sized here.
      direct, a path and a transitive dependency and of a crate in a registry
      source folder, each with its crate and `file:line`; a crate that
      doesn't reach the macros is never opened, and a second read with no
-     change expands nothing.
+     change expands nothing;
+  9. the studio lists a group per dependency crate under the name
+     `Cargo.toml` gives it, with its declarative and Rust components and no
+     private ones; `idea_ui::Divider` opened from its row has its props and
+     draws from its definition; a Rust component's upload draws with its
+     props set, and as a labelled box where the renderer lacks it.
   Unit and integration.
 - **T-30** Declarative themes (WP-X8c):
   1. idea-theme's `idea` theme read from source equals the shipped
@@ -5073,8 +5112,17 @@ manager to confirm.
   dependency's theme, dark mode included, from source (9.7). WP-X8c builds
   it after WP-X8a and closes G-13.
   - By: Nicho, 2026-12-30, relayed by the manager. The form (one marked fn
-    per mode, formulas as values) by WP-X8a's worker, for Nicho to confirm
-    with the go for WP-X8c.
+    per mode, formulas as values) is by WP-X8a's worker; Nicho confirmed it
+    with the go for WP-X8c the same day.
+- **D-86** The studio lists each dependency crate's components beside the
+  project's own, read only, ready to open and to place in screens (UI-2).
+  Rust-only ones are listed too, marked "Rust". Nicho: "The preview tool
+  should be able to display components, and we should be able to create new
+  components to build screens from."
+  - By: Nicho, 2026-12-30, relayed by the manager, who put it in WP-X8a.
+    That the groups cover direct dependencies only (a design can name no
+    other), start closed and leave out private components by WP-X8a's
+    worker.
 
 ## 14 Alternatives considered
 
@@ -5318,3 +5366,6 @@ manager to confirm.
   come from; T-29 added and T-26 narrowed. D-82 to D-84 added.
 - 0.13.0 (2026-12-30): themes get a declarative Rust form. Added 9.7, D-85,
   WP-X8c and T-30; G-13 is decided and closes with WP-X8c.
+- 0.14.0 (2026-12-30): the studio lists dependency crates' components. Added
+  D-86, S-9 and T-29's point 9; changed UI-2, UI-13, UI-14 and WP-X8a.
+  Recorded Nicho's go for WP-X8c (D-85, 12.0).
