@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Approved |
-| Version | 0.3.0 |
+| Version | 0.3.1 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -127,8 +127,9 @@ the width.
   back pop one entry. Escape, a close button and an outside press close
   the whole surface.
 - **BR-12** `back_enabled(false)` on the front screen blocks everything in
-  BR-11 except browser Back, which a page can't block. A programmatic
-  `pop` still works.
+  BR-11 except browser Back, which a page can't block. It also blocks a
+  route link or `show` that would replace that screen (D-18). A
+  programmatic `pop` still works.
 - **BR-13** Escape goes to the topmost overlay. A menu open inside the
   detail closes first. An Escape a focused field used closes nothing.
 - **BR-14** While a surface is open over a natively pushed base, system
@@ -144,7 +145,8 @@ the width.
 - **BR-17** A route link pressed in a screen beneath, to a route presented
   over it, replaces everything above that screen. So choosing row 2 with
   row 1 open leaves one entry, and Back closes it. A link inside the
-  detail pushes.
+  detail pushes. While the front screen locks Back, a press in the screen
+  beneath that would replace it does nothing (BR-12).
 - **BR-18** The navigator's own bar describes the base screen: title,
   buttons, back arrow, and what its back arrow does. The surface gets the
   shown entry's.
@@ -261,8 +263,9 @@ No database.
 | `current_breakpoint()` | fires only when the bucket changes | Reused as is |
 | `native_push::NativePushHandle` | iOS and Android push | Extended (API-8) |
 | `backend/web/src/newcore_url_sync.rs` | history | Extended (API-9) |
-| `idea_ui::Modal` | portal, focus trap, exit | Reused by the modal presenter |
-| `idea_ui_nav::StackHeader` | the bar | Reused, in the layout and in surfaces |
+| `idea_ui::Modal` | portal, focus trap, exit | Reused by the modal presenter. Extended: mounts at rest (D-13), `on_back` (D-14), live name (D-17) |
+| `vocabulary/src/prims/portal.rs` `PortalPrim` | dismissal | Extended: `on_back` (D-14) |
+| `idea_ui_nav::StackHeader` | the bar | Reused as is, in the layout. The ready-made presenters draw their own row (D-16) |
 | `idea_ui_nav::Drawer` | in-layout sidebar, two sides, no focus trap | Not used. Stays as it is |
 | `idea_ui_layout::SplitView` | two fixed regions | Not used (D-6) |
 
@@ -299,6 +302,7 @@ No database.
   | `can_dismiss: ReadSignal<bool>` | false while the front screen locks Back |
   | `depth: ReadSignal<usize>` | entries in this surface. Show a back arrow above 1 |
   | `header() -> StackHeaderState` | tracked: the shown entry's title and buttons |
+  | `enter: bool` | true when a push opened this surface. False after a crossing, a cold link, a reload or the first client frame: the surface then mounts at rest (BR-9, D-13) |
 
   - The outlet fills a bounded parent and scrolls vertically by itself
     when the navigator's main outlet is scroll content. Those screens grow
@@ -329,7 +333,8 @@ No database.
 
 - **API-4 `NavHandle::show` and `show_with_state`**, also on `StackHandle`
   - Opens a route over the base screen, replacing whatever is presented
-    there. With nothing presented it is a push.
+    there. With nothing presented it is a push. It does nothing while the
+    screen it would replace locks Back (D-18).
   - It expands at dispatch into the pops and one replace, or a push, so
     `NavCommand` doesn't change.
   - Route links do this by themselves (BR-17). `show` is for rows with an
@@ -362,7 +367,11 @@ No database.
     `save_focus(&self) -> Option<Box<dyn Any>>` and
     `restore_focus(&self, saved) -> bool`. Implemented by web, iOS
     (including VoiceOver), Android and macOS.
-  - Serves: UC-1, BR-13, BR-19.
+  - A portal takes an optional `on_back`, for system Back alone. Unset, Back
+    calls `on_dismiss` as today. Escape always calls `on_dismiss`. Only
+    Android sends Back to a portal. The ready-made presenters pass
+    `Presented::back` (D-14).
+  - Serves: UC-1, UC-6, BR-11, BR-13, BR-19.
 
 - **API-8 `NativePushHandle`**, two new fields
   - `restack: Rc<dyn Fn(Vec<Rc<dyn Any>>)>`: show exactly these screens,
@@ -426,7 +435,7 @@ Where a frame and this text differ, this text wins.
 presenter below as it is, change its options, or pass its own
 `Presenter::new`. Nothing here is a rule for an author's own presenter.
 
-Parts marked (Q-n) follow the pick in that question in section 9.
+Parts marked (D-n) rest on that decision in section 9.
 
 **What an author can change**
 
@@ -444,7 +453,7 @@ Sizes are logical px. An option a presenter lacks is left out of its options
 type, not ignored. Colours, radii and spacing are theme tokens, so an app's
 theme restyles all five, in light and dark, with no option set.
 
-**The header row**, the same in all five (Q-4)
+**The header row**, the same in all five (D-16)
 
 - Order: back arrow, the screen's `header_left`, title, the screen's
   `header_right`, close. The title takes the free width.
@@ -483,7 +492,7 @@ around it: the screen brings its own gutters, as it does when pushed.
 | Error, not found, no permission | The screen's own message, inside the surface. Header and close still work |
 | No title | The space stays blank and close stays at the end. The dialog or region has no name |
 | Closing | The last content stays while the exit plays and takes no presses |
-| Mounted by a crossing or a link | At rest in its first frame, with no enter (Q-1) |
+| Mounted by a crossing or a link | At rest in its first frame, with no enter (D-13) |
 
 **Actions every presenter shares**
 
@@ -493,7 +502,7 @@ around it: the screen brings its own gutters, as it does when pushed.
 | Back arrow | `Presented::back` | The entry before it shows |
 | Escape | `Presented::dismiss` | As close, once menus inside have closed (BR-13) |
 | Outside press, modal and drawer | `Presented::dismiss` | As close. With `outside_press` off it does nothing |
-| Android Back | `Presented::back` (Q-2) | One entry pops. The last one closes the surface |
+| Android Back | `Presented::back` (D-14) | One entry pops. The last one closes the surface |
 
 None of these can fail. While Back is locked they do nothing. `Modal` is
 therefore always given `dismissable = true` and the lock is left to
@@ -501,7 +510,7 @@ therefore always given `dismissable = true` and the lock is left to
 Back later.
 
 **Copy.** Both strings are accessible names; neither is drawn. An app
-replaces them for all presenters (Q-3) or per presenter.
+replaces them for all presenters (D-15) or per presenter.
 
 | Where | Text |
 |---|---|
@@ -545,7 +554,7 @@ wrong."
   - Motion: `Modal`'s. A card and a full screen take 180 ms in and 150 ms
     out; a sheet takes 180 ms in and 240 ms out.
   - Accessibility: `Role::Dialog`, focus trapped, named by the shown
-    screen's title. The name changes when the entry does (Q-5).
+    screen's title. The name changes when the entry does (D-17).
   - Responsive: `adaptive(present::modal(..))` is a modal from `Lg` and a
     push below it. `.compact(present::sheet())` gives a sheet there. Safe
     areas and the keyboard are `Modal`'s.
@@ -613,8 +622,8 @@ wrong."
     - Replaced by another row: the region stays put. Header and content
       change at once.
     - Several entries, Back locked and the rest: as shared. A locked detail
-      doesn't lock the list, so choosing another row still replaces it
-      (Q-6).
+      leaves the list usable, but pressing a row that would replace it does
+      nothing (D-18).
     - The selected row is the app's. The recipe highlights it with
       `ListItem`'s `active`.
   - Motion: none, in or out (`exit_ms` 0). The list would lay out again on
@@ -671,9 +680,9 @@ Tests on the recording host live in a new
   UC-7, BR-1, BR-8, BR-9. Level: unit. Passes when: build count stays 1 and
   no URL-sync call is made.
 - **T-4** `dismiss` on a two-entry surface pops both, `back` pops one, and
-  a lock stops both but not `NavHandle::pop`. Proves: UC-6, UC-8, BR-11,
-  BR-12. Level: unit. Passes when: depths match and `can_dismiss` is false
-  while locked.
+  a lock stops both, and a list link and `show`, but not
+  `NavHandle::pop`. Proves: UC-6, UC-8, BR-11, BR-12. Level: unit. Passes
+  when: depths match and `can_dismiss` is false while locked.
 - **T-5** With `exit_ms(200)` the screen's cleanup runs after the timer,
   `open` is false at once, and pushing again meanwhile reuses the surface.
   Proves: BR-10. Level: unit. Passes when: cleanup order matches.
@@ -767,6 +776,10 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
   - Notes:
     - Add API-8's two fields here, with do-nothing stubs in the iOS and
       Android helpers so they still compile. WP-3 fills them in.
+    - Add `Presented::enter` (D-13) and the portal's `on_back`, falling back
+      to `on_dismiss` (D-14).
+    - A lock also stops a link or `show` that would replace the locked
+      screen (D-18).
     - Keep one function that takes entries, forms and presenters and
       returns the base and surfaces. Everything else compares the last
       result with the next one.
@@ -810,7 +823,8 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
 - **WP-3 Backends: native stacks, Back and focus** (2 h)
   - Implements: API-7 (the backends' focus methods), API-8, BR-14, BR-19
   - Owns: `crates/sdk/client/navigators/helpers/{ios,android}/`,
-    `RustStackPresenter.kt`, focus methods in `crates/backend/web`,
+    `RustStackPresenter.kt`, `RustModalOverlay.kt` and its Rust side, focus
+    methods in `crates/backend/web`,
     `crates/backend/ios`, `crates/backend/android` and
     `crates/backend/macos`, `crates/runtime/vocabulary/tests/walker_ports.rs`,
     `docs/accessibility.md`
@@ -826,6 +840,10 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
       callback off isn't enough: an enclosing stack's callback would take
       the press. The override also needs it on when the native stack holds
       only the root.
+    - A portal that traps focus takes Back in `RustModalOverlay`, before any
+      `OnBackPressedDispatcher` callback, so the override never hears it.
+      Send `KEYCODE_BACK` to the portal's `on_back` and leave
+      `KEYCODE_ESCAPE` on `on_dismiss` (D-14).
     - `pop_logical` pops the top today. It must pop the base and everything
       above it.
     - A nested `UINavigationController` moves with its detail. Check its
@@ -833,6 +851,9 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
 - **WP-4 Presenters, recipe and guides** (2 h)
   - Implements: API-10, BR-20, BR-21, UI-1 to UI-3
   - Owns: new `crates/ui/idea-ui-nav/src/present/`,
+    `crates/ui/idea-ui-nav/{Cargo.toml,src/lib.rs}`,
+    `crates/ui/idea-ui/src/components/modal.rs`,
+    `crates/ui/idea-ui/src/labels.rs`,
     `crates/ui/idea-ui-nav/tests/`, `examples/nav-showcase`,
     `crates/mcp/design-server/content/`,
     `crates/mcp/catalog/guides/navigation.md`
@@ -845,6 +866,9 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
     - `exit_ms` must match the exit it waits for. `Modal`'s are private
       (150 ms for a card, 240 for a sheet). Expose them; don't copy the
       numbers.
+    - `Modal` also needs a way to mount at rest (D-13), an `on_back` it hands
+      to its portal (D-14), and `accessibility_label` read live (D-17).
+      `UiLabels` gains `close` and `back` (D-15).
     - The drawer is a portal with a trap, like `Modal`. The inline region
       is a plain view in the slot. Without `nav.presented` in the layout it
       lands under the page, so say so in its docs.
@@ -890,38 +914,29 @@ says a device is free.
   that is what dialogs and browsers each do. By: author.
 - **D-12** The spec is approved; the design pass and WP-1 start. By:
   Nicho, 2026-12-30, chose "Approve, start design pass".
+- **D-13** `Presented::enter` tells a push from a crossing or a link. Why:
+  `Modal` and the drawer play their enter whenever they mount, against
+  BR-9. By: manager f8f45101, 2026-12-30, on the design agent's pick.
+- **D-14** A portal has an optional `on_back`. Why: Android's modal overlay
+  takes system Back itself and calls `on_dismiss`, as for Escape, so Back
+  two entries deep would close the surface, against BR-11. By: manager
+  f8f45101, 2026-12-30, on the design agent's pick.
+- **D-15** "Close" and "Back" are new `UiLabels` fields, with an override
+  per presenter. Why: idea-ui-nav has no words of its own, and
+  `LayoutLabels` is in a crate that depends on it. By: manager f8f45101,
+  2026-12-30, on the design agent's pick.
+- **D-16** The ready-made presenters draw their own header row from
+  `StackHeaderState`, and `StackHeader` doesn't change. Why: it has no close
+  button, no name on its back arrow and an unstyled title. By: manager
+  f8f45101, 2026-12-30, on the design agent's pick.
+- **D-17** `Modal` reads `accessibility_label` live. Why: read once per open,
+  it would keep the first screen's name after a push inside the surface,
+  against BR-20. By: manager f8f45101, 2026-12-30, on the design agent's
+  pick.
+- **D-18** Another row can't replace a detail that locks Back. Why: it would
+  drop unsaved work. By: Nicho, 2026-12-30, chose "The click does nothing".
 
-Open questions, from the design pass. Section 5 follows the pick in each.
-
-- **Q-1** How does a presenter know not to animate? `Modal` and the drawer
-  play their enter whenever they mount, so a crossing (BR-9), a cold link
-  and a reload would animate. Pick: `Presented::enter: bool`, true only when
-  a push opened the surface, and a way for `Modal` to mount at rest. Touches
-  API-2, WP-1 and WP-4.
-- **Q-2** How does Android Back pop one entry in a modal? A portal that
-  traps focus takes Back itself (`RustModalOverlay`) and calls `on_dismiss`,
-  as for Escape, before any stack presenter hears it. Two entries deep, Back
-  would close the surface, against BR-11. Pick: an optional portal
-  `on_back`, falling back to `on_dismiss`, that `Modal` passes on and the
-  presenters set to `Presented::back`. Touches API-7, WP-1, WP-3 and WP-4.
-- **Q-3** Where do "Close" and "Back" live? `UiLabels` has neither, and
-  `LayoutLabels` is in a crate that depends on idea-ui-nav. Pick: two new
-  `UiLabels` fields, with an override per presenter. Touches WP-4's owned
-  files (`idea-ui/src/labels.rs`).
-- **Q-4** Is `StackHeader` the header inside a surface, as 4.1 says? It has
-  no close button, no name on its back arrow and an unstyled title. Pick:
-  the presenters draw their own row in `present/` from the same
-  `StackHeaderState`, and `StackHeader` doesn't change. Touches 4.1.
-- **Q-5** Can `Modal`'s name follow the entry? `accessibility_label` is read
-  once per open, so after a push inside the surface it would keep the first
-  screen's name, against BR-20. Pick: read it live. With Q-1 and Q-2 this
-  puts `idea-ui/src/components/modal.rs`, and idea-ui-nav's `Cargo.toml` and
-  `lib.rs`, in WP-4's owned files.
-- **Q-6** Should a locked detail stop another row from replacing it? BR-12
-  blocks only the ways back, so in an inline region choosing another row
-  replaces a detail with unsaved work and drops it. Pick: while the front
-  screen locks Back, a link or `show` that would replace it does nothing.
-  Touches BR-12, BR-17, API-4 and WP-1.
+No open questions.
 
 ## 10 Alternatives considered
 
@@ -945,3 +960,6 @@ Open questions, from the design pass. Section 5 follows the pick in each.
 - 0.2.0 2026-12-30: approved by Nicho (D-12).
 - 0.3.0 2026-12-30: design filled by Claude Opus 5.6, with mockups. Q-1 to Q-6
   added.
+- 0.3.1 2026-12-30: Q-1 to Q-6 settled as D-13 to D-18; Nicho approved the
+  edits. BR-12, BR-17, API-2, API-4, API-7, 4.1, T-4 and WP-1, WP-3 and WP-4
+  follow them.
