@@ -3208,6 +3208,7 @@ runs the existing tests of the crates it touches.
 | WP-R10 (#4190) | done (added in 0.7.2). A record type's fields keep their declared order (`PropType::Record` is an ordered map, a breaking change in design-model) and the upload carries `field_order`. Still open: a record written through a `design_edit` op loses its order (#4203) | 66a07537c, 3796d6f3c |
 | WP-R11 (#4194) | done (added in 0.7.2): four Chromium tests on format 3 (redraw in place and the last good save; images with thumbnail and swatch positions; a link moves every frame, with the paper colour per mode; no footer overlap at 1440, 820, 700 and 390) | 068fcb6bf |
 | WP-R12 (#4191) | done (added in 0.7.2). The project's own namespace is only `app`: `my_app::Card` is refused with "use app::Card" (breaking for design-mcp) | 873a5850c, 742038dba |
+| Fixes after the studio rework (#4203, #4204, #4205, #4210) | done, outside the WPs. `design_edit` keeps the order of the objects it is sent (design-mcp turns on serde_json `preserve_order`, which also reaches idealyst-cli). Without `--project-host`, `design_generate` reads `#[declarative_fn]` number types from the project's `src/`; a function that is re-exported or written by a macro is missed and gets a float literal | 99526b1c8, 0f48b435d, ca9eeb62e, dcd673c6a |
 | WP-ST5 (#4153) | added in 0.7.1; not started (after WP-X5) | |
 | WP-ST6 (#4154) | added in 0.7.1; not started, not scheduled (D-62) | |
 
