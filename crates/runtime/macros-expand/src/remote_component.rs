@@ -318,12 +318,31 @@ pub(crate) fn table_symbol(kind: &str, name: &str, at: proc_macro2::Span) -> Tok
 pub(crate) fn table_symbol_salted(kind: &str, name: &str, at: proc_macro2::Span, salt: &str) -> TokenStream2 {
     // FNV-1a: stable across toolchains and runs, unlike `DefaultHasher`.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in format!("{}:{salt}", at.file()).bytes() {
+    let written = at.file();
+    let file = hashed_path(
+        &written,
+        std::env::var("OUT_DIR").ok().as_deref(),
+        &std::env::var("CARGO_PKG_VERSION").unwrap_or_default(),
+    );
+    for b in format!("{file}:{salt}").bytes() {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     let prefix = format!("__idealyst_table_{kind}__{hash:016x}__");
     quote! { #prefix #name }
+}
+
+/// `file` as [`table_symbol`] hashes it. A file the build script wrote and
+/// the crate `include!`s is under `OUT_DIR`, whose name carries the build's
+/// unit hash: hashed as written, the symbol was renamed by any change to the
+/// crate's version, features or dependencies, and the previous build's table
+/// then failed the next link with an undefined symbol. The version stays, so
+/// two versions of one crate in a link keep two names.
+fn hashed_path<'a>(file: &'a str, out_dir: Option<&str>, version: &str) -> std::borrow::Cow<'a, str> {
+    match out_dir.filter(|d| !d.is_empty()).and_then(|d| file.strip_prefix(d)) {
+        Some(rest) => format!("$OUT_DIR@{version}{rest}").into(),
+        None => file.into(),
+    }
 }
 
 /// `__remote_key_table!(path::to::__remote_key; $ty, |v| $key, $value)`:
@@ -439,6 +458,18 @@ mod tests {
             table_symbol_salted("keyed", "key", at, "ToneRef::from(Danger)").to_string(),
             "two values one macro call registers get two names"
         );
+    }
+
+    /// #4205: `design-preview` includes its `RouteFrame` from `OUT_DIR`, so
+    /// each build with another unit hash renamed its registration.
+    #[test]
+    fn regression_4205_a_generated_files_symbol_keeps_its_name_across_builds() {
+        let at = |dir: &str, version: &str| hashed_path(&format!("{dir}/frame.rs"), Some(dir), version).into_owned();
+        assert_eq!(at("/t/build/app-1111/out", "1.0.0"), at("/t/build/app-2222/out", "1.0.0"));
+        assert_ne!(at("/t/build/app-1111/out", "1.0.0"), at("/t/build/app-1111/out", "2.0.0"));
+        // Every other file is hashed as written.
+        assert_eq!(hashed_path("src/web.rs", Some("/t/build/app-1111/out"), "1.0.0"), "src/web.rs");
+        assert_eq!(hashed_path("src/web.rs", None, "1.0.0"), "src/web.rs");
     }
 
     /// `__remote_key_table!(path; args)` calls `path!` with a minted

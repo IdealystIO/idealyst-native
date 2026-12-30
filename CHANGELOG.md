@@ -11,6 +11,12 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A component in a build script's output keeps its table name**
+  (`runtime-macros-expand`; #4205). Its registration export was named from a
+  hash of the file's path, and `OUT_DIR` changes with a version, feature or
+  dependency change, so the next web build printed an undefined
+  `__idealyst_table_…` symbol before linking again without the table.
+
 - **A two-mode colour card on the studio's theme page holds its swatches**
   (`design-studio`, unpublished; #4204). They ran up to 4 px past the card,
   which hid the second one's right border. Package the preview again
