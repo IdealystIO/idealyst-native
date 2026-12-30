@@ -200,6 +200,8 @@ fn App() -> Element {
                     is_open = drawer_open,
                     pin_at = Breakpoint::Lg,
                     width = 260.0,
+                    // `SidebarFrame` draws its own trailing border.
+                    panel_edge = false,
                 ) {
                     { content }
                 }

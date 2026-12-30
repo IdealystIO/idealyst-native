@@ -216,6 +216,8 @@ pub fn app() -> Element {
                     is_open = drawer_open,
                     pin_at = Breakpoint::Lg,
                     width = rx!(shell::sidebar_width(sidebar_hidden)),
+                    // the content card parts itself from the sidebar; no rule.
+                    panel_edge = false,
                 ) {
                     { content }
                 }
