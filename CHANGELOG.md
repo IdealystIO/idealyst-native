@@ -8131,6 +8131,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A sandboxed bundle's image can't pass `image_hosts` with a backslash**
+  (`runtime-vocabulary`; #4250). `PrimPolicy::image_allowed` read the host
+  of `https://evil.com\@avatars.example.com/x.png` as `avatars.example.com`,
+  while the browser and the native fetchers end an `http(s)` authority at
+  `\` and fetch it from `evil.com`. The host is now read as they read it,
+  through `origin_headers::origin_of`.
+
 - **A dev app reopened from the iOS home screen keeps its dev server and
   robot** (`run-ios` patch, `idealyst-cli` patch; #4284). The launch
   environment (`IDEALYST_SERVER_URL`, `IDEALYST_ROBOT_RELAY_URL`,

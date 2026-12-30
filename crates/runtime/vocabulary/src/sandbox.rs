@@ -46,7 +46,7 @@ impl PrimPolicy {
         if src.starts_with("asset:") || src.starts_with("data:") {
             return true;
         }
-        url_host(src).is_some_and(|host| self.image_hosts.iter().any(|h| h.eq_ignore_ascii_case(host)))
+        url_host(src).is_some_and(|host| self.image_hosts.iter().any(|h| h.eq_ignore_ascii_case(&host)))
     }
 
     /// Whether a link may open `url` ([`open_url`](Self::open_url)).
@@ -55,25 +55,24 @@ impl PrimPolicy {
     }
 }
 
-/// The host of an `http(s)` URL: between `://` and the path, without
-/// user info or port. `None` for anything else.
-fn url_host(url: &str) -> Option<&str> {
-    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    let rest = if lower.starts_with("https://") {
-        &url[8..]
-    } else if lower.starts_with("http://") {
-        &url[7..]
-    } else {
-        return None;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+/// The host a fetch of an `http(s)` URL goes to, lowercased, without user
+/// info, port or an IPv6 literal's brackets. `None` for anything else.
+///
+/// It is read as the browser and the native fetchers read it (WHATWG URL
+/// parsing, through [`origin_headers::origin_of`]): `\` ends an `http(s)`
+/// authority as `/` does, so `https://evil.com\@avatars.example.com/x`
+/// fetches from `evil.com`, and an authority with a `\`, a space or a
+/// control character names no host at all. Splitting on `/` alone would
+/// take `avatars.example.com` for the host there and let the image load.
+fn url_host(url: &str) -> Option<String> {
+    let origin = origin_headers::origin_of(url)?;
+    let host_port = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"))?;
     let host = match host_port.strip_prefix('[') {
         // An IPv6 literal: `[::1]:8080`.
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host_port.split(':').next().unwrap_or(""),
+        Some(v6) => v6.split(']').next()?,
+        None => host_port.split(':').next()?,
     };
-    (!host.is_empty()).then_some(host)
+    (!host.is_empty()).then(|| host.to_string())
 }
 
 /// The context value: a newtype so no other `Rc<PrimPolicy>` provision is
@@ -151,8 +150,30 @@ mod tests {
 
     #[test]
     fn ipv6_hosts_parse() {
-        assert_eq!(url_host("http://[::1]:8080/x"), Some("::1"));
-        assert_eq!(url_host("https://a.b"), Some("a.b"));
+        assert_eq!(url_host("http://[::1]:8080/x").as_deref(), Some("::1"));
+        assert_eq!(url_host("https://a.b").as_deref(), Some("a.b"));
         assert_eq!(url_host("https://"), None);
+    }
+
+    /// The host check split the authority at `/`, `?` and `#` only, so
+    /// `https://evil.com\@avatars.example.com/x.png` passed as
+    /// `avatars.example.com` while the browser, which ends an `http(s)`
+    /// authority at `\` too, fetched it from `evil.com`.
+    #[test]
+    fn regression_a_backslash_url_does_not_pass_as_a_listed_image_host() {
+        let p = PrimPolicy { image_hosts: vec!["avatars.example.com".into()], ..Default::default() };
+        for denied in [
+            "https://evil.com\\@avatars.example.com/x.png",
+            "https://evil.com\\avatars.example.com/x.png",
+            "https://avatars.example.com .evil.com/x.png",
+        ] {
+            assert!(!p.image_allowed(denied), "{denied}");
+        }
+        // A backslash after the host starts the path: these do fetch from
+        // the listed host.
+        for ok in ["https://avatars.example.com\\x.png", "https://avatars.example.com\\@evil.com/x.png"] {
+            assert_eq!(url_host(ok).as_deref(), Some("avatars.example.com"), "{ok}");
+            assert!(p.image_allowed(ok), "{ok}");
+        }
     }
 }
