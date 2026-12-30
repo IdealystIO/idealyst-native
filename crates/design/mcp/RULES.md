@@ -449,6 +449,9 @@ has one narrow form.**
   either, so a half-typed field survives a rotation.
 - Nav's list is 240 wide; the second region of Detail and Inspector is
   320 unless the screen passes a width.
+- Each Nav region stands off the rule between them. A screen whose list
+  and destination bring their own padding and rules passes `bare = true`,
+  and both meet the rule.
 - A side region the reader sizes takes `resize = Some(SplitResize::new(width))`:
   while the regions sit beside each other the rule is a handle (an 8 px
   strip, the column-resize cursor, `Role::Separator`). Dragging it, its
