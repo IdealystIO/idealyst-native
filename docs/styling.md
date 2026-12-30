@@ -811,16 +811,18 @@ On the web a text inherits colour and font from its ancestors through CSS.
 it, so a `color` or `font_family` on a parent `view` or `pressable` does not
 reach the text inside. Put them on the `text`.
 
-**A `text` with no style gets the theme's text colour (`color-text`) and
-default font.** The vocabulary applies both through `apply_style` when the
-node mounts and again on a theme swap, so no native backend shows the
-toolkit's own label colour (UIKit's `labelColor` is white in dark mode).
+**A `text` gets the theme's text colour (`color-text`) and default font
+wherever its own style names none**: with no style, a static one or a
+reactive one. The vocabulary fills both into the rules it hands
+`apply_style`, when the node mounts and again on a theme swap, so no native
+backend shows the toolkit's own label colour (UIKit's `labelColor` is white
+in dark mode).
 Without an installed theme the colour is `#1a1a1f` and the font is the
 platform's. A backend whose unstyled text is already right answers
 `StyleOps::keeps_own_text_defaults` and receives nothing: web, SSR and email
 (CSS inheritance) and the terminal (the emulator's own foreground, since the
-terminal paints no app background). A `button` or text input with no style
-keeps its widget's look.
+terminal paints no app background). A `button` or text input is not a `text`:
+with no style it keeps its widget's look.
 
 ### `pointer_events` — hit-transparency
 

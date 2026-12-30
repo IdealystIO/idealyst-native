@@ -11,6 +11,13 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A native `text` takes the theme's colour and font wherever its style
+  names none** (`runtime-vocabulary`; #4283, finishing #4245). On GPU, Linux,
+  Windows, CPU and Roku a styled text with no `color` drew in the toolkit's
+  own colour, and on every native host a reactively styled text with no
+  `font_family` kept the system font. A static style now picks up a new theme
+  font on a swap too.
+
 - **A `text` with no style takes the theme's colour and font on every native
   host** (`runtime-vocabulary`, `backend-macos`; #4245). On iOS and Android it
   kept the toolkit's own label colour (white in dark mode) and the system

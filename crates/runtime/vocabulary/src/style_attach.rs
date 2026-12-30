@@ -47,6 +47,10 @@
 //!   second.
 //! - **Registration fast path** (`is_registered`): steady-state
 //!   re-fires skip `ensure_registered_with`'s sweep/flush prologue.
+//! - **Native text defaults**: a `text` node on a backend without
+//!   `keeps_own_text_defaults` gets the theme colour and font at the apply
+//!   seam (`text_scaling::fill_text_defaults`), static and reactive alike.
+//!   The font fill below covers what that leaves.
 //! - **Default-font fill** (`fill_default_text_font`): a STATIC sheet
 //!   application whose resolved rules set no `font_family` inherits the
 //!   per-world theme font at apply time (`apply_sheet`). The DYNAMIC path
@@ -591,7 +595,10 @@ pub fn attach_style<H: StyleServices>(
             // for rules that carry their own font. Without this fill,
             // e.g. the empty-`if`-branch absolute placeholder would mint
             // a font-less class and change the SSG output.
-            let rules = if rules.font_family.is_none() {
+            // A themed text is left unfilled: the apply seam reads the
+            // theme font on every apply, so a theme swap moves it.
+            let host = text_scaling::TextHost::of(backend);
+            let rules = if rules.font_family.is_none() && !host.themed {
                 fill_default_text_font(rules, theme::theme_ctx().default_text_font())
             } else {
                 rules
@@ -604,7 +611,11 @@ pub fn attach_style<H: StyleServices>(
             if viewport_units::ViewportHost::of(backend).needs(&rules) {
                 return attach_rules_dynamic(backend, node, Box::new(move || rules.clone()));
             }
-            let host = text_scaling::TextHost::of(backend);
+            // Before the first apply, so the tokens and the default typeface
+            // a themed text names have reached the backend.
+            if host.themed {
+                theme::ensure_theme_driver(backend);
+            }
             let applied = text_scaling::scale_rules_untracked(rules.clone(), host);
             backend.borrow_mut().apply_style(node, &applied);
             let style_rec = style_mirror::current();
@@ -1150,8 +1161,17 @@ fn attach_rules_dynamic<H: StyleServices>(
     let style_rec = style_mirror::current();
     let host = text_scaling::TextHost::of(backend);
     let vp = viewport_units::ViewportHost::of(backend);
+    // A themed text takes its colour and font from the theme, so it
+    // re-applies on a swap.
+    let theme_version = host.themed.then(|| {
+        theme::ensure_theme_driver(backend);
+        theme::theme_ctx().version()
+    });
     let _binding = effect(move || {
         let _ = states.get(); // subscribe: state flips re-apply
+        if let Some(version) = theme_version {
+            let _ = version.get();
+        }
         // Tracked: a text-size change, and a viewport change for rules
         // with viewport units, re-run this effect.
         let rules = viewport_units::resolve(text_scaling::scale_rules(f(), host), vp);
@@ -1573,7 +1593,7 @@ fn attach_sheet_dynamic<H: StyleServices>(
             // `dynamic_sheet_path_does_not_fold_default_font` below.
             #[cfg(feature = "debug-stats")]
             let _t_resolve = runtime_shared::debug::now_micros();
-            let base = resolve_style(&app);
+            let base = text_scaling::fill_text_defaults(resolve_style(&app), text_host);
             let state_overlays = resolve_state_overlays(&app);
             let bp_overlays = resolve_breakpoint_overlays(&app);
             let cq_overlays = resolve_container_overlays(&app);
@@ -1684,6 +1704,7 @@ pub(crate) fn apply_sheet<H: StyleServices>(
     }
     if handles_states_natively {
         let base = fill_default_text_font(resolve_style(app), ctx.default_text_font());
+        let base = text_scaling::fill_text_defaults(base, host);
         let state_overlays = resolve_state_overlays(app);
         let bp_overlays = resolve_breakpoint_overlays(app);
         let cq_overlays = resolve_container_overlays(app);
@@ -1695,7 +1716,8 @@ pub(crate) fn apply_sheet<H: StyleServices>(
             &cq_overlays,
         );
     } else {
-        let default_font = ctx.default_text_font();
+        // Not kept for a themed text: the apply seam reads the current one.
+        let default_font = if host.themed { None } else { ctx.default_text_font() };
         // Scaled for the OS text size. Tracked where the caller tracks: the
         // responsive effect below re-runs on a text-size change; the
         // untracked mount and cohort applies rely on the cohort driver.

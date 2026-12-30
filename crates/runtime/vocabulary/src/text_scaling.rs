@@ -11,6 +11,9 @@
 //! code of its own. A backend that scales text in its own rendering (web,
 //! through CSS `rem`) opts out with `StyleOps::scales_text_itself`.
 //!
+//! The same seam gives a native `text` the theme's colour and font where its
+//! rules name none ([`fill_text_defaults`]).
+//!
 //! ## A change restyles, nothing rebuilds
 //!
 //! A new platform setting or a `set_text_scaling` call re-applies every
@@ -193,6 +196,9 @@ pub(crate) struct TextHost {
     cascade: bool,
     pub unstyled_size: f32,
     pub node: TextNode,
+    /// A `text` node on a backend without `keeps_own_text_defaults`: the
+    /// theme fills the colour and font its rules leave out.
+    pub themed: bool,
     ctx: TextScaleCtx,
 }
 
@@ -213,6 +219,7 @@ impl TextHost {
             cascade: b.token_updates_propagate_via_cascade(),
             unstyled_size,
             node,
+            themed: kind == Some(TextKind::Label) && !b.keeps_own_text_defaults(),
             ctx: ctx(),
         }
     }
@@ -225,9 +232,9 @@ impl TextHost {
     }
 
     /// Whether a static apply of `rules` should join the theme cohort to
-    /// follow a text-size change.
+    /// follow a text-size change, or a theme font change on a themed text.
     pub(crate) fn follows_in_cohort(&self, rules: &StyleRules) -> bool {
-        !self.cascade && self.may_scale(rules)
+        self.themed || (!self.cascade && self.may_scale(rules))
     }
 
     /// The scaler and scaling now, tracked.
@@ -236,12 +243,36 @@ impl TextHost {
     }
 }
 
-/// `rules` with the OS text size applied for `host`: the same `Rc` when
-/// nothing changes (no text property, the default setting, a backend that
-/// scales text itself), else new rules at the effective size. Reads the
-/// world's signals TRACKED: a style effect calling it re-runs on a change.
-/// A mount-time apply wraps it in `untrack` and relies on the cohort.
+/// `rules` with the theme's text colour and default font where they name
+/// none, on a themed `host`; the same `Rc` otherwise. **The one place a
+/// native text gets them** (`runtime_shared::text_defaults`), whether its
+/// style is absent, static or reactive.
+///
+/// The font is read at each apply, so callers must hand in rules that have
+/// not had it filled earlier: a kept copy would hold the old theme's font
+/// across a swap. Re-firing on a swap is the caller's (the theme cohort, or
+/// an effect subscribed to the theme version).
+pub(crate) fn fill_text_defaults(rules: Rc<StyleRules>, host: TextHost) -> Rc<StyleRules> {
+    if !host.themed {
+        return rules;
+    }
+    let font = if rules.font_family.is_none() { crate::theme::default_text_font() } else { None };
+    if rules.color.is_some() && font.is_none() {
+        return rules;
+    }
+    let mut owned = (*rules).clone();
+    owned.color = Some(runtime_shared::effective_text_color(owned.color.as_ref()));
+    owned.font_family = owned.font_family.or(font);
+    Rc::new(owned)
+}
+
+/// The rules a backend is handed for `rules`: themed
+/// ([`fill_text_defaults`]), then with the OS text size applied for `host`.
+/// The same `Rc` when neither changes anything. Reads the world's signals
+/// TRACKED: a style effect calling it re-runs on a change. A mount-time
+/// apply wraps it in `untrack` and relies on the cohort.
 pub(crate) fn scale_rules(rules: Rc<StyleRules>, host: TextHost) -> Rc<StyleRules> {
+    let rules = fill_text_defaults(rules, host);
     if !host.may_scale(&rules) {
         return rules;
     }
@@ -254,7 +285,7 @@ pub(crate) fn scale_rules(rules: Rc<StyleRules>, host: TextHost) -> Rc<StyleRule
 
 /// [`scale_rules`] without subscribing the running effect.
 pub(crate) fn scale_rules_untracked(rules: Rc<StyleRules>, host: TextHost) -> Rc<StyleRules> {
-    if !host.may_scale(&rules) {
+    if !host.themed && !host.may_scale(&rules) {
         return rules;
     }
     untrack(|| scale_rules(rules, host))
@@ -300,13 +331,10 @@ pub(crate) fn style_cap(style: Option<&crate::StyleProp>) -> Option<FontScale> {
 
 /// Style a text, button or text-entry node whose element carries no style.
 ///
-/// **A text ([`TextKind::Label`]) gets the theme's text colour and font.**
-/// Native text takes only its own style, so without these the node keeps the
-/// toolkit's own label colour (UIKit's `labelColor`, white in dark mode) and
-/// the system font: see `runtime_shared::text_defaults`. Both go through
-/// `apply_style`, like a styled `color:` token, and are re-applied from the
-/// theme cohort on a theme swap. A backend whose own drawing of an unstyled
-/// text is already right (`StyleOps::keeps_own_text_defaults`) gets neither.
+/// **A text ([`TextKind::Label`]) gets the theme's text colour and font**
+/// ([`fill_text_defaults`]). Native text takes only its own style, so
+/// without these the node keeps the toolkit's own label colour (UIKit's
+/// `labelColor`, white in dark mode) and the system font.
 ///
 /// **Every kind follows the OS text size**: it draws at the backend's
 /// unstyled size for its `kind`, which the setting moves like any other.
@@ -320,8 +348,7 @@ pub(crate) fn follow_unstyled<H: crate::style_attach::StyleServices>(
     kind: TextKind,
 ) {
     let host = attaching(kind, || TextHost::of(backend));
-    let themed = matches!(kind, TextKind::Label) && !backend.borrow().keeps_own_text_defaults();
-    if !themed && !host.follows_in_cohort(&StyleRules::default()) {
+    if !host.follows_in_cohort(&StyleRules::default()) {
         return;
     }
     // Before the first apply: the driver's first run flushes the installed
@@ -333,23 +360,14 @@ pub(crate) fn follow_unstyled<H: crate::style_attach::StyleServices>(
         let b = backend.clone();
         let n = node.clone();
         let applied = applied.clone();
-        let ctx = ctx.clone();
         move || {
-            let base = Rc::new(if themed {
-                StyleRules {
-                    color: Some(runtime_shared::effective_text_color(None)),
-                    font_family: ctx.default_text_font(),
-                    ..StyleRules::default()
-                }
-            } else {
-                StyleRules::default()
-            });
-            let scaled = scale_rules_untracked(base.clone(), host);
-            if themed || !Rc::ptr_eq(&scaled, &base) {
-                b.borrow_mut().apply_style(&n, &scaled);
+            let empty = Rc::new(StyleRules::default());
+            let rules = scale_rules_untracked(empty.clone(), host);
+            if !Rc::ptr_eq(&rules, &empty) {
+                b.borrow_mut().apply_style(&n, &rules);
                 applied.set(true);
             } else if applied.replace(false) {
-                b.borrow_mut().apply_style(&n, &base);
+                b.borrow_mut().apply_style(&n, &empty);
             }
         }
     };
