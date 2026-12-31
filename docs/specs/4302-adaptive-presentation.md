@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). The T-20 checks that failed passed on 2026-12-31. Open: #4333, #4342 (BR-13 on Android) |
-| Version | 0.4.1. The default detail (#4340: BR-25 to BR-31, WP-7) is a draft and not approved. The rest is approved |
+| Version | 0.5.0. The default detail (#4340: BR-25 to BR-34, WP-7) is a draft and not approved. The rest is approved |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
-| Estimate | About 8 h of agent time (WP-1 2.5, WP-2 1.5, WP-3 2, WP-4 2), builds and tests included, plus 1.5 h review. Device checks need Nicho's Mac and are extra. WP-7 adds about 2.5 h, plus 0.5 h review. |
+| Estimate | About 8 h of agent time (WP-1 2.5, WP-2 1.5, WP-3 2, WP-4 2), builds and tests included, plus 1.5 h review. Device checks need Nicho's Mac and are extra. WP-7 adds about 3 h, plus 0.5 h review. |
 
 ## 1 Summary
 
@@ -124,7 +124,7 @@ the width.
   survive where BR-19 and the backend's scroll keeping allow. Iframes and
   playing video MAY restart.
 - **BR-9** A crossing isn't animated and changes neither the stack nor the
-  URL.
+  URL, unless the app chose BR-32 or BR-34.
 
 **Dismissal**
 
@@ -193,19 +193,21 @@ the width.
   So it opens with the list, when the window widens, and when the detail
   over it closes. The app checks no width.
 - **BR-26** The default is not an entry. Showing or hiding it MUST NOT change
-  the stack, its depth, the URL or the browser history. (Q-7)
+  the stack, its depth, the URL or the browser history (D-23). BR-32 and
+  BR-34 are the exceptions, each an app's own choice.
 - **BR-27** While it shows, it is the front screen for keys, nested
   navigators and the back lock (BR-12). It has nothing to pop: `dismiss` and
   `back` do nothing, and Escape and Back go to whatever is outside the stack,
   as they do from a bare list. If it locks Back, system Back does nothing.
 - **BR-28** Choosing another row opens it in the same surface as an ordinary
-  entry. Back or Escape pops that entry and the default shows again. (Q-9)
-  Choosing the default's own row while it shows does nothing.
-- **BR-29** Narrowing hides the default and leaves the bare list. (Q-8) Its
-  screen MUST stay mounted, hidden, until its list leaves the stack, under
-  both retentions. Widening shows the same screen again. While another detail
-  covers it on a wide screen, it follows the stack's retention like any
-  covered entry.
+  entry. Back or Escape pops that entry and the default shows again, unless
+  the app chose BR-33. Choosing the default's own row while it shows does
+  nothing.
+- **BR-29** Narrowing hides the default and leaves the bare list, unless the
+  app chose BR-32. Its screen MUST stay mounted, hidden, until its list leaves
+  the stack, under both retentions. Widening shows the same screen again.
+  While another detail covers it on a wide screen, it follows the stack's
+  retention like any covered entry.
 - **BR-30** When the default's own path goes on the stack over its list (its
   row pressed on a phone, or a `push`), the entry MUST take the default's
   live screen. When that entry is popped on a wide screen, its screen becomes
@@ -214,6 +216,23 @@ the width.
 - **BR-31** The default mounts at rest (`Presented::enter` is false) and MUST
   NOT take focus. The server and the first client frame show the bare list
   (BR-24). The default comes in the first animation frame.
+- **BR-32** `push_when_narrowed(true)`: narrowing with the default showing
+  MUST make it an ordinary entry instead of hiding it, with its live screen,
+  unanimated. The URL becomes the default's, with a history entry, so Back
+  goes to the list. Widening leaves the entry in place, unless BR-34 folds
+  it.
+- **BR-33** `back_leaves(true)`: a detail opened over the default takes the
+  list's place in the browser history.
+  - On a wide screen, Back and Escape on that detail go to whatever is
+    outside the stack, as from the default. Entries above it still pop first.
+  - After narrowing, the bar's arrow and the native Back still go to the
+    list. Browser Back skips it, since its history entry is gone.
+  - A detail opened on a phone, or by a cold link, isn't affected.
+- **BR-34** `fold_own_link(true)`: on a wide screen, an entry for the
+  default's own path that is on top, directly over the list, MUST become the
+  default (BR-30), and the URL goes back to the list's as in a pop. This
+  covers a link, a reload, a `push` and a widening. The browser's Forward
+  entry this leaves does nothing, since going there folds again.
 
 ### 2.2 Use cases
 
@@ -297,19 +316,24 @@ the width.
   - Result: each replaces the one before in the same region, at
     `/settings/notifications`, then `/settings/security`. The first Back shows
     General at `/settings`. The second closes the modal.
+  - With `back_leaves(true)`: the first Back closes the modal.
 - **UC-13 Resize with the default open** (#4340)
   - Actor: a person with an iPad, half-way through a field in General.
   - Steps: rotate to portrait; rotate back.
   - Result: portrait shows the bare list. Back in landscape, General is there
     with the text as it was. Tapping General in portrait pushes that same
     screen, text included.
+  - With `push_when_narrowed(true)`: portrait shows General as a pushed
+    screen, text included, and Back shows the list.
 - **UC-14 Links to Settings** (#4340)
   - `/settings`, opened cold: wide shows the list with General. Narrow shows
     the list.
   - `/settings/security`: as UC-5. Back shows the list, with General on a wide
     screen.
   - `/settings/general`: as UC-5. On a wide screen the first Back only changes
-    the URL to `/settings`, since the same screen is then the default. (Q-10)
+    the URL to `/settings`, since the same screen is then the default. With
+    `fold_own_link(true)` the URL becomes `/settings` as the default comes in,
+    and one Back leaves.
 
 ## 3 Data model
 
@@ -329,7 +353,8 @@ No database.
   one, with a line in its list.
 - **DB-5 `StackEntry`** gains a flag for the default detail (BR-25). A flagged
   entry is at most the last one, and nothing that counts, lists or publishes
-  the stack includes it (BR-26).
+  the stack includes it (BR-26). A second flag marks an entry that took the
+  list's place in the history (BR-33).
 - **DB-6 Remote codec**, for the default detail: `Node::StackNavigator` gains
   `default_detail`, `WireStackNav` gains `front_path` and `WirePresented`
   gains `keeps_open`. `CODEC_VERSION` goes up by one, with a line in its list.
@@ -495,7 +520,7 @@ No database.
   - `Edge` is new. `DrawerSide` keeps its two values.
   - Serves: UC-1 to UC-4.
 
-- **API-11 `StackBuilder::default_detail(route, params)`** (#4340), and the
+- **API-11 `StackBuilder::default_detail(DefaultDetail)`** (#4340), and the
   same on `StackNavigatorBuilder`
 
   ```rust
@@ -503,22 +528,33 @@ No database.
       .screen(CATEGORIES, |_| ..)
       .screen(CATEGORY, |c: CategoryId| ..)
       .present(CATEGORY, Presentation::adaptive(present::inline(Edge::Trailing)))
-      .default_detail(CATEGORY, CategoryId::GENERAL)
+      .default_detail(DefaultDetail::new(CATEGORY, CategoryId::GENERAL))
   ```
 
   ```rust
-  fn default_detail<P: RouteParams + 'static>(self, route: Route<P>, params: P) -> Self;
+  DefaultDetail::new<P: RouteParams>(route: Route<P>, params: P)
+      .push_when_narrowed(true)   // default false: the bare list
+      .back_leaves(true)          // default false: back to the default first
+      .fold_own_link(true)        // default false: the first Back changes the URL
   ```
 
-  - `StackNavigatorPrim` gains `default_detail: Option<DefaultDetail>`, with
-    `DefaultDetail { route: &'static str, url: String }`. The URL comes from
-    `params.to_path`, and the screen builds from it as a cold entry does.
+  | Option | Off, the default | On |
+  |---|---|---|
+  | `push_when_narrowed` | Narrowing shows the bare list. Typed text is kept while the list is on the stack | Narrowing pushes the detail that was showing (BR-32) |
+  | `back_leaves` | Back from another detail shows the default, then leaves | Back from it leaves at once (BR-33) |
+  | `fold_own_link` | A link to the default's own path is an entry like any other | On a wide screen it becomes the default, at the list's URL (BR-34) |
+
+  - The options are independent, and any combination is valid.
+  - `StackNavigatorPrim` gains `default_detail: Option<DefaultDetail>`. It
+    holds the route's name, the URL from `params.to_path` and the three
+    options. The screen builds from the URL, as a cold entry does.
   - A second call replaces the first.
   - Errors: panics in debug builds, and is ignored in release ones, when the
     route has no `.screen(..)`, or its presentation has no non-modal
     presenter at any width. A modal default would open by itself and couldn't
     be closed.
-  - Serves: UC-10 to UC-14, BR-25. Decided in D-20 and D-21.
+  - Serves: UC-10 to UC-14, BR-25, BR-32 to BR-34. Decided in D-20, D-21 and
+    D-24.
 
 - **API-12 `front_path: Signal<String>`** on `StackNav` and `StackContext`
   (#4340)
@@ -531,9 +567,9 @@ No database.
   - Serves: UC-10, UC-12.
 
 - **API-13 `Presented::keeps_open: ReadSignal<bool>`** (#4340)
-  - True while closing the surface would only bring back the default, or while
-    the default itself shows. A presenter SHOULD then draw no close button.
-    The ready-made ones don't draw it.
+  - True while the default shows, and while closing the surface would bring it
+    back or leave the stack (BR-33). A presenter SHOULD then draw no close
+    button. The ready-made ones don't draw it.
   - Serves: UC-10, UC-12.
 
 - **API-14 Robot snapshot** (#4340): `visible` includes the default's path.
@@ -939,6 +975,23 @@ Default detail (#4340). In `navigator_presentation.rs` unless noted.
 - **T-32** By hand, on Nicho's go: UC-13 on an iPad, and UC-10's Back on an
   Android tablet. Proves: UC-10, UC-13. Level: e2e. Passes when: each matches
   its use case.
+- **T-33** `push_when_narrowed`: narrowing with the default showing gives
+  depth 2 with the same node, unanimated in the fake native container, and
+  one `Push` to URL sync. Pop gives the list. Widening keeps depth 2. With
+  another detail over the default, narrowing changes nothing else. Proves:
+  BR-32, UC-13. Level: unit. Passes when: all hold.
+- **T-34** `back_leaves`: Escape and system Back on a picked detail close the
+  modal around the stack. An entry above the detail pops first. After
+  narrowing, the layout's `pop` gives the list. In a browser, Back from
+  `/settings/security` gives `/projects`, and after narrowing and an in-app
+  pop the address is `/settings`. Proves: BR-33, UC-12. Level: unit, plus
+  integration for the browser half. Passes when: one press does one thing and
+  the URLs match.
+- **T-35** `fold_own_link`: a cold link to the default's path on a wide window
+  gives depth 1, the list's URL and the default, whose screen was built once.
+  On a compact one it gives depth 2 until the window widens. Proves: BR-34,
+  UC-14. Level: unit in `inbound_links.rs`, plus integration for the address.
+  Passes when: depths, URL and build count match.
 
 Unit-test suggestions:
 - Base and surface grouping as a pure function over (form, presenter)
@@ -1117,8 +1170,8 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
     - `Role::labels_a_container` now covers `Region`, so a labelled region
       is a named container on Android too.
 
-- **WP-7 Default detail** (#4340, 2.5 h, draft)
-  - Implements: DB-5, DB-6, API-11 to API-14, BR-25 to BR-31, UC-10 to UC-14
+- **WP-7 Default detail** (#4340, 3 h, draft)
+  - Implements: DB-5, DB-6, API-11 to API-14, BR-25 to BR-34, UC-10 to UC-14
   - Owns: `crates/runtime/vocabulary/src/handlers/navigator.rs`,
     `src/handlers/navigator/present.rs`, `src/prims/{navigator,portal}.rs`,
     `src/builders/navigator.rs`, `src/remote/{mod,host,bundle}.rs`,
@@ -1126,12 +1179,15 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
     (`src/lib.rs`, `tests/`), `crates/streaming/spike/tests/remote_attr.rs`,
     `crates/ui/idea-ui-nav/src/present/`, `crates/ui/idea-ui-nav/tests/present.rs`,
     new `crates/mcp/design-server/content/recipes/settings_categories.rs`,
-    `CHANGELOG.md`, and the docs section 6 names
-  - Depends on: WP-1 to WP-6, all landed, and Q-7 to Q-10 answered
+    `CHANGELOG.md`, and the docs section 6 names. For T-28, T-34 and T-35's
+    browser halves, the tests in `crates/backend/web/src/newcore_url_sync.rs`,
+    whose code shouldn't need to change
+  - Depends on: WP-1 to WP-6, all landed
   - Model: Sonnet (`routine`), one session. One package, since every part
     rests on the same flag and the presenter change is one condition.
   - Done when: the packages build, `lint_project` is clean, and T-21 to T-25,
-    T-27 and T-29 to T-31 pass. T-26 and T-28 run at review. T-32 waits for
+    T-27, T-29 to T-31 and the unit halves of T-33 to T-35 pass. T-26, T-28
+    and the browser halves run at review. T-32 waits for
     Nicho.
   - Notes:
     - Keep the default as the last `StackEntry` in `StackShared::stack`, with
@@ -1158,6 +1214,21 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
       Escape comes, since BR-30 can clear it.
     - BR-30 is setting or clearing the flag. The entry, its seat and its node
       stay, and `settle` finds nothing to move.
+    - BR-32 clears the flag in `before_commands`, before the plans are
+      compared, so `settle` sees one crossing and stays unanimated. BR-34 sets
+      it there, and after a step's commands. Neither goes through the queue,
+      so tell URL sync directly: `sync.before` with the `Push` or `Pop` it
+      stands for. All its bookkeeping happens in that call.
+    - BR-33: when a detail opens over the flagged default, pass URL sync a
+      `Replace` in place of the `Push`, and mark the entry. Popping a marked
+      entry passes a `Replace` with the list's URL and query in place of the
+      `Pop`: URL sync has no entry recorded below it, so a `Pop` would leave
+      the address as it was.
+    - A marked entry on a wide screen passes Back and Escape on as the default
+      does: `back_override`, `StackBackFallback` and its Escape registration.
+      Its lock still holds.
+    - Build it in two steps, the defaults first (T-21 to T-31) and then the
+      three options. The options only add to places the first step made.
     - Hidden by narrowing, the entry waits in a slot on `Presenting`. Drop it
       with `retire` when the list's entry goes. Its `is_shown()` is false
       there, so its portals hide.
@@ -1251,33 +1322,17 @@ says a device is free.
   that told the two apart would make the result depend on how the window got
   its size. By: author.
 
-Open questions, all for Nicho. The draft is written to the picks.
+- **D-23** The URL is the list's while the default shows. Why: nothing is
+  added to the history, so Back leaves at once, and a resize never changes
+  the URL (BR-9). Cost: a link copied then opens the list on a phone. By:
+  Nicho, 2026-12-31, chose "/settings".
+- **D-24** What narrowing does, what Back does after another detail, and what
+  a link to the default's own path does are options on the default (API-11,
+  BR-32 to BR-34). By: Nicho, 2026-12-31, on each of the three: "Shouldn't
+  that be controllable?" The values when an app sets nothing are the author's
+  picks: they keep the stack, the URL and the history as #4302 has them.
 
-- **Q-7** What does the URL say while the framework's default shows?
-  - A (pick): the list's, `/settings`. No history entry, and Back closes
-    Settings. A copied link opens the list on a phone.
-  - B: the category's, `/settings/general`, replacing `/settings`. A copied
-    link names the page. The URL then changes when the window is resized,
-    against BR-9.
-- **Q-8** What does narrowing do when only the default is open?
-  - A (pick): shows the bare list, as a phone would. Typed text is kept while
-    Settings is open. Unsaved text is lost if the person then leaves Settings
-    from the list.
-  - B: pushes General. The person keeps their place, but lands on a page they
-    may never have chosen, and Back goes to the list.
-- **Q-9** After the person picks another category on a wide screen, what does
-  Back do?
-  - A (pick): goes to General, then closes Settings. It is the same number of
-    steps as on a phone.
-  - B: closes Settings at once. Picking a category would then add no step to
-    go back through, and after narrowing Back would skip the list.
-- **Q-10** Someone opens a link straight to the default, `/settings/general`,
-  on a wide screen. The list is beneath it (BR-22). What does Back do?
-  - A (pick): the first Back changes only the URL, to `/settings`. The second
-    leaves. Links keep one rule.
-  - B: the link is turned into `/settings` as it opens on a wide screen. One
-    Back leaves, but the address changes, and narrowing shows the list
-    instead of the page the link named.
+No open questions. WP-7 waits for Nicho's approval.
 
 ## 10 Alternatives considered
 
@@ -1329,3 +1384,7 @@ Open questions, all for Nicho. The draft is written to the picks.
 - 0.4.1 2026-12-31: the failed T-20 checks rerun on an iPad simulator and an
   Android emulator; all passed. The run found a BR-13 failure (#4342). The
   rules didn't change.
+- 0.5.0 2026-12-31: Nicho's answers (D-23, D-24). Narrowing, Back and a link to
+  the default are options now: BR-32 to BR-34, T-33 to T-35, and API-11 takes
+  a `DefaultDetail`. BR-9 names the two that change the stack on a crossing.
+  Still a draft.
