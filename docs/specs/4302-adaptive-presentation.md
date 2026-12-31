@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). The T-20 checks that failed passed on 2026-12-31. #4342 (BR-13 on Android) is fixed and not yet run on a device. Open: #4333 |
-| Version | 0.6.1. The default detail (#4340: BR-25 to BR-34, WP-7) is approved and not built yet |
+| Version | 0.7.0. The default detail (#4340: BR-25 to BR-34, WP-7) is approved and not built yet. Fragment addresses (#4347: BR-35 to BR-42, WP-8) are a draft, not approved |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
-| Estimate | About 8 h of agent time (WP-1 2.5, WP-2 1.5, WP-3 2, WP-4 2), builds and tests included, plus 1.5 h review. Device checks need Nicho's Mac and are extra. WP-7 adds about 3 h, plus 0.5 h review. |
+| Estimate | About 8 h of agent time (WP-1 2.5, WP-2 1.5, WP-3 2, WP-4 2), builds and tests included, plus 1.5 h review. Device checks need Nicho's Mac and are extra. WP-7 adds about 3 h, plus 0.5 h review. WP-8 adds about 4 h, plus 0.75 h review. |
 
 ## 1 Summary
 
@@ -29,6 +29,8 @@ use those apps on more than one screen size.
 - Crossing the width with a detail open keeps the detail's state.
 - A stack can name a detail that shows beside its list from the start on a
   wide screen, such as the first settings category (#4340).
+- An adaptive screen's address keeps the page it is open over:
+  `/chat#settings/profile` (#4347).
 
 **Non-goals.**
 - A split pane (iPad Mail): two panes that are always there, each with its
@@ -40,6 +42,11 @@ use those apps on more than one screen size.
 - Shared-element transitions between a row and its detail.
 - A default detail picked at run time, such as the first message once an
   inbox has loaded. The default is fixed when the stack is built.
+- An app's own text format for the fragment. It is the route's path, which
+  the app already chooses.
+- App state in the fragment that belongs to no adaptive screen.
+- An adaptive screen that is left out of the address altogether.
+- Reading the current address on a platform with no address bar.
 
 ## 2 Feature description
 
@@ -61,6 +68,10 @@ Words used below:
   and its list is beneath, but the top entry and the URL are still the
   list's.
 - **Wide** and **compact**: at or above the route's threshold, and below it.
+- **Adaptive screen**: an entry above the root whose route has a presenter
+  at some width. It is one at every width, pushed or in a surface.
+- **Page**: what the address's path names: the screen beneath the adaptive
+  ones, with whatever its nested navigators show.
 
 The stack is the same list of entries at every width. Only the place each
 screen is drawn changes. That is why Back, URLs and state don't depend on
@@ -124,7 +135,8 @@ the width.
   survive where BR-19 and the backend's scroll keeping allow. Iframes and
   playing video MAY restart.
 - **BR-9** A crossing isn't animated and changes neither the stack nor the
-  URL, unless the app chose BR-32 or BR-34.
+  URL, unless the app chose BR-32 or BR-34, or a default detail is written in
+  the address (BR-40).
 
 **Dismissal**
 
@@ -194,7 +206,8 @@ the width.
   over it closes. The app checks no width.
 - **BR-26** The default is not an entry. Showing or hiding it MUST NOT change
   the stack, its depth, the URL or the browser history (D-23). BR-32 and
-  BR-34 are the exceptions, each an app's own choice.
+  BR-34 are the exceptions, each an app's own choice. BR-40 is a third, for
+  the URL alone.
 - **BR-27** While it shows, it is the front screen for keys, nested
   navigators and the back lock (BR-12). It has nothing to pop: `dismiss` and
   `back` do nothing, and Escape and Back go to whatever is outside the stack,
@@ -233,6 +246,68 @@ the width.
   default (BR-30), and the URL goes back to the list's as in a pop. This
   covers a link, a reload, a `push` and a widening. The browser's Forward
   entry this leaves does nothing, since going there folds again.
+
+**Addresses** (#4347, draft)
+
+| On screen | Address today | Address with this change |
+|---|---|---|
+| Settings over Chat, Profile picked | `/settings/profile` | `/chat#settings/profile` |
+| The same over Files, sorted by name | `/settings/profile` | `/files?sort=name#settings/profile` |
+| Settings over Chat, Profile showing as the default | `/settings` | `/chat#settings/profile` |
+| Project 42 over the project list | `/projects/42` | `/projects#projects/42` |
+| Project 42, its route opted out | `/projects/42` | `/projects/42` |
+
+Today an adaptive screen's path takes the page's place. The running app still
+knows the page beneath, but a reload or a shared link doesn't: it gets the
+parent by path, or the initial screen (BR-22). So Settings opened over Files
+comes back over Chat.
+
+Where a rule or use case above gives an adaptive screen's URL as a path, these
+rules decide how it is written.
+
+- **BR-35** An adaptive screen MUST be written in the fragment, as its own full
+  path without the leading slash, and its query after that:
+  `/files?sort=name#settings/profile?tab=photo`. The page's path and query MUST
+  stay in front, unchanged.
+  - The form is the same at every width.
+  - With several adaptive screens open, the fragment names the front one, as
+    the path does today. Navigators inside it extend its path.
+  - A route with no presenter that is pushed from one is a page: its own path,
+    no fragment.
+- **BR-36** A route MAY opt out (API-15). Its path then takes the page's place,
+  as today. A route whose full path begins with a parameter (`/:slug`) is
+  always written that way, since in the fragment it would match any anchor.
+- **BR-37** Opening an address with an adaptive screen MUST put that screen
+  over the page the path names, at every width. The page takes the place of
+  BR-22's parent. Presented parents between the two are still put there. This
+  holds for a cold link, a warm link, a reload and `navigate`, on every
+  platform.
+- **BR-38** An adaptive screen's own path MUST still open it, over the parent
+  BR-22 gives. The address is then rewritten to BR-35's form with no added
+  history entry beyond BR-23's.
+- **BR-39** History works as before: opening adds one entry, replacing replaces
+  it, and Back closes. Back and Forward between `/files` and `/files#settings`
+  close and open Settings. If the page beneath changes while an adaptive screen
+  stays on show over it, the path changes and the fragment stays.
+- **BR-40** A default detail MUST be written in the fragment while it shows, if
+  its list is itself in the fragment. An app MAY turn that off, or turn it on
+  for a list that is a page (API-16).
+  - The address changes in place when the default shows or hides, a resize
+    included, with no history entry.
+  - Its address is the same as that of an entry for its path, so BR-34 applies
+    whatever `fold_own_link` says. On a compact window such a link pushes it.
+- **BR-41** The server and the first client render show the page alone, since a
+  server never receives the fragment. The adaptive screen opens at rest
+  (`Presented::enter` is false) in the first animation frame. Native opens it
+  at once.
+- **BR-42** Adaptive screens and in-page anchors share the fragment:
+  - A fragment that is the path of an adaptive route, not opted out, that can
+    open over the page opens it. Any other fragment is an anchor name, as today.
+    It opens nothing and MUST be left in the address as it was.
+  - Both at once is `#settings/profile;photo`: open Profile, then scroll to
+    `photo`. Scrolling to an anchor MUST NOT drop the adaptive screen from the
+    address.
+  - An app that presents nothing sees no change.
 
 ### 2.2 Use cases
 
@@ -335,6 +410,31 @@ the width.
     `fold_own_link(true)` the URL becomes `/settings` as the default comes in,
     and one Back leaves.
 
+- **UC-15 Settings over any page** (#4347)
+  - Actor: a person at a desktop browser.
+  - Starts with: `/files?sort=name`. Settings is UC-10's, with Profile as its
+    default.
+  - Steps: open Settings; choose Security; reload; press Back twice.
+  - Result: the address is `/files?sort=name#settings/profile`, then
+    `/files?sort=name#settings/security`. The reload shows Security over Files,
+    still sorted by name. Back shows Profile, then closes Settings.
+- **UC-16 That link on a phone** (#4347)
+  - Actor: a person who is sent `/files?sort=name#settings/security`.
+  - Result: Files for one frame, then Security as a pushed screen. The app's
+    Back shows the category list, then Files. In the native app the same link
+    does the same, without the frame of Files.
+  - Fails when: the fragment names no adaptive route → Files opens, and the
+    fragment is treated as an anchor name.
+- **UC-17 A public project page** (#4347)
+  - Actor: an app author whose project pages are shared and indexed.
+  - Steps: set `in_fragment(false)` on the project route.
+  - Result: `/projects/42`, rendered by the server, as today.
+- **UC-18 A section inside a detail** (#4347)
+  - Actor: a person in Settings, Profile, who presses a link to its Photo
+    section.
+  - Result: it scrolls, and the address is `/chat#settings/profile;photo`.
+    Opened elsewhere, that address does both.
+
 ## 3 Data model
 
 No database.
@@ -358,6 +458,11 @@ No database.
 - **DB-6 Remote codec**, for the default detail: `Node::StackNavigator` gains
   `default_detail`, `WireStackNav` gains `front_path` and `WirePresented`
   gains `keeps_open`. `CODEC_VERSION` goes up by one, with a line in its list.
+
+- **DB-7 Remote codec**, for fragment addresses: `WirePresentation` gains
+  `in_fragment` and `WireDefaultDetail` gains an optional `in_fragment`.
+  `CODEC_VERSION` goes up by one, with a line in its list. The browser history
+  tag (DB-3) doesn't change.
 
 ## 4 API
 
@@ -575,6 +680,54 @@ No database.
 - **API-14 Robot snapshot** (#4340): `visible` includes the default's path.
   `stack` and `depth` don't.
   - Serves: BR-26.
+
+- **API-15 `Presentation::in_fragment(bool)`** (#4347)
+
+  ```rust
+  .present(SETTINGS, Presentation::adaptive(modal))                       // /chat#settings
+  .present(PROJECT, Presentation::adaptive(inline).in_fragment(false))    // /projects/42
+  ```
+
+  - Default true. No effect on `Presentation::push()`.
+  - Errors: `in_fragment(true)` on a route BR-36 keeps in the path panics in
+    debug builds and is ignored in release ones.
+  - Serves: UC-15, UC-17, BR-35, BR-36.
+
+- **API-16 `DefaultDetail::in_fragment(bool)`** (#4347)
+  - Unset, it follows the list: on when the list is in the fragment, off when
+    the list is a page (D-29).
+  - Independent of API-11's three options, except that where it is on,
+    `fold_own_link` has no further effect (BR-40).
+  - Serves: UC-15, UC-16, BR-40.
+
+- **API-17 Addresses at the URL-sync seam** (#4347)
+  - One new module in the vocabulary, `handlers/nav_address.rs`, holds the only
+    code that knows the form: split an address into page, adaptive path and
+    anchor, and put one together. Web's URL sync, inbound links and the Robot
+    use it.
+  - `NavCommand`, `active_path`, `front_path`, `query`, `active_query()` and
+    `screen_state` keep giving a screen's own path and query. No screen or
+    layout reads the fragment.
+  - `NavSyncRegistration` gains a predicate that says whether a path is an
+    adaptive screen this navigator writes in the fragment, and whether the
+    navigator itself sits inside one. `UrlSyncService` gains
+    `current_fragment`, defaulting to `None`.
+  - Serves: BR-35 to BR-42.
+
+- **API-18 Links** (#4347)
+  - `navigate`, `inbound_link::launch` and `deliver`, and the Robot's
+    `open_link` take the new form. The input stays a string.
+  - A route link's `href` stays the route's own path (`/projects/42`), which
+    BR-38 opens. Crawlers and pages without script can still follow it.
+  - `deep_link::DeepLink::fragment` gives the fragment as written, adaptive
+    path included.
+  - Serves: UC-16, UC-18, BR-37, BR-38, BR-42.
+
+- **API-19 Robot snapshot** (#4347): `href`, documented as what the address
+  bar shows for the navigator's screen, follows BR-35: the page, then the
+  fragment. It is the same on platforms with no address bar. `active_path` and
+  `query` don't change.
+  - Serves: BR-35.
 
 **Per backend**
 
@@ -844,6 +997,34 @@ wrong."
   `docs/ssr.md`, the two design skills, and a new `settings_categories.rs`
   recipe.
 
+- Fragment addresses (#4347):
+  - Search and sharing: a server, a crawler and a link preview see only the
+    page. A detail that must be indexed or previewed sets `in_fragment(false)`.
+    Some mail and redirect services drop fragments, and the link then opens the
+    page.
+  - Privacy: the fragment isn't sent to servers, so it stays out of access
+    logs. It is in browser history and copied links. It is untrusted input like
+    the path.
+  - Existing data and users: no migration. Every path link made so far still
+    opens (BR-38).
+  - CrewForge's approved spec 4343 is written against version 0.6.1 of this
+    one. Its record, people, position and settings details would get fragment
+    addresses unless their routes opt out. That touches its rules on old URLs
+    (its BR-6), on the period in every accounting URL (its BR-7), and its
+    `fold_own_link(true)` defaults. CrewForge decides per route before it
+    builds.
+  - Rollout: no flag. #4302 looks unreleased from the changelog and the release
+    commits. Recommended, not a rule: release #4302, #4340 and WP-8 together,
+    so apps never see the default form change between two releases.
+  - Native: there is no address bar. The fragment matters in deep links and in
+    the Robot snapshot, and means the same there.
+  - `idealyst dev` with the app on the dev side doesn't sync the address bar
+    today, and sends the app only the path. A fragment typed there opens the
+    page. Not changed here.
+  - Docs: the navigation guide, `docs/primitives.md` (Navigation and In-page
+    anchors), `docs/deep-links.md`, `docs/ssr.md`, the two design skills and
+    the `settings_categories.rs` recipe.
+
 ## 7 Test plan
 
 Tests on the recording host live in a new
@@ -992,6 +1173,45 @@ Default detail (#4340). In `navigator_presentation.rs` unless noted.
   On a compact one it gives depth 2 until the window widens. Proves: BR-34,
   UC-14. Level: unit in `inbound_links.rs`, plus integration for the address.
   Passes when: depths, URL and build count match.
+
+Fragment addresses (#4347).
+
+- **T-36** The address functions: page and adaptive path, each with and without
+  a query, the root page, an anchor alone, both, and a `;` inside a query.
+  Proves: BR-35, BR-42. Level: unit, in `nav_address.rs`. Passes when: each
+  splits as BR-35 says and joins back to the same text.
+- **T-37** `/files?sort=name#settings/security` in an app with a tab navigator
+  under a root stack: cold and warm, wide and compact, with a URL-sync service
+  and without one. Proves: UC-15, UC-16, BR-37. Level: unit, in
+  `inbound_links.rs`. Passes when: Files is the page with its query, Settings
+  and Security are over it, and the innermost navigator's `href` is the link.
+- **T-38** `/projects/42` with the route in the fragment and opted out, and a
+  `/:slug` route. Proves: UC-17, BR-36, BR-38. Level: unit. Passes when: the
+  stack is T-11's each time, and only the first is rewritten.
+- **T-39** With an adaptive route registered: `#team` still scrolls, an unknown
+  fragment stays as it was, `#settings/profile;photo` opens and scrolls, and an
+  anchor pressed inside Profile keeps `settings/profile`. Proves: UC-18, BR-42.
+  Level: unit, in `nav_anchors.rs`, whose existing tests pass unchanged. Passes
+  when: offsets and addresses match.
+- **T-40** A default whose list is in the fragment is written while it shows,
+  taken off by narrowing and put back by widening. A link to it is the default
+  on a wide window and an entry on a compact one. With `in_fragment(false)`,
+  and with a list that is a page, the address is the list's. Proves: BR-40.
+  Level: unit. Passes when: depths and addresses match and only replaces reach
+  URL sync.
+- **T-41** Browser: UC-15's steps, then Forward twice, then a tab change under
+  a non-modal surface. Proves: UC-15, BR-39. Level: integration. Passes when:
+  the address, the screens and `history.length` match after each step, and the
+  reload adds no entry.
+- **T-42** The server renders the page for a request to `/files`, the browser
+  is at `/files#settings`, hydration adopts it with no mismatch and Settings
+  comes in the first frame. Proves: BR-41. Level: integration, in the stack
+  SDK's `hydration_web.rs`. Passes when: the page's build count stays 1.
+- **T-43** A remote bundle's `in_fragment` values cross. Proves: DB-7. Level:
+  unit (`remote_attr.rs`). Passes when: T-38's and T-40's addresses match.
+
+T-12, T-13, T-28, T-34 and T-35 keep their steps. The addresses they expect
+change to BR-35's form.
 
 Unit-test suggestions:
 - Base and surface grouping as a pure function over (form, presenter)
@@ -1246,6 +1466,82 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
       narrow for a settings form.
     - `CODEC_VERSION` is 36 today. Take the next free number.
 
+- **WP-8 Fragment addresses** (#4347, 4 h). Draft: not to be started before
+  Nicho approves it
+  - Implements: DB-7, API-15 to API-19, BR-35 to BR-42, UC-15 to UC-18
+  - Owns: new `crates/runtime/vocabulary/src/handlers/nav_address.rs`;
+    `src/handlers/{mod,navigator,nav_anchor}.rs`,
+    `src/handlers/navigator/present.rs`, `src/prims/navigator.rs`,
+    `src/remote/{mod,host,bundle}.rs`, `src/robot.rs` and their tests;
+    `crates/backend/web/src/{newcore_url_sync,url_provider}.rs`;
+    `crates/sdk/client/navigators/stack/` (`src/lib.rs`, `tests/`);
+    `crates/sdk/client/navigators/swap/tests/`;
+    `crates/streaming/spike/tests/remote_attr.rs`; the recipe and docs section
+    6 names; `CHANGELOG.md`
+  - Depends on: WP-7, landed and reviewed. It edits the same files.
+  - Model: Opus, one session. Browser history, hydration and nested navigators
+    meet here, and a wrong guess shows up only as a bad Back press.
+  - Done when: the packages build, `lint_project` is clean, T-36 to T-40 and
+    T-43 pass, and the unit tests of WP-1 to WP-7 pass with only addresses
+    changed. T-41, T-42 and the browser tests run at review.
+  - Notes:
+    - Keep the navigators working in screen paths. `NavEntry::active_owned` and
+      its `history` stay the front screen's path, so `/projects#projects/42` is
+      still `/projects/42` in all of that bookkeeping. Convert only where
+      `newcore_url_sync.rs` writes an address or reads one.
+    - Finding the opener: from the root navigator down, the first whose route
+      for the fragment's path is adaptive and in the fragment. That navigator
+      reads the page path for its base and the fragment for the entry over it.
+      Navigators inside the adaptive screen read the fragment's path. All
+      others read the page's. Tell a navigator which it is through context set
+      while the entry's screen builds. A path prefix isn't enough: in
+      `/settings#settings/security` both halves share one.
+    - To write, keep the current path and query and replace the fragment. Work
+      it out when the operation is applied, not when it is queued: `show` from
+      two deep queues a Pop and a Replace, and until the Pop lands the address
+      is the old one. `show_fragment` reads `pathname()` too early today and
+      drops an adaptive path; both need the same fix.
+    - A page change keeps the fragment only while the opener stays on show: it
+      is an ancestor of the navigator that moved. Otherwise drop the fragment.
+    - On Replace, a page front that becomes an adaptive one needs the address of
+      the entry below it, nested part included. Record the whole address in
+      `HistoryEntry` when an entry is covered.
+    - `handle_popstate` gets the path and query only. Pass the fragment too. A
+      landing on an entry with our tag is a walk. An untagged one, such as an
+      edited address or a plain `#x` link, is a new link, and with a fragment
+      no route claims it changes nothing.
+    - Coming back to `/chat#settings/profile` where Profile was the default: the
+      list is the target. Whether the default shows is the stack's own answer,
+      and it then corrects the address. Don't push Profile.
+    - `settle_landing` compares the landing with the popped-to screen. Compare
+      after conversion, or every pop after a reload rewrites the address.
+    - Forward or a jump can land on an adaptive screen whose page isn't beneath.
+      Move the page's navigators first, then open.
+    - First visit: claim the boot entry with the page's address, then push the
+      full one when the adaptive screen opens, whichever navigator opens it.
+      Today only a root navigator seeds entries. A reload (`LOADED_TAGGED`)
+      claims the full address and adds none.
+    - Hydration: the page must be the whole first client render, so the opener
+      waits for the frame in which it first reads the breakpoint (WP-1's note).
+      The width is known by then, so a link to the default goes straight to the
+      default, or to an entry, with no fold.
+    - BR-32 with the default in the address: replace the current entry with the
+      list's address first, then push the default's. Otherwise Back lands on an
+      address that names the default.
+    - `nav_anchor::read_launch` arms the launch fragment as an anchor. When a
+      navigator claims it, arm only the part after `;`, or nothing. A navigator
+      that mounts late, after its data, can still claim one until the next
+      navigation, as an anchor can.
+    - `split_fragment` percent-decodes. Match routes on the raw text, as paths
+      are. Write a `;` in the path or query as `%3B` and undo only that.
+    - Native cold start: `inbound_link::launch` seeds the path without the
+      fragment. Read the fragment from `launch_url()`.
+    - `settings_categories.rs` and the guides describe path addresses once WP-7
+      lands. Update them. The guide's "Scroll position" section also says a
+      `#fragment` doesn't scroll to an anchor, which stopped being true with
+      #3864. Correct it.
+    - Take the next free `CODEC_VERSION`.
+
 At verification: T-9's browser half, T-12 to T-15, then T-20 when Nicho
 says a device is free.
 
@@ -1325,7 +1621,8 @@ says a device is free.
 - **D-23** The URL is the list's while the default shows. Why: nothing is
   added to the history, so Back leaves at once, and a resize never changes
   the URL (BR-9). Cost: a link copied then opens the list on a phone. By:
-  Nicho, 2026-12-31, chose "/settings".
+  Nicho, 2026-12-31, chose "/settings". D-29 narrows it: it holds for a list
+  that is a page.
 - **D-24** What narrowing does, what Back does after another detail, and what
   a link to the default's own path does are options on the default (API-11,
   BR-32 to BR-34). By: Nicho, 2026-12-31, on each of the three: "Shouldn't
@@ -1334,6 +1631,33 @@ says a device is free.
 
 - **D-25** The default detail is approved, with its three options off unless
   set. By: Nicho, 2026-12-31, chose "Approve as written".
+
+Fragment addresses (#4347). The draft isn't approved.
+
+- **D-27** The page stays in the path and the adaptive screen's own path goes
+  in the fragment. By: Nicho, 2026-12-31: "Supporting something like
+  myapp.com/chat#settings/profile. The adapative screens have their own paths."
+  He had asked for fragments that "indicate the adpative state in the app" and
+  "not conflate the query", and that this be flexible.
+- **D-28** Every adaptive screen is written that way, and a route can opt out.
+  By: Nicho, 2026-12-31, chose "All, unless an app opts out" over the author's
+  pick of opting in. Cost, given with the choice: the server renders only the
+  list for a shared project link.
+- **D-29** A default detail whose list is in the fragment is written there while
+  it shows, with an option to turn that off. By: Nicho, 2026-12-31, chose
+  "/chat#settings/profile, with an option". The choice said that a default over
+  a page stays as in D-23.
+- **D-30** `;` joins an anchor to an adaptive path. Why: a second `#` isn't
+  valid in a URL and some link parsers reject it, and without a joiner a link
+  to a section inside a detail, which works today, would stop working. By:
+  author.
+- **D-31** A link's `href` is the route's own path. Why: crawlers and pages
+  without script need a path the server can answer, and it opens the same
+  screen. Cost: a Settings link opened in a new tab comes up over the initial
+  screen, as today. By: author.
+- **D-32** On the web the page shows alone for the first frame. Why: hydration
+  must match what the server sent, and the server can't see the fragment. By:
+  author.
 
 No open questions.
 
@@ -1356,6 +1680,17 @@ No open questions.
   Back would need to know who opened it.
 - An app effect that calls `show` when the window is wide: that is the width
   check this feature removes, and it runs a frame late with a history entry.
+
+- The adaptive path written relative to the page (`/projects#/42`): shorter for
+  a list and its detail, but Settings over Chat isn't under Chat, so it would
+  need a second form. D-27 gives one.
+- Named keys in the fragment (`#detail=settings/profile`): longer, and a plain
+  anchor would still have to work beside them.
+- The page kept in the browser's history data, with the address as today: fixes
+  a reload but not a shared link.
+- An app-supplied encoding for the fragment: every reader of an address (links,
+  native launch, Robot, a remote bundle) would need the app's code before any
+  screen exists.
 
 ## Changelog
 
@@ -1395,3 +1730,6 @@ No open questions.
   didn't change.
 - 0.6.1 2026-12-31: #4342 fixed: on Android a menu inside a modal or drawer
   takes Back and Escape first. The rules didn't change.
+- 0.7.0 2026-12-31: draft of fragment addresses (#4347): BR-35 to BR-42, UC-15
+  to UC-18, DB-7, API-15 to API-19, T-36 to T-43, WP-8 and D-27 to D-32. BR-9,
+  BR-26 and D-23 name the exception for a default detail. Not approved.
