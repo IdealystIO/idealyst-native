@@ -54,6 +54,13 @@ fn rows(prefix: &'static str, count: usize) -> Element {
 
 /// The sheet open on its root, its enter over.
 async fn open() -> Sheet {
+    let sheet = opening();
+    wait(500).await;
+    sheet
+}
+
+/// The sheet the moment it is opened.
+fn opening() -> Sheet {
     crate::tests::install_mount();
     let made: Rc<Cell<Option<Signal<Option<usize>>>>> = Rc::default();
     let out = made.clone();
@@ -73,7 +80,6 @@ async fn open() -> Sheet {
         });
         view().child(sheet).build()
     });
-    wait(500).await;
     let window = web_glue::dom::window().unwrap();
     let size = |side: Result<web_glue::JsValue, web_glue::JsError>| side.unwrap().as_f64().unwrap();
     Sheet {
@@ -165,8 +171,34 @@ async fn a_pane_scrolls_under_its_centred_title() {
     assert!(s.surface().bottom() <= s.height + 1.0);
 }
 
+/// Regression (LumiTask #4365): the sheet faded in over a 32px rise. It
+/// comes up from the window's bottom edge, opaque in every frame that shows
+/// any of it.
+#[wasm_bindgen_test]
+async fn regression_4365_the_sheet_slides_up_opaque() {
+    let s = opening();
+    let mut tops = Vec::new();
+    for _ in 0..60 {
+        wait(8).await;
+        let Some(dialog) = document().query_selector("[role=\"dialog\"]").unwrap() else { continue };
+        let top = dialog.get_bounding_client_rect().top();
+        let mut seen = 1.0_f64;
+        let mut at = Some(dialog);
+        while let Some(el) = at {
+            let style = web_glue::dom::window().unwrap().get_computed_style(&el).unwrap().expect("a style");
+            seen *= style.get_property_value("opacity").unwrap().parse::<f64>().unwrap();
+            at = el.parent_element();
+        }
+        assert!(seen == 1.0 || top >= s.height - 1.0, "drawn at opacity {seen} with its top at {top}");
+        tops.push(top);
+    }
+    assert!(tops[0] > s.height * 0.6, "it starts at the bottom edge: {tops:?}");
+    assert!(tops.windows(2).all(|w| w[1] <= w[0] + 0.5), "it only ever comes up: {tops:?}");
+    assert!((tops.last().unwrap() - s.height * 0.26).abs() < 1.5, "and lands: {tops:?}");
+}
+
 /// Read one task after each change: the backend writes a batch of class
-/// changes in a microtask. That is far short of the slide's 280ms.
+/// changes in a microtask. That is far short of the slide's 350ms.
 #[wasm_bindgen_test]
 async fn reduce_motion_swaps_the_levels_at_once() {
     set_overrides(Overrides { reduce_motion: Some(true), ..Default::default() });

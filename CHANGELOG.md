@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A `Modal` sheet slides in from the bottom edge instead of fading in**
+  (`idea-ui` minor; #4365). `ModalPresentation::Sheet` rose 32px while it
+  faded in over 180 ms. It now slides up its whole height at full opacity in
+  350 ms, and back down in 280 ms (was 240), on
+  `cubic_bezier(0.32, 0.72, 0.0, 1.0)`. The scrim still fades. This is every
+  sheet in the kit: `Sheet`, `DrillSheet`, a phone `Dialog`, and the pickers,
+  popovers and menus that open as one.
+  - With reduced motion a `Modal` of any presentation no longer moves. It
+    fades where it rests.
+  - `modal_exit_ms(ModalPresentation::Sheet)` returns 280.
+  - An app's own `ModalProps::sheet_slide` value starts each open at the
+    sheet's height, where it started at 32.
+
 - **A native node the preview can't draw says so** (`design-live` minor,
   `design-mcp` major; spec 3868 WP-X12, #4369). It drew the text `⟨path⟩`; it
   now draws the native node box: the path over "This node is native and not in

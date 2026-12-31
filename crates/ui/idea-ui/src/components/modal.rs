@@ -50,13 +50,15 @@
 //! `ViewHandle`s (this reliably animates portal content on every backend —
 //! `presence` only animates its direct child, which for a portal is the
 //! escaped placeholder). The **backdrop fades** (opacity only — no slide,
-//! so there's no hard dark edge sweeping across), while the **card fades
-//! and slides** a few DIPs: up from below for a centered card, down from
-//! above for a top-anchored one (it settles toward the edge it hangs
-//! from), and a sheet rises from and leaves by the bottom edge. Opacity/
-//! translate are used rather than scale, which raced with layout and
-//! stuttered. `presence` holds the portal mounted through the exit, then
-//! unmounts it.
+//! so there's no hard dark edge sweeping across), while a **card fades
+//! and slides** a few DIPs: up from below for a centered card or a full
+//! screen, down from above for a top-anchored one (it settles toward the
+//! edge it hangs from). A **sheet slides**, at full opacity: its whole
+//! height, up from the bottom edge and back down, on a steep ease-out.
+//! Under reduced motion nothing slides, a sheet included: the surface fades
+//! where it rests. Opacity/translate are used rather than scale, which
+//! raced with layout and stuttered. `presence` holds the portal mounted
+//! through the exit, then unmounts it.
 //!
 //! The wrappers around the moving card state `overflow: visible`. Their
 //! default is the same on web and Apple, but Android clips by default, and
@@ -125,10 +127,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use runtime_core::animation::{AnimProp, AnimatedValue, TweenTo};
+use runtime_core::scheduling::frames_run;
 use runtime_core::primitives::overlay::BackdropMode;
 use runtime_core::primitives::portal::ViewportPlacement;
 use runtime_core::{
-    component, component_styles, effect, presence, IntoStyleProp, EdgeInsets, safe_area_insets, stylesheet, viewport_size, AlignItems, Color,
+    after_animation_frame, component, component_styles, effect, on_cleanup, presence, reduce_motion, IntoStyleProp, EdgeInsets, safe_area_insets, stylesheet, viewport_size, AlignItems, Color,
     Easing, Element, FlexDirection, IdealystSchema, IntoElement, JustifyContent, Length, Overflow,
     PointerEvents, Position, PresenceAnim, PresenceState, Reactive, LiveValue, Ref, Role, StyleApplication, StyleRules,
     StyleSheet, Tokenized, ViewHandle
@@ -255,39 +258,33 @@ const ENTER_MS: u64 = 180;
 /// Exit animation duration. The modal stays mounted this long after `open`
 /// flips false so the fade/slide-out can play before `presence` unmounts it.
 const EXIT_MS: u64 = 150;
-/// A SHEET's exit takes longer than a card's, because it travels further:
-/// it leaves by the edge it came from rather than fading where it stands.
-pub(crate) const SHEET_EXIT_MS: u64 = 240;
+/// How long a SHEET takes to slide up into place. Longer than a card's
+/// fade because it travels its whole height, and [`SHEET_CURVE`] spends
+/// the second half of it on the last twentieth of the way.
+const SHEET_ENTER_MS: u64 = 350;
+/// How long a SHEET takes to leave by the edge it came from.
+pub(crate) const SHEET_EXIT_MS: u64 = 280;
+/// A sheet's curve, both ways: off quickly and a long settle, close to the
+/// one iOS moves its own sheets and pushed screens on. A dismissal needs the
+/// quick start too: on an ease-in the sheet creeps, then unmounts with most
+/// of it still on screen.
+const SHEET_CURVE: Easing = Easing::CubicBezier(0.32, 0.72, 0.0, 1.0);
 /// How far below its resting position the card starts before sliding up.
 const CARD_SLIDE_PX: f32 = 14.0;
-/// How far below its resting position a SHEET starts before rising. Larger
-/// than [`CARD_SLIDE_PX`]: a sheet should read as arriving from the screen
-/// edge, where a card reads as settling in place.
-///
-/// It is a rise-and-fade on the way IN. The surface height isn't known
-/// until layout (`ViewHandle` exposes no frame), so no build-time value
-/// puts it exactly one height below — and a value large enough for a
-/// tall sheet would make a short one whip in from far off screen.
-///
-/// The way OUT is a full slide instead — see [`sheet_exit_travel`]. The
-/// constraint that forces a small rise on entry does not apply to an
-/// exit: entering, over-travel is a sheet arriving too fast from too far
-/// away; leaving, it only means the sheet is off screen sooner, which is
-/// where it is going anyway.
-const SHEET_SLIDE_PX: f32 = 32.0;
-/// How far a sheet travels to leave the screen: its own height cap, so a
-/// full-height sheet lands exactly off the bottom edge and a shorter one
-/// is already gone before the tween ends.
-///
-/// Not the card's exit (a 32px nudge plus a 150ms fade): a fade that
-/// short reads as the sheet vanishing, not departing. A sheet is the one
-/// surface whose whole identity is the edge it came from, so it has to
-/// go back there.
-///
-/// `asked` is [`ModalProps::sheet_height`], which may be taller than the cap.
-fn sheet_exit_travel(avail_h: f32, asked: Option<f32>) -> f32 {
-    let cap = modal_max_height(ModalPresentation::Sheet, avail_h, None);
-    asked.map_or(cap, |h| cap.max(set_sheet_height(h, avail_h)))
+/// How far below its resting position a full screen starts before rising.
+const SCREEN_SLIDE_PX: f32 = 32.0;
+/// How far below its resting position a sheet is off the screen when its
+/// own height isn't known yet: the height it was given
+/// ([`ModalProps::sheet_height`]), or the tallest it can be.
+fn sheet_travel(room: f32, asked: Option<f32>) -> f32 {
+    asked.map_or_else(|| modal_max_height(ModalPresentation::Sheet, room, None), |h| set_sheet_height(h, room))
+}
+
+/// The laid-out height of the surface bound to `surface`, `None` before
+/// its first layout.
+fn laid_out_height(surface: Ref<ViewHandle>) -> Option<f32> {
+    use runtime_core::primitives::portal::AnchorableHandle as _;
+    surface.with(|s| s.rect().height).filter(|h| *h > 0.0)
 }
 
 /// The height a modal may take: the viewport less the safe-area insets
@@ -361,6 +358,9 @@ pub enum ModalPresentation {
     /// `surface` slot's `max_width` (560 by default), centered; rounded top corners,
     /// capped at [`SHEET_MAX_HEIGHT_FRACTION`] of the safe height — that
     /// rises from below.
+    ///
+    /// It slides up from that edge at full opacity and leaves by it, while
+    /// the scrim fades. Under reduced motion it fades in place instead.
     ///
     /// It carries no grabber and no drag gesture of its own; an app that
     /// wants either builds them in `content` and drives the surface through
@@ -746,17 +746,21 @@ pub fn modal_max_height(
     }
 }
 
-/// How far the card starts from its resting position on entry (DIPs,
-/// positive = below), and returns to on a card's exit. A centered card
-/// rises a little into place; a top-anchored card DROPS a little into
-/// place, toward the edge it hangs from (rising into a top anchor reads as
-/// overshooting it); a sheet rises further — see [`SHEET_SLIDE_PX`].
-fn enter_slide_px(presentation: ModalPresentation) -> f32 {
+/// How far from its resting position the surface starts, and returns to as
+/// it leaves (DIPs, positive = below). A centered card rises a little into
+/// place; a top-anchored card DROPS a little into place, toward the edge it
+/// hangs from (rising into a top anchor reads as overshooting it); a sheet
+/// comes from off the screen, `travel` below. Under reduced motion nothing
+/// moves: the surface fades where it rests.
+fn enter_offset(presentation: ModalPresentation, reduced: bool, travel: f32) -> f32 {
+    if reduced {
+        return 0.0;
+    }
     match presentation {
         ModalPresentation::Centered => CARD_SLIDE_PX,
         ModalPresentation::Top => -CARD_SLIDE_PX,
-        // A new screen arriving from below, like a sheet's entry.
-        ModalPresentation::Sheet | ModalPresentation::FullScreen => SHEET_SLIDE_PX,
+        ModalPresentation::FullScreen => SCREEN_SLIDE_PX,
+        ModalPresentation::Sheet => travel,
     }
 }
 
@@ -1337,8 +1341,8 @@ fn build_overlay(
 
     // Bidirectional animators: bound to the inner views, then driven by an
     // effect reading `open` — animate IN on open, OUT on close. The backdrop
-    // fades only (no slide → no hard dark edge sweep); the card fades + slides.
-    let tween = |target, ms| TweenTo::new(target, Duration::from_millis(ms)).ease_out();
+    // fades only (no slide → no hard dark edge sweep); the card fades + slides;
+    // a sheet slides only.
     // A full-screen surface has no scrim: the layer stays in the tree (one
     // structure for every presentation) but is never faded up, and the
     // opaque surface covers its tap target.
@@ -1349,8 +1353,18 @@ fn build_overlay(
     let surface_ref: Ref<ViewHandle> = Ref::new();
     let card_opacity = AnimatedValue::new(if at_rest { 1.0 } else { 0.0_f32 });
     card_opacity.bind(surface_ref, AnimProp::Opacity);
-    // Per presentation — see `enter_slide_px`.
-    let slide_from = enter_slide_px(presentation);
+    let is_sheet = matches!(presentation, ModalPresentation::Sheet);
+    // Off the screen for a sheet: its own height once it has one, and past
+    // the keyboard that is holding it up.
+    let travel = move || {
+        runtime_core::untrack(|| {
+            let height = laid_out_height(surface_ref).unwrap_or_else(|| {
+                sheet_travel(modal_room(ModalPresentation::Sheet, viewport_size().get().height), sheet_height.get())
+            });
+            height + runtime_core::keyboard_inset().get().height
+        })
+    };
+    let slide_from = enter_offset(presentation, runtime_core::untrack(|| reduce_motion().get()), travel());
     let slide_start = if at_rest { 0.0 } else { slide_from };
     // An app-supplied animator outlives the open cycle (the app owns it), so
     // it still holds wherever the last exit left it. Reset BEFORE the bind:
@@ -1367,39 +1381,42 @@ fn build_overlay(
     card_slide.bind(surface_ref, AnimProp::TranslateY);
     // Scope-adopted by the presence-mounted subtree: freed when presence
     // unmounts after exit. No `mem::forget`.
-    let is_sheet = matches!(presentation, ModalPresentation::Sheet);
-    let viewport_for_exit = viewport_size();
+    let arrived = Rc::new(std::cell::Cell::new(at_rest));
     effect!({
         let is_open = open.get();
+        let reduced = runtime_core::untrack(|| reduce_motion().get());
+        let slides = is_sheet && !reduced;
+        let (curve, enter_ms, exit_ms) =
+            if slides { (SHEET_CURVE, SHEET_ENTER_MS, SHEET_EXIT_MS) } else { (Easing::EaseOut, ENTER_MS, EXIT_MS) };
+        let tween = move |target, ms| TweenTo::new(target, Duration::from_millis(ms)).curve(curve);
         if is_open {
-            bd_opacity.animate(tween(scrim_to, ENTER_MS));
-            card_opacity.animate(tween(1.0, ENTER_MS));
-            card_slide.animate(tween(0.0, ENTER_MS));
-        } else if is_sheet {
-            // A sheet LEAVES BY ITS EDGE. It keeps full opacity the whole
-            // way down — fading it as it goes is what made this read as
-            // "it just disappeared" rather than "it went back where it
-            // came from". Only the backdrop fades.
-            //
-            // `ease_out`: a dismissal is a request to be rid of it, so
-            // the surface has to COMMIT immediately and coast out.
-            //
-            // `ease_in` was measured and is wrong here. Slowed to 2s to
-            // watch it, the sheet's top edge went 655 -> 666 -> 684 ->
-            // 709 -> 745 -> 793: three quarters of the way through the
-            // animation it had travelled an eighth of the distance. At
-            // the real 240ms that is a few pixels of creep and then an
-            // unmount with the sheet still on screen — which is exactly
-            // the "it just disappears" this was meant to fix.
-            let insets = safe_area_insets().get();
-            let avail_h = viewport_for_exit.get().height - insets.top - insets.bottom;
-            let ms = SHEET_EXIT_MS;
-            bd_opacity.animate(tween(0.0, ms));
-            card_slide.animate(tween(sheet_exit_travel(avail_h, sheet_height.get()), ms));
+            bd_opacity.animate(tween(scrim_to, enter_ms));
+            if slides && !arrived.get() && frames_run() {
+                // Unseen until the first frame, when it has been laid out:
+                // only then is its own height known, and a sheet that starts
+                // from further down comes in late and faster than the curve.
+                // Placed before it is made opaque, so it is never drawn in
+                // its resting place first.
+                let (arrived, slide, opacity) = (arrived.clone(), card_slide.clone(), card_opacity.clone());
+                let first_frame = after_animation_frame(move || {
+                    arrived.set(true);
+                    slide.set(travel());
+                    opacity.set(1.0);
+                    slide.animate(tween(0.0, enter_ms));
+                });
+                on_cleanup(move || drop(first_frame));
+            } else {
+                card_opacity.animate(tween(1.0, enter_ms));
+                card_slide.animate(tween(0.0, enter_ms));
+            }
         } else {
-            bd_opacity.animate(tween(0.0, EXIT_MS));
-            card_opacity.animate(tween(0.0, EXIT_MS));
-            card_slide.animate(tween(slide_from, EXIT_MS));
+            bd_opacity.animate(tween(0.0, exit_ms));
+            card_slide.animate(tween(enter_offset(presentation, reduced, travel()), exit_ms));
+            // A sheet LEAVES BY ITS EDGE at full opacity: fading as it goes
+            // reads as "it disappeared", not "it went back".
+            if !slides {
+                card_opacity.animate(tween(0.0, exit_ms));
+            }
         }
     });
 
@@ -2882,15 +2899,15 @@ mod tests {
         });
     }
 
-    /// A sheet taller than the content cap must still travel its whole
-    /// height to leave, or it unmounts with its top still on screen.
+    /// Before it is laid out, a sheet is off the screen by the height it was
+    /// given, or by the most a content-sized one can be tall.
     #[test]
-    fn a_tall_set_sheet_leaves_by_its_whole_height() {
+    fn an_unmeasured_sheet_travels_its_known_height_or_its_cap() {
         with_test_world(|| {
             let cap = modal_max_height(ModalPresentation::Sheet, 1000.0, None);
-            assert_eq!(sheet_exit_travel(1000.0, None), cap);
-            assert_eq!(sheet_exit_travel(1000.0, Some(300.0)), cap);
-            assert_eq!(sheet_exit_travel(1000.0, Some(900.0)), 900.0);
+            assert_eq!(sheet_travel(1000.0, None), cap);
+            assert_eq!(sheet_travel(1000.0, Some(300.0)), 300.0);
+            assert_eq!(sheet_travel(1000.0, Some(900.0)), 900.0);
         });
     }
 
@@ -3325,9 +3342,9 @@ mod tests {
     /// card still rises the same 14px it always did.
     #[test]
     fn top_card_enters_from_above_centered_unchanged() {
-        assert_eq!(enter_slide_px(ModalPresentation::Centered), CARD_SLIDE_PX);
-        assert_eq!(enter_slide_px(ModalPresentation::Top), -CARD_SLIDE_PX);
-        assert_eq!(enter_slide_px(ModalPresentation::Sheet), SHEET_SLIDE_PX);
+        assert_eq!(enter_offset(ModalPresentation::Centered, false, 500.0), CARD_SLIDE_PX);
+        assert_eq!(enter_offset(ModalPresentation::Top, false, 500.0), -CARD_SLIDE_PX);
+        assert_eq!(enter_offset(ModalPresentation::Sheet, false, 500.0), 500.0);
     }
 
     /// The `Top` surface is a width-capped card, like `Centered`: the
@@ -3570,7 +3587,7 @@ mod tests {
             for p in [ModalPresentation::Centered, ModalPresentation::Top, ModalPresentation::Sheet] {
                 assert!(!fills_viewport(p), "{p:?} hugs its content");
             }
-            assert_eq!(enter_slide_px(ModalPresentation::FullScreen), SHEET_SLIDE_PX);
+            assert_eq!(enter_offset(ModalPresentation::FullScreen, false, 500.0), SCREEN_SLIDE_PX);
             assert_eq!(exit_hold_ms(ModalPresentation::FullScreen), EXIT_MS);
         });
     }

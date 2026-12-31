@@ -780,7 +780,9 @@ Dialog(
   is for building your own.
 - `DrillSheet` is a sheet with levels: a filter sheet, a menu with
   submenus. A push row calls `cx.push(i)`; pane `i` slides in over the
-  root, and its back chevron (or the system Back) slides it out.
+  root, and its back chevron (or the system Back) slides it out. The
+  sheet itself slides up from the bottom edge and back down. With reduced
+  motion the levels swap at once and the sheet fades in place.
   - The sheet keeps one height at every level, 74% of the window
     (`height_fraction`), and a long level scrolls inside it. A sheet
     whose levels are all short can hug them with
