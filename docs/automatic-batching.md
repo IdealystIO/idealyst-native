@@ -96,12 +96,20 @@ text { user.get().unwrap().name } }` sees `user` become `None`, the
 driver switches the branch away and frees its text binding before that
 binding can run and unwrap `None`
 (`regression_child_reaction_never_runs_before_the_parent_that_disposes_it`).
-Memos are the exception: they settle before every reaction, so a memo
-inside a branch still runs once against the state that closes the branch.
+A memo inside the branch waits for the driver the same way. Memos settle
+before reactions, but one created during a reaction's run waits while that
+reaction, or any reaction that created it, is still to run in the round.
+It runs after them if it is still live, and never if the driver freed it
+(`regression_a_branch_memo_never_runs_on_the_state_that_closes_its_branch`).
+A memo that reads a waiting memo waits with it, so it still sees its
+inputs agree (`a_memo_reading_a_waiting_memo_waits_with_it`). A reaction
+doesn't wait: one that reads a memo from inside a branch, through a handle
+passed out of it, can run first with the memo's previous value, and runs
+again in the round if the memo then changes.
 
 The Derivation/Reaction split is what makes the flush glitch-free: a
 reaction only runs after every memo reachable from this round's commits
-has recomputed, so an effect reading both `s` and `memo(|| s.get() * 10)`
+has recomputed (bar the waiting memos above), so an effect reading both `s` and `memo(|| s.get() * 10)`
 can never see a fresh `s` with a stale memo
 (`tests.rs::diamond_effect_runs_once_with_consistent_pair`,
 `memo_chain_settles_in_one_flush_with_one_reaction_run`). Two limits

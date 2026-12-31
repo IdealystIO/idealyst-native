@@ -8447,6 +8447,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A memo inside a branch no longer runs on the state that closes the
+  branch** (`runtime-world`; #4310). Memos settle before effects, so in
+  `if user.get().is_some() { … memo(move || user.get().unwrap().len()) … }`
+  setting `user` to `None` ran the memo before the branch's driver could free
+  it, and the `unwrap` panicked. A memo created during an effect's run now
+  waits while that effect, or any effect that created it, is still to run in
+  the round. It runs after them if it is still live, and never if they freed
+  it. A memo that reads a waiting memo waits with it, so it still sees its
+  inputs agree. An effect outside the branch that reads a handle to such a
+  memo can run first with its previous value, and runs again once it settles.
+
 - **Swipe back on iOS 26 works for touches without the hardware's edge flag**
   (`ios-navigator-helpers` patch; #4327), such as those in the Simulator. A
   stack ignored them. The swipe starts within 13 points of the window's

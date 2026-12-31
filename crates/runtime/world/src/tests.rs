@@ -1701,6 +1701,239 @@ fn reactions_at_one_depth_keep_their_order() {
     assert_eq!(*order.borrow(), vec![0, 1, 2, 3]);
 }
 
+/// A parent reaction that builds a memo while `user` is `Some`, and a
+/// reaction reading the memo: `if user.is_some() { let n = memo(user.unwrap()…) }`.
+/// The parent builds the branch once and keeps it while `user` stays
+/// `Some`. The memo panics if it ever runs on `None`.
+fn parent_with_child_memo(
+    world: &World,
+    build: fn(Box<dyn FnOnce()>),
+) -> (Rc<RefCell<Vec<String>>>, Signal<Option<i32>>) {
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let user = world.enter(|| {
+        let user = signal(Some(1i32));
+        let slot: Rc<RefCell<Option<Owned>>> = Rc::default();
+        let log_p = Rc::clone(&log);
+        effect(move || {
+            let v = user.get();
+            if v.is_none() {
+                drop(slot.borrow_mut().take());
+            } else if slot.borrow().is_none() {
+                let log_c = Rc::clone(&log_p);
+                let ((), owned) = collect_owned(|| {
+                    build(Box::new(move || {
+                        let log_m = Rc::clone(&log_c);
+                        let m = memo(move || {
+                            let v = user.get().expect("the memo ran on the None that closes its branch");
+                            log_m.borrow_mut().push(format!("memo sees {v}"));
+                            v
+                        });
+                        effect(move || {
+                            let v = m.get();
+                            log_c.borrow_mut().push(format!("child sees {v}"));
+                        });
+                    }))
+                });
+                *slot.borrow_mut() = Some(owned);
+            }
+            log_p.borrow_mut().push(format!("parent sees {v:?}"));
+        });
+        user
+    });
+    (log, user)
+}
+
+#[test]
+fn regression_a_branch_memo_never_runs_on_the_state_that_closes_its_branch() {
+    let world = World::new();
+    let (log, user) = parent_with_child_memo(&world, |f| f());
+    log.borrow_mut().clear();
+    user.set(None);
+    world.flush();
+    assert_eq!(*log.borrow(), vec!["parent sees None".to_string()]);
+}
+
+#[test]
+fn a_branch_memo_built_unanchored_still_waits_for_its_parent() {
+    let world = World::new();
+    let (log, user) = parent_with_child_memo(&world, unanchored);
+    log.borrow_mut().clear();
+    user.set(None);
+    world.flush();
+    assert_eq!(*log.borrow(), vec!["parent sees None".to_string()]);
+}
+
+#[test]
+fn a_kept_branch_memo_runs_after_its_parent_with_the_new_value() {
+    let world = World::new();
+    let (log, user) = parent_with_child_memo(&world, |f| f());
+    log.borrow_mut().clear();
+    user.set(Some(2));
+    world.flush();
+    assert_eq!(
+        *log.borrow(),
+        vec!["parent sees Some(2)".to_string(), "memo sees 2".to_string(), "child sees 2".to_string()]
+    );
+}
+
+#[test]
+fn a_branch_memo_waits_for_a_parent_two_levels_up() {
+    // The outer driver closes the branch; the inner one, which built the
+    // memo, isn't dirty at all.
+    let world = World::new();
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let user = world.enter(|| {
+        let user = signal(Some(1i32));
+        let still = signal(());
+        let slot: Rc<RefCell<Option<Owned>>> = Rc::default();
+        let log_o = Rc::clone(&log);
+        effect(move || {
+            let v = user.get();
+            drop(slot.borrow_mut().take());
+            if v.is_some() {
+                let log_i = Rc::clone(&log_o);
+                let ((), owned) = collect_owned(|| {
+                    effect(move || {
+                        still.get();
+                        let log_m = Rc::clone(&log_i);
+                        memo(move || {
+                            let v = user.get().expect("the memo ran on the None that closes its branch");
+                            log_m.borrow_mut().push(format!("memo sees {v}"));
+                            v
+                        });
+                    });
+                });
+                *slot.borrow_mut() = Some(owned);
+            }
+            log_o.borrow_mut().push(format!("outer sees {v:?}"));
+        });
+        user
+    });
+    log.borrow_mut().clear();
+    user.set(None);
+    world.flush();
+    assert_eq!(*log.borrow(), vec!["outer sees None".to_string()]);
+}
+
+#[test]
+fn a_branch_memo_waits_for_the_memo_its_parent_reads() {
+    // The parent is dirtied by a memo, so whether it runs is known only once
+    // that memo has settled.
+    let world = World::new();
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let user = world.enter(|| {
+        let user = signal(Some(1i32));
+        let signed_in = memo(move || user.get().is_some());
+        let slot: Rc<RefCell<Option<Owned>>> = Rc::default();
+        let log_p = Rc::clone(&log);
+        effect(move || {
+            let shown = signed_in.get();
+            drop(slot.borrow_mut().take());
+            if shown {
+                let log_m = Rc::clone(&log_p);
+                let ((), owned) = collect_owned(|| {
+                    memo(move || {
+                        let v = user.get().expect("the memo ran on the None that closes its branch");
+                        log_m.borrow_mut().push(format!("memo sees {v}"));
+                        v
+                    });
+                });
+                *slot.borrow_mut() = Some(owned);
+            }
+            log_p.borrow_mut().push(format!("parent shows {shown}"));
+        });
+        user
+    });
+    log.borrow_mut().clear();
+    user.set(None);
+    world.flush();
+    assert_eq!(*log.borrow(), vec!["parent shows false".to_string()]);
+}
+
+#[test]
+fn a_branch_memo_waits_for_a_newer_memo_its_parent_starts_reading() {
+    // The parent keeps its branch while it switches from reading `user` to
+    // reading `signed_in`, a memo created after the branch's memo, which so
+    // ranks above it. The branch's memo has to rank past `signed_in` before
+    // its parent's turn is known.
+    let world = World::new();
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let via: Rc<Cell<Option<Memo<bool>>>> = Rc::default();
+    let (user, switched) = world.enter(|| {
+        let user = signal(Some(1i32));
+        let switched = signal(false);
+        let slot: Rc<RefCell<Option<Owned>>> = Rc::default();
+        let log_p = Rc::clone(&log);
+        let via = Rc::clone(&via);
+        effect(move || {
+            let shown = match (switched.get(), via.get()) {
+                (true, Some(signed_in)) => signed_in.get(),
+                _ => user.get().is_some(),
+            };
+            if !shown {
+                drop(slot.borrow_mut().take());
+            } else if slot.borrow().is_none() {
+                let log_m = Rc::clone(&log_p);
+                let ((), owned) = collect_owned(|| {
+                    memo(move || {
+                        let v = user.get().expect("the memo ran on the None that closes its branch");
+                        log_m.borrow_mut().push(format!("memo sees {v}"));
+                        v
+                    });
+                });
+                *slot.borrow_mut() = Some(owned);
+            }
+            log_p.borrow_mut().push(format!("parent shows {shown}"));
+        });
+        (user, switched)
+    });
+    via.set(Some(world.enter(|| memo(move || user.get().is_some()))));
+    switched.set(true);
+    world.flush();
+    log.borrow_mut().clear();
+    user.set(None);
+    world.flush();
+    assert_eq!(*log.borrow(), vec!["parent shows false".to_string()]);
+}
+
+#[test]
+fn a_memo_reading_a_waiting_memo_waits_with_it() {
+    // A memo outside the branch reads `user` and the branch's memo of it:
+    // it must see the two agree, so it waits while the branch's memo does.
+    let world = World::new();
+    let out: Rc<Cell<Option<Memo<i32>>>> = Rc::default();
+    let user = world.enter(|| {
+        let user = signal(Some(1i32));
+        let slot: Rc<RefCell<Option<Owned>>> = Rc::default();
+        let out = Rc::clone(&out);
+        effect(move || {
+            let v = user.get();
+            if v.is_none() {
+                drop(slot.borrow_mut().take());
+            } else if slot.borrow().is_none() {
+                let ((), owned) = collect_owned(|| {
+                    out.set(Some(memo(move || user.get().expect("ran on None") * 10)));
+                });
+                *slot.borrow_mut() = Some(owned);
+            }
+        });
+        user
+    });
+    let tenfold = out.get().expect("the branch is built");
+    let seen: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen_e = Rc::clone(&seen);
+    world.enter(|| {
+        memo(move || {
+            let pair = (user.get(), tenfold.get());
+            seen_e.borrow_mut().push(format!("{pair:?}"));
+        })
+    });
+    seen.borrow_mut().clear();
+    user.set(Some(2));
+    world.flush();
+    assert_eq!(*seen.borrow(), vec!["(Some(2), 20)".to_string()], "it saw the branch's memo stale");
+}
+
 // ============================================================================
 // Multi-world routing
 // ============================================================================

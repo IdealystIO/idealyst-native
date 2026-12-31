@@ -507,12 +507,14 @@ intended.
   rebuild — declare them with `.peek()` (reads without subscribing,
   silences the lint; `.get_untracked()` is the same intent on a
   `Reactive<T>` prop and does not exist on a signal).
-- **A branch's bindings never see the state that closes it; its memos can.**
-  In `if user.get().is_some() { text { user.get().unwrap().name } }`, setting
+- **A branch never runs on the state that closes it.** In
+  `if user.get().is_some() { text { user.get().unwrap().name } }`, setting
   `user` to `None` switches the branch away and frees the text binding before
-  it runs, so the `unwrap` is safe. A `memo` made inside the branch is
-  different: memos settle before any binding or effect runs, so it runs once
-  more with `None`. Write it so it survives that (`user.get().map(|u| u.name)`).
+  it runs, so the `unwrap` is safe. A `memo` made inside the branch waits for
+  the branch's driver too, so `memo(move || user.get().unwrap().name.len())`
+  in the branch is safe as well. A handle to such a memo passed OUT of the
+  branch and read by an effect outside it can show its previous value for
+  one run.
 - **A mutual write-loop panics, it doesn't hang.** A > B > A cascade trips the
   flush's round limit (100 rounds) with a recognizable backtrace instead of
   spinning forever. A memo that sets a signal it reads trips the same panic

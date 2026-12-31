@@ -389,9 +389,9 @@ updates?") instead of hanging.
 ### Order
 
 Within a flush, an effect that another effect's run created (a
-branch's bindings, made by the branch's driver) runs after its creator,
-so a driver that switches its branch away frees the branch's effects
-before they can run on state the branch no longer handles. Otherwise
+branch's bindings and memos, made by the branch's driver) runs after its
+creator, so a driver that switches its branch away frees the branch's
+effects before they can run on state the branch no longer handles. Otherwise
 effects run in the order their signals woke them. Don't rely on the
 order between unrelated effects for correctness (any effect should be
 order-independent given its dependencies).

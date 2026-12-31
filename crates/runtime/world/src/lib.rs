@@ -936,11 +936,16 @@ impl World {
     /// 2. run dirty Derivations one at a time, lowest **rank** first, and
     ///    commit each one's writes as soon as it returns, so the next one
     ///    reads them. Derivations those commits dirty join the queue;
-    ///    Reactions collected along the way are HELD;
-    /// 3. then run each held Reaction exactly once, shallowest first: an
-    ///    effect created during another effect's run is one level deeper
-    ///    than its creator, so a driver that switches its branch away frees
-    ///    the branch's effects before they run on the state that closed it;
+    ///    Reactions collected along the way are HELD. A Derivation created
+    ///    during a Reaction's run (a memo in a branch, made by the branch's
+    ///    driver) WAITS while that Reaction, or one that created it, is
+    ///    held, as does one reading a waiting memo;
+    /// 3. then run each held Reaction once, shallowest first: an effect
+    ///    created during another effect's run is one level deeper than its
+    ///    creator, so a driver that switches its branch away frees the
+    ///    branch's effects before they run on the state that closed it.
+    ///    After each, the Derivations that waited on it settle (those it
+    ///    freed never run), and the Reactions they wake join the list;
     /// 4. Reactions may stage → next round.
     ///
     /// A memo's rank comes from creation order: a memo can only read memos
@@ -957,7 +962,11 @@ impl World {
     ///
     /// **Glitch-freedom argument**: a Reaction only runs after step 2 has
     /// settled, i.e. after every Derivation reachable from this round's
-    /// commits has recomputed and committed. Whatever mix of raw signals and
+    /// commits has recomputed and committed, except those waiting on a
+    /// Reaction that runs first. A Reaction that reads a memo from inside a
+    /// branch (a handle passed out of it) can run while that memo waits: it
+    /// sees the memo's previous value, and runs again in the round if the
+    /// memo then changes. Whatever mix of raw signals and
     /// memos a Reaction reads, all of them reflect the same settled
     /// generation of the graph — the diamond `S → memo(S)` read together
     /// with `S` can never show (fresh S, stale memo), and the Reaction runs

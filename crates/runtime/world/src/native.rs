@@ -121,12 +121,12 @@ struct Tls {
     /// measured as the dominant cost of the js-framework-bench
     /// shared-style fan-out (1k effects × 1k entry scans).
     pending_deps: Vec<Vec<(u32, u32)>>,
-    /// `(world, EffectData::depth)` of every running effect, innermost last.
-    /// A new effect is one deeper than the innermost running effect of its
-    /// world. Unlike `effect_stack`, [`unanchored`] leaves this alone: the
-    /// scene builds a branch unanchored inside its driver's run, and the
-    /// branch's effects are still the driver's children.
-    owner_depths: Vec<(WorldId, u32)>,
+    /// Every running effect with its world, innermost last. A new effect's
+    /// creator is the innermost running effect of its world, and its depth
+    /// one more than the creator's. Unlike `effect_stack`, [`unanchored`]
+    /// leaves this alone: the scene builds a branch unanchored inside its
+    /// driver's run, and the branch's effects are still the driver's.
+    owners: Vec<(WorldId, Rc<EffectData>)>,
     /// In-flight ownership collectors (see [`collect_owned`]), innermost
     /// last. Signal/effect creations register into the top collector; with
     /// none active they are world-root-owned.
@@ -220,7 +220,7 @@ impl Tls {
             enter_stack: Vec::new(),
             effect_stack: Vec::new(),
             pending_deps: Vec::new(),
-            owner_depths: Vec::new(),
+            owners: Vec::new(),
             collectors: Vec::new(),
             collector_ids: Vec::new(),
             next_collector_id: 1,
@@ -379,6 +379,9 @@ pub(crate) struct SignalSlot {
     /// A `set_always`/`touch` happened this staging window: commit must
     /// notify subscribers even if the value nets to "unchanged".
     forced: bool,
+    /// Written by a Derivation that is waiting in the current flush
+    /// (`FlushQueues::wait`): a Derivation reading it waits too.
+    waiting: bool,
     /// Effects subscribed as of their latest run. Entries carry the effect's
     /// generation so a freed-and-reused effect slot can never be woken by a
     /// stale subscription (and `free_effect` eagerly unlinks, keeping lists
@@ -419,6 +422,12 @@ struct EffectData {
     /// effects, before any of them can run against state the branch no
     /// longer handles (`user.unwrap()` once `user` is `None`).
     depth: u32,
+    /// The running effect it was created inside (`depth`'s creator), held
+    /// weakly: an effect built `unanchored` can outlive it. A Derivation
+    /// waits while a Reaction up this chain is still to run in the round,
+    /// so a memo in a branch is never run on the state that closes the
+    /// branch (`DerivationHold`).
+    creator: Option<std::rc::Weak<EffectData>>,
     /// The context frame the effect was created in; every run re-enters
     /// it, so an `inject` in the body (or in a subtree a driver effect
     /// realizes) sees the provisions around the effect's creation, not
@@ -436,6 +445,9 @@ struct EffectData {
     f: RefCell<Option<Box<dyn FnMut()>>>,
     /// Dedup flag: already collected into the current flush round?
     queued: Cell<bool>,
+    /// A Derivation waits on this Reaction in the current flush
+    /// (`FlushQueues::wait`); taken at its turn.
+    has_waiters: Cell<bool>,
     /// Reverse edges: every `(signal_slot, signal_gen)` (of this effect's
     /// own world — subscriptions are always intra-world) subscribed as of
     /// the latest run. The INVARIANT is exact correspondence: this list is
@@ -516,6 +528,7 @@ pub(crate) fn create_signal(arena: &Rc<WorldArena>, data: Box<dyn AnySignal>, si
             s.data = Some(data);
             s.created_at = site;
             s.rank = 0;
+            s.waiting = false;
             (slot, s.gen)
         } else {
             let slot = signals.len() as u32;
@@ -523,6 +536,7 @@ pub(crate) fn create_signal(arena: &Rc<WorldArena>, data: Box<dyn AnySignal>, si
                 gen: 0,
                 queued: false,
                 forced: false,
+                waiting: false,
                 subscribers: Vec::new(),
                 rank: 0,
                 data: Some(data),
@@ -601,14 +615,10 @@ pub(crate) fn create_effect(arena: &Rc<WorldArena>, class: EffectClass, f: Box<d
             effects.push(EffectSlot { gen: 0, data: None });
             (slot, 0)
         };
-        let (frame, depth) = with_tls(|t| {
-            let depth = t
-                .owner_depths
-                .iter()
-                .rev()
-                .find(|&&(world, _)| world == arena.id)
-                .map_or(0, |&(_, depth)| depth + 1);
-            (t.ctx_frame.clone(), depth)
+        let (frame, depth, creator) = with_tls(|t| {
+            let owner = t.owners.iter().rev().find(|(world, _)| *world == arena.id);
+            let depth = owner.map_or(0, |(_, o)| o.depth + 1);
+            (t.ctx_frame.clone(), depth, owner.map(|(_, o)| Rc::downgrade(o)))
         });
         let derivation = match class {
             EffectClass::Derivation => {
@@ -628,9 +638,11 @@ pub(crate) fn create_effect(arena: &Rc<WorldArena>, class: EffectClass, f: Box<d
             slot,
             gen,
             depth,
+            creator,
             frame,
             f: RefCell::new(Some(f)),
             queued: Cell::new(false),
+            has_waiters: Cell::new(false),
             deps: RefCell::new(Vec::new()),
             cleanups: RefCell::new(Vec::new()),
             derivation,
@@ -1392,7 +1404,7 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
         t.enter_stack.push(arena.id);
         t.effect_stack.push((arena.id, data.slot, data.gen));
         t.pending_deps.push(Vec::new());
-        t.owner_depths.push((arena.id, data.depth));
+        t.owners.push((arena.id, Rc::clone(data)));
         (
             std::mem::replace(&mut t.untrack_depth, 0),
             std::mem::replace(&mut t.ctx_frame, data.frame.clone()),
@@ -1418,7 +1430,7 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
                 t.enter_stack.pop();
                 t.effect_stack.pop();
                 t.pending_deps.pop();
-                t.owner_depths.pop();
+                t.owners.pop();
                 t.untrack_depth = saved;
                 t.ctx_frame = frame;
             });
@@ -1446,7 +1458,7 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
     let new_deps = with_tls(|t| {
         t.enter_stack.pop();
         t.effect_stack.pop();
-        t.owner_depths.pop();
+        t.owners.pop();
         t.untrack_depth = guard.saved_untrack;
         t.ctx_frame = frame;
         t.pending_deps.pop().expect("pending frame pushed above")
@@ -1679,6 +1691,27 @@ struct FlushQueues {
     later: std::collections::BinaryHeap<Pending>,
     reactions: Vec<Rc<EffectData>>,
     seq: u64,
+    /// Derivations held by [`DerivationHold::Wait`], by the Reaction they
+    /// wait on (keyed by its address, which the held `Rc` keeps unique).
+    /// They keep `queued` set, so a commit doesn't queue them twice.
+    /// Their outputs carry `SignalSlot::waiting`.
+    waiting: FxHashMap<*const EffectData, Waiters>,
+}
+
+/// The Derivations waiting on one Reaction. The first sits inline: a driver
+/// often holds a single memo, and a `Vec` for it would allocate on every
+/// wait (measured: a hundred drivers each holding one memo made 200 more
+/// allocations a flush, two a memo with the staged-queue take below).
+struct Waiters {
+    reaction: Rc<EffectData>,
+    first: Rc<EffectData>,
+    rest: Vec<Rc<EffectData>>,
+}
+
+impl Waiters {
+    fn into_derivations(self) -> impl Iterator<Item = Rc<EffectData>> {
+        std::iter::once(self.first).chain(self.rest)
+    }
 }
 
 impl FlushQueues {
@@ -1711,6 +1744,65 @@ impl FlushQueues {
         }
     }
 
+    /// Hold `derivation` until `reaction` has had its turn.
+    fn wait(&mut self, arena: &WorldArena, reaction: Rc<EffectData>, derivation: Rc<EffectData>) {
+        mark_outputs(arena, &derivation, true);
+        reaction.has_waiters.set(true);
+        match self.waiting.entry(Rc::as_ptr(&reaction)) {
+            std::collections::hash_map::Entry::Occupied(mut held) => held.get_mut().rest.push(derivation),
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(Waiters { reaction, first: derivation, rest: Vec::new() });
+            }
+        }
+    }
+
+    /// Queue again every Derivation waiting on `reaction` (`None`: on any),
+    /// which has had its turn. Each is checked again when it comes up, as
+    /// another Reaction up its chain may still be to run. True if any was.
+    fn release(&mut self, arena: &WorldArena, reaction: Option<*const EffectData>) -> bool {
+        let requeue = |queues: &mut Self, d: Rc<EffectData>| {
+            mark_outputs(arena, &d, false);
+            let rank = d.derivation.as_deref().expect("only Derivations wait").rank.get();
+            queues.push_later(rank, d);
+        };
+        match reaction {
+            Some(r) => {
+                let Some(held) = self.waiting.remove(&r) else { return false };
+                for d in held.into_derivations() {
+                    requeue(self, d);
+                }
+                true
+            }
+            None => {
+                let all = std::mem::take(&mut self.waiting);
+                let any = !all.is_empty();
+                for (_, held) in all {
+                    held.reaction.has_waiters.set(false);
+                    for d in held.into_derivations() {
+                        requeue(self, d);
+                    }
+                }
+                any
+            }
+        }
+    }
+
+    /// The Reaction that a waiting Derivation writing `output` waits on.
+    /// Scans: it is asked only when a Derivation reads a waiting one (a
+    /// memo read outside the branch it was made in).
+    fn waiting_on(&self, output: (u32, u32)) -> Option<Rc<EffectData>> {
+        let writes = |d: &Rc<EffectData>| {
+            let mut hit = false;
+            if let Some(dv) = d.derivation.as_deref() {
+                for_each_output(dv, |out| hit |= out == output);
+            }
+            hit
+        };
+        self.waiting.values().find_map(|held| {
+            (writes(&held.first) || held.rest.iter().any(writes)).then(|| Rc::clone(&held.reaction))
+        })
+    }
+
     /// The lowest-ranked queued derivation.
     fn pop_derivation(&mut self) -> Option<Pending> {
         // `Pending` orders lowest rank greatest: take the greater.
@@ -1720,6 +1812,196 @@ impl FlushQueues {
             (None, _) => self.later.pop(),
         }
     }
+}
+
+/// Set or clear `SignalSlot::waiting` on everything `derivation` writes.
+fn mark_outputs(arena: &WorldArena, derivation: &EffectData, waiting: bool) {
+    let Some(dv) = derivation.derivation.as_deref() else { return };
+    let mut signals = arena.signals.borrow_mut();
+    for_each_output(dv, |(slot, gen)| {
+        if let Some(s) = signals.get_mut(slot as usize).filter(|s| s.gen == gen) {
+            s.waiting = waiting;
+        }
+    });
+}
+
+/// What keeps a dirty Derivation from running at its turn.
+enum DerivationHold {
+    /// A Reaction up its creator chain reads a signal that ranks as high as
+    /// the Derivation, so that Reaction could still be dirtied this round:
+    /// its rank has to rise past the signal's first.
+    Raise(u64),
+    /// This Reaction is still to run this round and may free the
+    /// Derivation: it is up the creator chain, or it holds a Derivation
+    /// this one reads. The Derivation runs, if it is still live, after it.
+    Wait(Rc<EffectData>),
+}
+
+/// Whether the dirty Derivation `d` must wait (see [`DerivationHold`]).
+///
+/// A memo built inside a branch is created during the branch's driver's
+/// run, so the driver is up its chain. When the driver's condition turns
+/// false, the memo is dirty too (it reads what the condition read), and
+/// running it first would run it on the state that closes the branch
+/// (`user.unwrap()` once `user` is `None`). Waiting for the driver, which
+/// frees it, means it never runs on that state. Whether a Reaction is to
+/// run is final once every Derivation ranked below what it reads has
+/// settled, so a Derivation that ranks no higher than one of those signals
+/// is raised first.
+///
+/// Only Derivations wait. A Reaction that reads a waiting memo (a memo
+/// passed out of its branch) runs with its previous value, and runs again
+/// this round if the memo then changes.
+fn derivation_hold(
+    arena: &WorldArena,
+    d: &EffectData,
+    dv: &DerivationState,
+    queues: &FlushQueues,
+) -> Option<DerivationHold> {
+    let any_waiting = !queues.waiting.is_empty();
+    if d.creator.is_none() && !any_waiting {
+        return None;
+    }
+    let signals = arena.signals.borrow();
+    let waiting_dep = |deps: &[(u32, u32)]| {
+        deps.iter()
+            .copied()
+            .find(|&(slot, gen)| signals.get(slot as usize).is_some_and(|s| s.gen == gen && s.waiting))
+    };
+    if any_waiting {
+        if let Some(reaction) = waiting_dep(&d.deps.borrow()).and_then(|dep| queues.waiting_on(dep)) {
+            return Some(DerivationHold::Wait(reaction));
+        }
+    }
+    let mut up = d.creator.as_ref().and_then(std::rc::Weak::upgrade);
+    let mut floor = 0;
+    while let Some(a) = up {
+        if !effect_is_live(arena, &a) {
+            break;
+        }
+        match a.derivation.as_deref() {
+            Some(adv) => floor = floor.max(adv.rank.get()),
+            None => {
+                if a.queued.get() {
+                    return Some(DerivationHold::Wait(a));
+                }
+                let deps = a.deps.borrow();
+                if any_waiting {
+                    if let Some(reaction) = waiting_dep(&deps).and_then(|dep| queues.waiting_on(dep)) {
+                        return Some(DerivationHold::Wait(reaction));
+                    }
+                }
+                for &(slot, gen) in deps.iter() {
+                    if let Some(sig) = signals.get(slot as usize).filter(|sig| sig.gen == gen) {
+                        floor = floor.max(sig.rank);
+                    }
+                }
+            }
+        }
+        up = a.creator.as_ref().and_then(std::rc::Weak::upgrade);
+    }
+    (floor >= dv.rank.get()).then_some(DerivationHold::Raise(floor + 1))
+}
+
+/// Run every queued Derivation, lowest rank first, unless it must wait
+/// ([`derivation_hold`]). Each one's writes commit as soon as it returns,
+/// so the next derivation reads them: a memo reading a source AND a memo of
+/// that source runs once, with both fresh, and a chain of any length
+/// settles in this one round.
+fn settle(arena: &Rc<WorldArena>, queues: &mut FlushQueues, dirty: &mut Vec<Rc<EffectData>>, round: u64) {
+    while let Some(Pending { data: d, .. }) = queues.pop_derivation() {
+        if !effect_is_live(arena, &d) {
+            d.queued.set(false);
+            continue;
+        }
+        let dv = d.derivation.as_deref().expect("only Derivations are queued here");
+        let mut count = dv.settle.get();
+        if count.round != round {
+            count = SettleCount { round, ..SettleCount::default() };
+        }
+        // It last read a signal that ranks as high as it does (a memo
+        // created after it): run it after that signal's memo instead.
+        // Past the limit (a cycle among memos, which no rank satisfies)
+        // it runs where it is, and the run limit below decides.
+        let epoch = arena.rank_epoch.get();
+        if dv.ranked_at.get() != epoch {
+            let need = rank_needed(arena, &d, dv);
+            if need > dv.rank.get() && (count.raises as usize) < FLUSH_ROUND_LIMIT {
+                count.raises += 1;
+                dv.settle.set(count);
+                raise_rank(arena, dv, need);
+                queues.push_later(need, d);
+                continue;
+            }
+            dv.ranked_at.set(epoch);
+        }
+        match derivation_hold(arena, &d, dv, queues) {
+            Some(DerivationHold::Raise(need)) if (count.raises as usize) < FLUSH_ROUND_LIMIT => {
+                count.raises += 1;
+                dv.settle.set(count);
+                raise_rank(arena, dv, need);
+                queues.push_later(need, d);
+                continue;
+            }
+            Some(DerivationHold::Wait(reaction)) => {
+                dv.settle.set(count);
+                queues.wait(arena, reaction, d);
+                continue;
+            }
+            _ => {}
+        }
+        count.runs += 1;
+        if count.runs as usize > FLUSH_ROUND_LIMIT {
+            panic!(
+                "flush did not settle: a memo ran {FLUSH_ROUND_LIMIT} times in one round — \
+                 cyclic signal updates? (a memo that writes a signal it reads, directly or \
+                 through other memos)"
+            );
+        }
+        dv.settle.set(count);
+        d.queued.set(false);
+        run_effect(arena, &d);
+        commit_derivation_writes(arena, dirty);
+        if !dirty.is_empty() {
+            queues.take_dirty(dirty, false);
+        }
+    }
+}
+
+/// Queue again the Derivations that waited on `reaction` (`None`: all of
+/// them) and settle them. They run mid-way through the Reactions, whose
+/// writes are staged for the next round: those are set aside, so only the
+/// Derivations' own writes commit now. The Reactions their writes dirty
+/// join `list` after `from`, at their depth.
+fn settle_released(
+    arena: &Rc<WorldArena>,
+    queues: &mut FlushQueues,
+    dirty: &mut Vec<Rc<EffectData>>,
+    round: u64,
+    reaction: Option<*const EffectData>,
+    list: &mut Vec<Rc<EffectData>>,
+    from: usize,
+) -> bool {
+    if !queues.release(arena, reaction) {
+        return false;
+    }
+    // Set aside only a queue that holds something: taking an empty one
+    // would leave the Derivations' writes a fresh buffer to allocate.
+    let next_round = {
+        let mut staged = arena.staged.borrow_mut();
+        (!staged.is_empty()).then(|| std::mem::take(&mut *staged))
+    };
+    settle(arena, queues, dirty, round);
+    if let Some(next_round) = next_round {
+        let mut staged = arena.staged.borrow_mut();
+        let left = std::mem::replace(&mut *staged, next_round);
+        staged.extend(left);
+    }
+    for r in queues.reactions.drain(..) {
+        let at = from + list[from..].partition_point(|x| x.depth <= r.depth);
+        list.insert(at, r);
+    }
+    true
 }
 
 fn flush_arena(arena: &Rc<WorldArena>) {
@@ -1750,67 +2032,42 @@ fn flush_arena(arena: &Rc<WorldArena>) {
         arena.round.set(round);
         commit_staged(arena, &mut dirty);
         queues.take_dirty(&mut dirty, true);
-        // Settle every Derivation, lowest rank first. Each one's writes
-        // commit as soon as it returns, so the next derivation reads them:
-        // a memo reading a source AND a memo of that source runs once, with
-        // both fresh, and a chain of any length settles in this one round.
-        while let Some(Pending { data: d, .. }) = queues.pop_derivation() {
-            if !effect_is_live(arena, &d) {
-                d.queued.set(false);
-                continue;
-            }
-            let dv = d.derivation.as_deref().expect("only Derivations are queued here");
-            let mut count = dv.settle.get();
-            if count.round != round {
-                count = SettleCount { round, ..SettleCount::default() };
-            }
-            // It last read a signal that ranks as high as it does (a memo
-            // created after it): run it after that signal's memo instead.
-            // Past the limit (a cycle among memos, which no rank satisfies)
-            // it runs where it is, and the run limit below decides.
-            let epoch = arena.rank_epoch.get();
-            if dv.ranked_at.get() != epoch {
-                let need = rank_needed(arena, &d, dv);
-                if need > dv.rank.get() && (count.raises as usize) < FLUSH_ROUND_LIMIT {
-                    count.raises += 1;
-                    dv.settle.set(count);
-                    raise_rank(arena, dv, need);
-                    queues.push_later(need, d);
-                    continue;
-                }
-                dv.ranked_at.set(epoch);
-            }
-            count.runs += 1;
-            if count.runs as usize > FLUSH_ROUND_LIMIT {
-                panic!(
-                    "flush did not settle: a memo ran {FLUSH_ROUND_LIMIT} times in one round — \
-                     cyclic signal updates? (a memo that writes a signal it reads, directly or \
-                     through other memos)"
-                );
-            }
-            dv.settle.set(count);
-            d.queued.set(false);
-            run_effect(arena, &d);
-            commit_derivation_writes(arena, &mut dirty);
-            if !dirty.is_empty() {
-                queues.take_dirty(&mut dirty, false);
-            }
-        }
-        if queues.reactions.is_empty() {
+        settle(arena, &mut queues, &mut dirty, round);
+        if queues.reactions.is_empty() && queues.waiting.is_empty() {
             return; // settled: nothing staged, nothing to run
         }
-        // Every derivation has settled: run each held Reaction exactly once
-        // against the fully consistent snapshot, shallowest first (see
-        // `EffectData::depth`), in the order found within one depth. Their
-        // writes stage for the next round.
+        // Every derivation has settled, except those waiting on a Reaction:
+        // run each held Reaction once against the consistent snapshot,
+        // shallowest first (see `EffectData::depth`), in the order found
+        // within one depth. Their writes stage for the next round. After
+        // each, the Derivations that waited on it settle, and the
+        // Reactions they wake join the list.
         let mut reactions = std::mem::take(&mut queues.reactions);
         if reactions.windows(2).any(|pair| pair[0].depth > pair[1].depth) {
             reactions.sort_by_key(|r| r.depth); // stable
         }
-        for r in reactions {
-            r.queued.set(false);
-            if effect_is_live(arena, &r) {
-                run_effect(arena, &r);
+        let mut next = 0;
+        loop {
+            while next < reactions.len() {
+                let waited_on = {
+                    let r = &reactions[next];
+                    r.queued.set(false);
+                    if effect_is_live(arena, r) {
+                        run_effect(arena, r);
+                    }
+                    r.has_waiters.take().then_some(Rc::as_ptr(r))
+                };
+                next += 1;
+                if let Some(r) = waited_on {
+                    settle_released(arena, &mut queues, &mut dirty, round, Some(r), &mut reactions, next);
+                }
+            }
+            // Each Reaction a Derivation waited on was to run this round, so
+            // none is left waiting; release any that is all the same.
+            if queues.waiting.is_empty()
+                || !settle_released(arena, &mut queues, &mut dirty, round, None, &mut reactions, next)
+            {
+                break;
             }
         }
     }
