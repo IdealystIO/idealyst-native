@@ -1782,6 +1782,9 @@ fn walk<'a>(
                     // frames, so we modulate alpha at stage time
                     // instead of re-shaping with a different color.
                     color[3] *= node_opacity;
+                    // What the text's own colours (spans, emoji) are
+                    // multiplied by: the same factors as `color`'s alpha.
+                    let mut text_opacity = node_opacity;
                     // Painter-driven press feedback for Buttons:
                     // sample the press-progress tween and let the
                     // active skin convert it into a text-alpha
@@ -1798,6 +1801,7 @@ fn walk<'a>(
                         if t > 0.0 {
                             let v = skin.button_press_visual(t);
                             color[3] *= v.text_alpha_factor;
+                            text_opacity *= v.text_alpha_factor;
                         }
                     }
                     // A button centers its label in its frame: the label
@@ -2029,6 +2033,7 @@ fn walk<'a>(
                             right: (tb.0 + tb.2) as i32,
                             bottom: (tb.1 + tb.3) as i32,
                         },
+                        opacity: text_opacity,
                     });
                     // Where this text holds the read-only selection, for its
                     // touch handles (over its glyphs) and the edit menu.

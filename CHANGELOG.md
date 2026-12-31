@@ -8474,6 +8474,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Emoji and coloured text spans fade with their view on the GPU renderer**
+  (`render-wgpu`, `ios-sim`, `android-sim`; #4267). A view's opacity reached
+  text only through the paragraph's colour. Emoji, which draw in their own
+  colours, and spans with a colour of their own stayed at full strength, so a
+  fading toast or modal showed them from the first frame, and they still
+  showed at `opacity: 0`. `StagedText` now carries the opacity the text is
+  drawn at, which applies to those glyphs too.
 - **Main-queue work no longer leaks memory on iOS and macOS**
   (`backend-apple-core`; #4262). Every microtask and every async-executor
   wake kept an extra reference to the block it queued, so the block and what

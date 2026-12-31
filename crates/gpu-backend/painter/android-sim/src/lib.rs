@@ -554,6 +554,7 @@ impl Painter for AndroidSim {
             }
         }
         texts.push(StagedText {
+            opacity: 1.0,
             buffer: paint.buffer,
             x: text_x,
             y: text_y,
@@ -742,6 +743,7 @@ impl Painter for AndroidSim {
                 let tx = k.x + (k.w - label_w) * 0.5;
                 let ty = k.y + (k.h - label_h) * 0.5;
                 texts.push(StagedText {
+                    opacity: 1.0,
                     buffer: buf,
                     x: tx,
                     y: ty,
@@ -877,6 +879,7 @@ impl Painter for AndroidSim {
             let ty = y + (h - text_h) * 0.5;
             texts.push(StagedText {
                 buffer,
+                opacity: 1.0,
                 x: tx,
                 y: ty,
                 color: chrome.title_color.unwrap_or(M3_HEADER_TITLE),
@@ -933,6 +936,7 @@ impl Painter for AndroidSim {
             let tx = M3_STATUS_INSET;
             let ty = (bar_h - th) * 0.5;
             texts.push(StagedText {
+                opacity: 1.0,
                 buffer: clock,
                 x: tx,
                 y: ty,

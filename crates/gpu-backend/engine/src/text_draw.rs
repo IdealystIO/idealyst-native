@@ -495,6 +495,7 @@ impl TextCtx {
                 ),
             };
             let default_color = pack(item.color);
+            let opacity = item.opacity.clamp(0.0, 1.0);
             for run in item.buffer.layout_runs() {
                 let run_top = (top + run.line_top * scale) as i32;
                 let run_bottom = run_top + (run.line_height * scale) as i32;
@@ -502,12 +503,17 @@ impl TextCtx {
                     continue;
                 }
                 for glyph in run.glyphs {
-                    let color = glyph.color_opt.map_or(default_color, |c| c.0);
+                    // A span's own colour never saw the node's opacity;
+                    // the paragraph's ink already has it.
+                    let color = glyph.color_opt.map_or(default_color, |c| with_alpha_scaled(c.0, opacity));
                     let mut phys = glyph.physical((left, top), run.line_y, scale);
                     phys.key.light_text = is_light(color);
                     let Some(cell) = self.cell(fs, device, queue, phys.key, rebind)? else {
                         continue;
                     };
+                    // A colour glyph draws its own texels; the shader
+                    // takes only the alpha of its color, the opacity.
+                    let color = if cell.color { pack([1.0, 1.0, 1.0, opacity]) } else { color };
                     if let Some(mut inst) =
                         clip_quad(phys.x + cell.left, phys.y - cell.top, &cell, &b, color)
                     {
@@ -536,6 +542,12 @@ fn is_light(argb: u32) -> bool {
 fn pack(c: [f32; 4]) -> u32 {
     let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u32;
     (b(c[3]) << 24) | (b(c[0]) << 16) | (b(c[1]) << 8) | b(c[2])
+}
+
+/// A [`pack`]ed color with its alpha multiplied by `factor` (0 to 1).
+fn with_alpha_scaled(packed: u32, factor: f32) -> u32 {
+    let alpha = ((packed >> 24) as f32 * factor).round() as u32;
+    (alpha.min(255) << 24) | (packed & 0x00ff_ffff)
 }
 
 /// The cell's quad at (`x`, `y`), trimmed to `b`; `None` if none of it is

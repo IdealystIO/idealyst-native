@@ -113,6 +113,7 @@ pub fn paint_text_field<'a>(paint: &TextFieldPaint<'a>, rects: &mut Vec<RectInst
         paint.text_color
     };
     texts.push(StagedText {
+        opacity: 1.0,
         buffer: paint.buffer,
         x: text_x,
         y: text_y,
@@ -162,6 +163,7 @@ pub fn paint_text_input<'a>(
     };
     texts.push(StagedText {
         buffer,
+        opacity: 1.0,
         x: text_x,
         y: text_y,
         color,

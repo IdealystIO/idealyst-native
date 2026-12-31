@@ -991,8 +991,15 @@ pub struct StagedText<'a> {
     pub buffer: &'a Buffer,
     pub x: f32,
     pub y: f32,
+    /// The paragraph's ink, with `opacity` already in its alpha.
     pub color: [f32; 4],
     pub clip: TextBounds,
+    /// The alpha the text is composited at: the node's opacity, with its
+    /// ancestors' and any press dimming. Glyphs that draw in a colour of
+    /// their own (a span's colour, a colour glyph such as an emoji) are
+    /// multiplied by it; the paragraph's ink already carries it in
+    /// `color`. 1 for text that does not fade.
+    pub opacity: f32,
 }
 
 /// The surface a text pass draws into: its size in physical px and the

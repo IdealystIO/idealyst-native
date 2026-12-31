@@ -119,8 +119,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // glyph's cell: flooring finds the texel the quad maps to it.
         sample = texel_at(in.content, vec2<i32>(floor(in.uv)));
     }
+    // A colour glyph keeps its own colours; its instance color carries
+    // only the opacity the text is drawn at, in its alpha.
     if in.content == 1u {
-        return sample;
+        return vec4<f32>(sample.rgb, sample.a * in.color.a);
     }
     return vec4<f32>(in.color.rgb, in.color.a * sample.r);
 }
