@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.18.1 |
+| Version | 0.18.2 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -2488,6 +2488,10 @@ file reached by `mod` lines, minus:
 4. a `mod x;` line with no attributes (the module's own text counts
    instead), and the `use` lines of a file with no remaining items.
 
+An item only a test build has (`#[cfg(test)]`) is left out as well. In rule
+2, the bare name in `component_styles! { pub Badge<…> … }` is the sheet's own
+and mentions nothing, and a name brought in by `use … as` counts under both.
+
 A mention is an identifier match, inside macros too. It never resolves
 names, so a mistake costs a build that wasn't needed and never a drawing
 that is quietly old. A file that doesn't parse keeps its last text: nothing
@@ -2524,16 +2528,22 @@ project's own CLI:
   protocol it speaks. On a mismatch the studio says which side to update and
   keeps the stock renderer.
 
-**What it costs.** Not measured for this renderer. WP-X13 measures it first
-and reports the numbers. What is known:
-- A first build compiles the framework for the web with the preview builders
+**What it costs.** Measured in WP-X13 (2026-12-31) on a two-component app
+that uses idea-ui, against a checkout of the framework:
+- *A first build:* 89 to 96 s (444 CPU-seconds) and 1.5 GB of web target
+  directory. It compiles the framework for the web with the preview builders
   on. No other build of the project shares those features, so it can't reuse
-  one. One web target directory of this checkout holds 2.3 GB (2026-12-31).
-- A later build compiles the changed crates and links. As a guide, an app's
-  own web rebuild and reload took about 6 s on the small lab app and 23 s on
-  CrewForge (`docs/hot-reload.md`).
-- Each frame loads the whole module. CrewForge's unsplit debug module is
-  79 MB, and **Both** with **Light + dark** shows four frames.
+  one.
+- *A build after a one-line change:* 5.2 to 7.4 s with the machine
+  loaded, and 2.7 s from the save to the renderer being ready with it idle.
+  One that doesn't compile says so after 1.2 s. CrewForge's
+  own web rebuild takes 23 s (`docs/hot-reload.md`), so expect that order of
+  time in a large project.
+- *The module:* 17.8 MB (3.7 MB gzipped), with 143 previews. Each frame loads
+  all of it. CrewForge's unsplit debug module is 79 MB, and **Both** with
+  **Light + dark** shows four frames.
+- *Deciding whether to build:* 10 to 45 ms a save in a project of 823
+  source files.
 
 **API.**
 
@@ -2543,6 +2553,14 @@ and reports the numbers. What is known:
   BTreeSet<String> }`: the digest above, each left-out item's name with its
   own hash, and the identifiers the compiled text mentions. Serves BR-11,
   BR-12; UC-2, UC-3, UC-7.
+  - `placed_by: BTreeMap<String, BTreeSet<String>>`: each declarative
+    component that hand-written components place, with those components. One
+    counts when its body, or a function it calls in the same file, has the
+    name before `(` or `{`, or after `<`. `mentions` alone can't say which
+    component holds the old copy (BR-12).
+  - The files come from `catalog_scan::plan::Graph`, which gains `local`
+    (each local crate of the build: its directory, package and root file) and
+    `workspace` (the workspace's `Cargo.toml` and `Cargo.lock`).
 - **API-2** `design_source::Snapshot::compiled: CompiledText` (new field).
   The reader already follows every local crate's `mod` lines and stamps the
   files, so it feeds API-1. `Host::ensure` compares this in place of
@@ -2558,8 +2576,10 @@ and reports the numbers. What is known:
   what a project renderer calls. A frame's request gains `"boxed"`, and its
   `design_ready` metadata gains `"protocol"` (a number in
   `design_model::stock`) and `"natives"`. Before it builds a native node it
-  tells `frame.js` the path, so an error report can carry `"native"`. Serves
-  BR-8, BR-14; UC-1, UC-8.
+  tells `frame.js` the path, so an error report can carry `"native"`. It
+  learns the path from design-live's `Host::on_native: Option<Rc<dyn
+  Fn(Option<&str>)>>` (new), told the native node being built and, after it,
+  the one around it. Serves BR-8, BR-14; UC-1, UC-8.
 - **API-5** The live server. The `renderer` event's first form, `{"state":
   "none", "natives": {"stock": […], "project": []}}`, is WP-X12's (S-10):
   until WP-X13 every design draws with the stock renderer. WP-X13 extends
@@ -2570,8 +2590,13 @@ and reports the numbers. What is known:
     […], "project": […]}}`. `problems` are records as S-4's.
   - `POST /renderer/build` starts a build, or answers with the one running.
     It takes the upload token and the `Origin` check that `POST /assets`
-    has (403 otherwise).
+    has (403 otherwise). A folder that isn't a Cargo project gets 400.
   - `GET /renderer/<id>/…` serves a build's files. An unknown id is 404.
+    `render.html` is put together as it is served, from the page the build
+    wrote and `mcp/page/`'s head and script, so an old build has the policy
+    of the server that serves it.
+  - The upload's `crates` names the project's own crate too, as `app`. A
+    renderer that links it finds `app::SalesChart` by that.
   - A `revision` event's data gains `"renderer": "stock" | "project"`.
   Serves BR-10, BR-12 to BR-15; UC-1, UC-3, UC-4, UC-6.
 - **API-6** `vocabulary` with kind `component` marks each native component
@@ -3735,8 +3760,10 @@ runs the existing tests of the crates it touches.
 | WP-R6 (#4120, #4121, #4122) | done (added in 0.6.3). Deviations: a choice or record list passed to a child is refused (`shared-type`), not shared, in two cases: two sheets each pick an arm with it (a `component_styles!` axis type can't convert to another), and the two sides' keys differ or are reordered; matching it and passing literals is the way round both | 4a9fbaf35, 4a02d20ae |
 | WP-X3 (#4079) | done: `Slot<T>`, `Children`, `slot name(arg) { … }` fills; T-21 passes; a declarative body lowers only fills with no data | 5eb9dfa75 |
 | WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started. WP-X6 is split into WP-X6a (#4372) and WP-X6b (#4082) (D-92) | |
+| WP-X6a | split from WP-X6 in 0.18.0 (12.2b); LumiTask #4372; done 2026-12-31 in 83c2339a6 (T-36 passes) | |
 | WP-X12 | added in 0.18.0 (12.2e); LumiTask #4369; done 2026-12-31 in 67a716111 (T-31 passes) | |
-| WP-X13, WP-X14 | added in 0.18.0 (12.2e); LumiTask #4370, #4371; not started. WP-X14 waits for UI-15's design | |
+| WP-X13 | added in 0.18.0 (12.2e); LumiTask #4370; done 2026-12-31 in 33c257130, 84c6fa4f6, 1d88e681c, 10d6235c8 and 0cf7246c7 (T-32 to T-34 pass; T-35 is the review's) | |
+| WP-X14 | added in 0.18.0 (12.2e); LumiTask #4371; not started. It waits for UI-15's design | |
 | WP-X8a (#4084, #4317) | done 2026-12-30 | e27bf4973, ccb262120, c6833e31a, e18104c0b, 79fb5aa5b |
 | WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
 | WP-X8c (#4320) | done 2026-12-30; closes G-13. Beyond 9.7's list, `.tone(…)` on another theme's group is data too. Generating a theme that extends a Rust one writes its values out, and a design whose only theme is Rust, with no theme file, gets no token module. Past Owns: `design/{preview,host,fixture}` and `runtime/core`'s exports. Release together: runtime-shared, runtime-macros-declarative, runtime-macros-expand, runtime-macros, runtime-vocabulary, runtime-core, mcp-catalog, catalog-scan, design-model, design-source, design-codegen, design-mcp, design-preview, design-host, idea-theme, idea-ui-layout | a6e9db2d3 |
@@ -4615,12 +4642,17 @@ and the list) and after WP-X13 (everything works, with plain states).
   D-93, D-94, T-32 to T-35; UC-1 to UC-4, UC-7, UC-8
 - **Owns:** new `crates/runtime/macros-parse/src/compiled_text.rs`;
   `crates/design/source/src/`; new `crates/design/mcp/src/renderer.rs`;
-  `mcp/src/{project.rs,host.rs,live.rs,service.rs}`;
-  `crates/design/preview/` (`web.rs`, `lib.rs`, `frame.js`, `stage.py`,
+  `mcp/src/{project.rs,host.rs,live.rs,service.rs,rust.rs}`; new
+  `crates/design/mcp/page/` (`frame.js`, moved from `preview/`, and
+  `render-head.html`, the page head both renderers have);
+  `crates/design/preview/` (`web.rs`, `lib.rs`, `v3.rs`, `stage.py`,
   `Cargo.toml`); the protocol number in `crates/design/model/src/stock.rs`;
-  `crates/design/README.md`. May touch `crates/design/studio/src/{logic.rs,
-  bridge.rs}` to load frames from the address the server gives, with plain
-  text for the states and one plain button, until WP-X14
+  `crates/design/live/src/v3/{mod.rs,native.rs}` for `Host::on_native`;
+  `crates/mcp/catalog-scan/src/plan.rs`; `crates/design/README.md`. May touch
+  `crates/design/studio/src/` (`logic.rs`, `bridge.rs`, `shell.rs`,
+  `stage.rs`, `labels.rs`, `assets.rs`, new `project_renderer.rs`) to load
+  frames from the address the server gives, with plain text for the states
+  and one plain button, which WP-X14 replaces
 - **Depends on:** WP-X12
 - **Size:** L
 - **Done when:** T-32, T-33 and T-34. T-35 is the reviewer's
@@ -5969,3 +6001,9 @@ manager to confirm.
 - 0.18.1 (2026-12-31): a clarification, settled by the manager on 2026-12-31
   when WP-X12 asked how S-10 travels before WP-X13. API-5's `renderer` event
   starts in WP-X12 as `state` `"none"` with `natives`, and WP-X13 extends it.
+- 0.18.2 (2026-12-31): clarifications, settled by the manager on 2026-12-31
+  when WP-X13 asked. WP-X13's Owns gains the design-live, catalog-scan and
+  studio files it needs; API-1 gains `placed_by` and the graph's local crates;
+  API-4 gains `Host::on_native`. Recorded as built: `mcp/page/`, how the page
+  is served, `app` in the upload's `crates`, what 8.7's rule 2 reads, and the
+  measured cost. WP-X6a and WP-X13 are done (12.0).
