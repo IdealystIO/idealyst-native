@@ -1,0 +1,30 @@
+idealyst test · Shop · finished in 03:10
+━━━━━━━━━━━━━━━━  47/47  ✓ 45 passed  ✗ 2 failed  / 1 n/a  – 16 skipped
+
+                                      web         web         web         ios
+                                      phone       tablet      desktop     phone
+                                      390×844     820×1180    1440×900    iPhone 17
+                                      16/16 ✗1    16/16 ✗1    15/15       skipped
+  signs_in                             ✓           ✓           ✓           –
+  adds_an_item                         ✓          [✗]          ✓           –
+  removes_an_item                      ✓           ✓           ✓           –
+  opens_the_menu_by_swipe              ✗           ✓           /           –
+  pays_with_a_saved_card               ✓           ✓           ✓           –
+  refunds_an_order                     ✓           ✓           ✓           –
+  shows_an_empty_basket                ✓           ✓           ✓           –
+  keeps_the_basket_after_a_reload      ✓           ✓           ✓           –
+  searches_by_name                     ✓           ✓           ✓           –
+  sorts_by_price                       ✓           ✓           ✓           –
+  changes_the_quantity                 ✓           ✓           ✓           –
+  applies_a_voucher                    ✓           ✓           ✓           –
+  rejects_an_expired_voucher           ✓           ✓           ✓           –
+  prints_a_receipt                     ✓           ✓           ✓           –
+  signs_out                            ✓           ✓           ✓           –
+  remembers_the_theme                  ✓           ✓           ✓           –
+
+  ✗ failed  adds_an_item · web tablet 820×1180 · 0.1s · web 1
+  expected 1 row in the basket, found 0 (tests/robot.rs:41)
+
+
+
+r rerun 2 failed · arrows · enter log · n next · s p t filter · l · q quit

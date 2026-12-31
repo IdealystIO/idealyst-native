@@ -1,0 +1,30 @@
+idealyst test · Shop · 01:42
+────────────────  0/0  ✓ 0 passed  ✗ 0 failed
+
+  workers
+  ⠋ building the app · web · 1m 12s
+
+                          web         web         web         ios
+                          phone       tablet      desktop     phone
+                          390×844     820×1180    1440×900    iPhone 17
+                          0/0         0/0         0/0         skipped
+  waiting for the list of tests
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+l run log · q quit

@@ -1,0 +1,24 @@
+idealyst test · Shop · 4 workers, 4 busy · 01:42
+11/47  ✓ 9  ✗ 2  ⠋ 4  · 32  / 1  – 16
+
+  workers
+  web 0   ⠋ pays_with_a_saved_c… web phone 390×844      3.2s
+  web 1   ⠋ pays_with_a_saved_c… web tablet 820×1180    2.9s
+  web 2   ⠋ refunds_an_order     web desktop 1440×9…    0.8s
+  web 3   ⠋ refunds_an_order     web phone 390×844      0.4s
+
+                                     1     2     3     4
+                                    4/16  4/16  3/15  –
+  signs_in                           ✓     ✓     ✓     –
+  adds_an_item                       ✓     ✗     ✓     –
+  removes_an_item                    ✓     ✓     ✓     –
+  opens_the_menu_by_swipe            ✗     ✓     /     –
+  pays_with_a_saved_card            [⠋]    ⠋     ·     –
+  refunds_an_order                   ⠋     ·     ⠋     –
+  shows_an_empty_basket              ·     ·     ·     –
+  keeps_the_basket_after_a_reload    ·     ·     ·     –
+  rows 1–8 of 16 · 8 below
+
+  ⠋ running  pays_with_a_saved_card · web phone 390×844 · 3…
+
+arrows · enter log · n next · s p t filter · l · q quit

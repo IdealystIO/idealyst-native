@@ -1,0 +1,50 @@
+idealyst test · Shop · 01:42
+────────────────  0/120  ✓ 0 passed  ✗ 0 failed  · 120 waiting
+
+  workers
+  ⠋ building the app · web · 1m 12s
+
+                          web         web         web         web         web         web
+                          phone       phone       phone       phone       phone       phone
+                          300×800     301×800     302×800     303×800     304×800     305×800
+                          0/20        0/20        0/20        0/20        0/20        0/20
+  test_number_000         [·]          ·           ·           ·           ·           ·
+  test_number_001          ·           ·           ·           ·           ·           ·
+  test_number_002          ·           ·           ·           ·           ·           ·
+  test_number_003          ·           ·           ·           ·           ·           ·
+  test_number_004          ·           ·           ·           ·           ·           ·
+  test_number_005          ·           ·           ·           ·           ·           ·
+  test_number_006          ·           ·           ·           ·           ·           ·
+  test_number_007          ·           ·           ·           ·           ·           ·
+  test_number_008          ·           ·           ·           ·           ·           ·
+  test_number_009          ·           ·           ·           ·           ·           ·
+  test_number_010          ·           ·           ·           ·           ·           ·
+  test_number_011          ·           ·           ·           ·           ·           ·
+  test_number_012          ·           ·           ·           ·           ·           ·
+  test_number_013          ·           ·           ·           ·           ·           ·
+  test_number_014          ·           ·           ·           ·           ·           ·
+  test_number_015          ·           ·           ·           ·           ·           ·
+  test_number_016          ·           ·           ·           ·           ·           ·
+  test_number_017          ·           ·           ·           ·           ·           ·
+  test_number_018          ·           ·           ·           ·           ·           ·
+  test_number_019          ·           ·           ·           ·           ·           ·
+
+  · waiting  test_number_000 · web phone 300×800
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+arrows move · enter log · s suite · p platform · t state · l run log · q quit

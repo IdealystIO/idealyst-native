@@ -1,0 +1,24 @@
+idealyst test · Shop · 01:42
+0/96  ✓ 0  ✗ 0  · 96
+
+  workers
+  ⠋ building the app · web · 1m 12s
+
+                      ‹ 5  6     7     8     9     10   2 ›
+                          0/8   0/8   0/8   0/8   0/8
+  test_number_000          ·     ·     ·     ·    [·]
+  test_number_001          ·     ·     ·     ·     ·
+  test_number_002          ·     ·     ·     ·     ·
+  test_number_003          ·     ·     ·     ·     ·
+  test_number_004          ·     ·     ·     ·     ·
+  test_number_005          ·     ·     ·     ·     ·
+  test_number_006          ·     ·     ·     ·     ·
+  test_number_007          ·     ·     ·     ·     ·
+
+  · waiting  test_number_000 · web phone 309×800
+
+
+
+
+
+arrows · enter log · s p t filter · f follow · l · q quit

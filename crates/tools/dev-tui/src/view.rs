@@ -15,44 +15,9 @@
 
 use dev_events::HotTier;
 
+use crate::lines::{keyed, pad, SPINNER};
+pub use crate::lines::{truncate, Line, Tone};
 use crate::model::{Model, Robot, RobotAppRow, Save, State, Target};
-
-/// How a line is coloured.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Tone {
-    /// Secondary text: idle rows, times, section titles, the footer.
-    Muted,
-    /// Plain text.
-    Normal,
-    /// Something is in progress.
-    Busy,
-    /// Something landed.
-    Ok,
-    /// Something failed.
-    Error,
-}
-
-impl Default for Tone {
-    fn default() -> Self {
-        Tone::Normal
-    }
-}
-
-/// One line and its colour.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct Line {
-    pub text: String,
-    pub tone: Tone,
-    /// Unique within its block, and changes whenever the line does: the
-    /// panel's keyed lists rebuild exactly the lines that changed.
-    pub key: String,
-}
-
-impl Line {
-    fn new(text: impl Into<String>, tone: Tone) -> Self {
-        Self { text: text.into(), tone, key: String::new() }
-    }
-}
 
 /// One target's row: its name, and its state in its state's colour.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -62,18 +27,6 @@ pub struct Row {
     pub tone: Tone,
     /// As [`Line::key`].
     pub key: String,
-}
-
-/// Number each line's key by position and content.
-fn keyed(lines: Vec<Line>) -> Vec<Line> {
-    lines
-        .into_iter()
-        .enumerate()
-        .map(|(i, mut l)| {
-            l.key = format!("{i}\u{1f}{:?}\u{1f}{}", l.tone, l.text);
-            l
-        })
-        .collect()
 }
 
 /// What the log pane shows, if it is open. `l` steps through them.
@@ -148,9 +101,6 @@ pub const FOOTER: &str = "r rebuild · l log · e error · c clear · q quit";
 /// The keys in a session with a server, whose log pane `l` steps
 /// through the dev loop's lines, the server's output, and both.
 pub const FOOTER_SERVER: &str = "r rebuild · l log: dev → server → all · e error · c clear · q quit";
-
-/// Braille spinner: one glyph per frame, no motion beyond that.
-const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 /// Width of a target's name column.
 const NAME_COL: usize = 16;
@@ -527,35 +477,9 @@ fn clock(ms: u64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
-fn pad(s: &str, w: usize) -> String {
-    let n = s.chars().count();
-    if n >= w { s.to_string() } else { format!("{s}{}", " ".repeat(w - n)) }
-}
-
-/// At most `w` characters, the last one an ellipsis when cut.
-pub fn truncate(s: &str, w: usize) -> String {
-    let n = s.chars().count();
-    if n <= w {
-        return s.to_string();
-    }
-    if w == 0 {
-        return String::new();
-    }
-    let mut out: String = s.chars().take(w - 1).collect();
-    out.push('…');
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn truncation_keeps_the_width_and_marks_the_cut() {
-        assert_eq!(truncate("abcdef", 4), "abc…");
-        assert_eq!(truncate("abc", 4), "abc");
-        assert_eq!(truncate("⠋ building", 3), "⠋ …");
-    }
 
     #[test]
     fn l_steps_through_the_log_views_and_only_filters_with_a_server() {

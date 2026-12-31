@@ -9,30 +9,10 @@
 
 use std::rc::Rc;
 
-use runtime_core::{
-    component, raf_loop_scoped, stylesheet, ui, Color, Element, FlexDirection, Length, ReadSignal,
-};
+use runtime_core::{component, raf_loop_scoped, stylesheet, ui, Element, FlexDirection, Length, ReadSignal};
 
-use crate::view::{Line, Row, Tone};
-
-stylesheet! {
-    pub Frame<()> {
-        base(_t) {
-            flex_direction: FlexDirection::Column,
-            width: Length::pct(100.0),
-            height: Length::pct(100.0),
-        }
-    }
-}
-
-// Takes the height the blocks leave, so the footer sits on the last row.
-stylesheet! {
-    pub Fill<()> {
-        base(_t) {
-            flex_grow: 1.0,
-        }
-    }
-}
+pub use crate::lines::*;
+use crate::view::Row;
 
 stylesheet! {
     pub RowLayout<()> {
@@ -75,69 +55,6 @@ stylesheet! {
             flex_shrink: 0.0,
         }
     }
-}
-
-// A word, in its colour, `margin_left` cells after the previous one.
-stylesheet! {
-    pub Ink<()> {
-        base(_t) {}
-        variant tone {
-            #[default]
-            normal(_t) {}
-            muted(_t) {
-                color: Color("#8a8f98".into()),
-            }
-            busy(_t) {
-                color: Color("#e5b443".into()),
-            }
-            ok(_t) {
-                color: Color("#5cbf7c".into()),
-            }
-            error(_t) {
-                color: Color("#e5676b".into()),
-            }
-        }
-        override margin_left: f32
-    }
-}
-
-fn ink(tone: Tone) -> InkTone {
-    match tone {
-        Tone::Normal => InkTone::Normal,
-        Tone::Muted => InkTone::Muted,
-        Tone::Busy => InkTone::Busy,
-        Tone::Ok => InkTone::Ok,
-        Tone::Error => InkTone::Error,
-    }
-}
-
-/// Split a line into its words, each with the number of spaces before it.
-///
-/// The terminal's `text` primitive wraps on whitespace and collapses runs
-/// of it (as a browser does), so a line whose spacing means something —
-/// columns, indentation, the caret under a rustc error — cannot carry its
-/// spaces as characters. It carries them as layout instead: one text per
-/// word, `margin_left` cells after the last. The grid then has every
-/// character exactly where the string had it.
-pub fn words(line: &str) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    let mut gap = 0;
-    let mut word = String::new();
-    for c in line.chars() {
-        if c == ' ' {
-            if !word.is_empty() {
-                out.push((gap, std::mem::take(&mut word)));
-                gap = 0;
-            }
-            gap += 1;
-        } else {
-            word.push(c);
-        }
-    }
-    if !word.is_empty() {
-        out.push((gap, word));
-    }
-    out
 }
 
 /// The whole panel. Every block is a keyed list of lines, keyed by what
@@ -202,16 +119,6 @@ pub fn BuildBlock(rows: ReadSignal<Vec<Row>>, history: ReadSignal<Vec<Line>>) ->
     }
 }
 
-/// A block of lines, each kept while it says the same thing.
-#[component]
-pub fn Lines(lines: ReadSignal<Vec<Line>>) -> Element {
-    ui! {
-        for line in lines, key = line.key.clone() {
-            Words(line = line.clone())
-        }
-    }
-}
-
 /// One target: its name, then its state in its state's colour.
 #[component]
 pub fn TargetRow(row: Row) -> Element {
@@ -231,39 +138,5 @@ pub fn TargetRow(row: Row) -> Element {
             }
             Words(line = status)
         }
-    }
-}
-
-/// One line in its colour, its spacing kept (see [`words`]). A blank line
-/// still takes its row.
-#[component]
-pub fn Words(line: Line) -> Element {
-    let line = line.get();
-    let tone = ink(line.tone);
-    let words = words(&line.text);
-    if words.is_empty() {
-        return ui! { text { " " } };
-    }
-    ui! {
-        view(style = RowLayout()) {
-            for (gap, word) in words {
-                text(style = Ink().tone(tone).margin_left(gap as f32)) { word }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::words;
-
-    #[test]
-    fn words_keep_every_gap() {
-        assert_eq!(
-            words("  a  bc d"),
-            vec![(2, "a".to_string()), (2, "bc".to_string()), (1, "d".to_string())]
-        );
-        assert_eq!(words("   |      ^^^"), vec![(3, "|".to_string()), (6, "^^^".to_string())]);
-        assert!(words("   ").is_empty());
     }
 }

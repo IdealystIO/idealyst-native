@@ -1,0 +1,30 @@
+idealyst test · Shop · finished in 00:05
+────────────────  0/0  ✓ 0 passed  ✗ 0 failed
+
+                          web         web         web         ios
+                          phone       tablet      desktop     phone
+                          390×844     820×1180    1440×900    iPhone 17
+                          0/0         0/0         0/0         skipped
+  ✗ building the tests failed: cargo test --no-run failed
+
+  run log                                                                lines 1–2 of 2 · esc closes
+  error[E0425]: cannot find value `basket`
+   --> tests/robot.rs:12:5
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+r run again · esc close · l run log · q quit

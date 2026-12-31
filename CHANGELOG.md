@@ -3123,6 +3123,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A panel for test runs: `dev_tui::test_run`** (`dev-tui` minor; spec 4383
+  WP-2, #4388). Draws a run from its events: every test in every column as a
+  box, the workers, a box's log or the run's, filters by suite, platform and
+  state, and a rerun of the failed boxes. Every word and glyph comes from
+  `Labels`, and `color: false` leaves the glyphs to carry the states. Nothing
+  opens it until `idealyst test --interactive` lands.
+
 - **`idealyst test --events-file <path>`** (`idealyst-cli` minor, `robot-test`
   minor; spec 4383 WP-1, #4387). The run writes each of its steps as a JSON
   line: its columns and their tests, every test starting and ending with its

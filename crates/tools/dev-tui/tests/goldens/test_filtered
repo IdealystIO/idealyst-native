@@ -1,0 +1,30 @@
+idealyst test · Shop · finished in 03:10
+━━━━━━━━━━━━━━━━  47/47  ✓ 45 passed  ✗ 2 failed  / 1 n/a  – 16 skipped
+
+                              web         web         web         ios
+                              phone       tablet      desktop     phone
+                              390×844     820×1180    1440×900    iPhone 17
+                              16/16 ✗1    16/16 ✗1    15/15       skipped
+  adds_an_item                 ✓          [✗]          ✓           –
+  opens_the_menu_by_swipe      ✗           ✓           /           –
+  state: failed
+
+  ✗ failed  adds_an_item · web tablet 820×1180 · 0.1s · web 1
+  expected 1 row in the basket, found 0 (tests/robot.rs:41)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+r rerun 2 failed · arrows · enter log · n next · s p t filter · 0 clear filters · l · q quit

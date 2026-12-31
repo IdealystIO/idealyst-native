@@ -36,9 +36,15 @@
 //! animation, no chrome beyond what carries information. The only thing
 //! that changes without an event is a busy row's spinner glyph and its
 //! elapsed time.
+//!
+//! [`test_run`] is the panel of a test run, built the same way; the two
+//! share their line-drawing pieces.
 
+mod brand;
+mod lines;
 pub mod model;
 pub mod panel;
+pub mod test_run;
 pub mod view;
 
 use std::cell::{Cell, RefCell};

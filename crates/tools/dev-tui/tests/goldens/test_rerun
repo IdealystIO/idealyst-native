@@ -1,0 +1,30 @@
+idealyst test · Shop · rerun 1 · 1 worker, 0 busy · 00:02
+━━━━━━━━━━━━━━━─  46/47  ✓ 46 passed  ✗ 0 failed  · 1 waiting  / 1 n/a  – 16 skipped
+
+  workers
+  web 0     idle                                                     web tablet 820×1180
+
+                                      web         web         web         ios
+                                      phone       tablet      desktop     phone
+                                      390×844     820×1180    1440×900    iPhone 17
+                                      15/16       16/16       15/15       skipped
+  signs_in                             ✓           ✓           ✓           –
+  adds_an_item                         ✓          [✓]          ✓           –
+  removes_an_item                      ✓           ✓           ✓           –
+  opens_the_menu_by_swipe              ·           ✓           /           –
+  pays_with_a_saved_card               ✓           ✓           ✓           –
+  refunds_an_order                     ✓           ✓           ✓           –
+  shows_an_empty_basket                ✓           ✓           ✓           –
+  keeps_the_basket_after_a_reload      ✓           ✓           ✓           –
+  searches_by_name                     ✓           ✓           ✓           –
+  sorts_by_price                       ✓           ✓           ✓           –
+  changes_the_quantity                 ✓           ✓           ✓           –
+  applies_a_voucher                    ✓           ✓           ✓           –
+  rejects_an_expired_voucher           ✓           ✓           ✓           –
+  prints_a_receipt                     ✓           ✓           ✓           –
+  signs_out                            ✓           ✓           ✓           –
+  remembers_the_theme                  ✓           ✓           ✓           –
+
+  ✓ passed  adds_an_item · web tablet 820×1180 · 1.0s · web 0
+  failed, then passed on rerun 1
+arrows move · enter log · s suite · p platform · t state · l run log · q quit
