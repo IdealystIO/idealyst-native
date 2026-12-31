@@ -882,7 +882,7 @@ wrong."
     does nothing, so Escape still closes.
   - States: as shared.
   - Motion: `Modal`'s. A card and a full screen take 180 ms in and 150 ms
-    out; a sheet takes 180 ms in and 240 ms out.
+    out; a sheet slides, 350 ms in and 280 ms out.
   - Accessibility: `Role::Dialog`, focus trapped, named by the shown
     screen's title. The name changes when the entry does (D-17).
   - Responsive: `adaptive(present::modal(..))` is a modal from `Lg` and a
