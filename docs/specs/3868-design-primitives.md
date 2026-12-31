@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.18.0 |
+| Version | 0.18.1 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -2560,7 +2560,10 @@ and reports the numbers. What is known:
   `design_model::stock`) and `"natives"`. Before it builds a native node it
   tells `frame.js` the path, so an error report can carry `"native"`. Serves
   BR-8, BR-14; UC-1, UC-8.
-- **API-5** The live server:
+- **API-5** The live server. The `renderer` event's first form, `{"state":
+  "none", "natives": {"stock": […], "project": []}}`, is WP-X12's (S-10):
+  until WP-X13 every design draws with the stock renderer. WP-X13 extends
+  that shape with the rest.
   - `/live/project` gains a `renderer` event: `{"state": "none" | "building"
     | "ready" | "behind" | "failed" | "unavailable", "id", "first", "error",
     "problems", "old_inside": [{"component", "holds"}], "natives": {"stock":
@@ -4579,7 +4582,8 @@ and the list) and after WP-X13 (everything works, with plain states).
 #### WP-X12: the native node box and catalog
 
 - **Implements:** BR-9, BR-10, API-3, API-6, S-10, D-91, T-31; UC-5, UC-6
-  (through `vocabulary`), UI-13's box
+  (through `vocabulary`), UI-13's box; API-5's `renderer` event in its first
+  form, `state` `"none"` with `natives` (S-10)
 - **Owns:** `crates/design/live/src/v3/{native.rs,mod.rs}` (`Host`'s new
   fields), `by_namespace` in `crates/design/mcp/src/rust.rs` and its caller
   in `service.rs`, the `/live/project` event in `mcp/src/live.rs`,
@@ -4606,7 +4610,8 @@ and the list) and after WP-X13 (everything works, with plain states).
 #### WP-X13: the project renderer
 
 - **Implements:** BR-8 (in the studio), BR-11 to BR-15, API-1, API-2, API-4,
-  API-5, S-11, D-89, D-90, D-93, D-94, T-32 to T-35; UC-1 to UC-4, UC-7, UC-8
+  API-5 (extending the `renderer` event WP-X12 sends), S-11, D-89, D-90,
+  D-93, D-94, T-32 to T-35; UC-1 to UC-4, UC-7, UC-8
 - **Owns:** new `crates/runtime/macros-parse/src/compiled_text.rs`;
   `crates/design/source/src/`; new `crates/design/mcp/src/renderer.rs`;
   `mcp/src/{project.rs,host.rs,live.rs,service.rs}`;
@@ -5960,3 +5965,6 @@ manager to confirm.
     for a save; UI-13's box text; 8.2, 8.5 and 8.6 name the box and the
     project renderer. The preview host stops rebuilding for wrapper edits
     (WP-X13).
+- 0.18.1 (2026-12-31): a clarification, settled by the manager on 2026-12-31
+  when WP-X12 asked how S-10 travels before WP-X13. API-5's `renderer` event
+  starts in WP-X12 as `state` `"none"` with `natives`, and WP-X13 extends it.
