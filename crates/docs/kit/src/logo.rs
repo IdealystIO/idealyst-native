@@ -1,14 +1,15 @@
-//! The idealyst logo: a cursive "i" writes itself, a cube pops up on its
-//! tail, crouches, and jumps to the top to become the dot.
+//! The idealyst logo: a cube writes a cursive "i", then jumps up from the end
+//! of the line to become its dot.
 //!
 //! The stem is a one-path icon drawn by the stroke animation. The cube is a
-//! rounded `view` moved by `AnimatedValue`s. Coordinates are on the logo's
+//! rounded `view` that follows the same path on the same clock and easing, so
+//! it always covers the tip of the line. Coordinates are on the logo's
 //! 64-unit grid; `U` turns them into points.
 
 use std::time::Duration;
 
 use idea_theme::IdeaThemeRef;
-use idealyst::animation::{AnimProp, KeyframesTo, SequenceFactory, SnapTo, TweenTo};
+use idealyst::animation::{apply_easing, AnimProp, KeyframesTo, SequenceFactory, SnapTo, TweenTo};
 use idealyst::{
     after_ms_scoped, animated, component, component_styles, effect, reduce_motion, signal, timeline, ui, Easing,
     Element, FillRule, IconData, Overflow, Position, ReadSignal, Ref, Signal, ViewHandle,
@@ -21,28 +22,74 @@ const SIZE: f32 = 28.0;
 const U: f32 = SIZE / 64.0;
 /// The cube's resting tilt, in degrees.
 const TILT: f32 = 14.0;
-/// Where the cube lands, on the grid.
+/// Where the cube lands, and its side, on the grid.
+const CUBE_LEFT: f32 = 33.0;
 const CUBE_TOP: f32 = 9.4;
-/// Where the cube sits on the tail, from where it lands.
-const TAIL_X: f32 = 7.4 * U;
-const TAIL_Y: f32 = 20.2 * U;
+const CUBE: f32 = 10.0;
+
+/// Points along the stem at equal distances: offset from where the cube lands,
+/// on the grid, and the line's direction there in degrees.
+///
+/// A square looks the same every quarter turn, so the directions are unwrapped
+/// by quarter turns and smoothed. The cube leans through the sharp corner at
+/// the top of the stem instead of snapping round it, and only ever turns one
+/// way. The table is made from [`STEM`], so it changes with it.
+const PEN: [(f32, f32, f32); 33] = [
+    (-15.60, 16.00, -8.0),
+    (-14.09, 15.86, -10.0),
+    (-12.59, 15.59, -14.0),
+    (-11.13, 15.19, -18.0),
+    (-9.70, 14.68, -22.0),
+    (-8.32, 14.05, -27.0),
+    (-6.99, 13.32, -35.0),
+    (-5.72, 12.48, -46.0),
+    (-4.60, 11.69, -61.0),
+    (-4.71, 13.21, -73.0),
+    (-4.91, 14.71, -78.0),
+    (-5.19, 16.21, -79.0),
+    (-5.52, 17.69, -77.0),
+    (-5.87, 19.16, -76.0),
+    (-6.25, 20.64, -76.0),
+    (-6.63, 22.11, -76.0),
+    (-7.00, 23.58, -77.0),
+    (-7.34, 25.06, -79.0),
+    (-7.63, 26.55, -82.0),
+    (-7.84, 28.05, -86.0),
+    (-7.93, 29.57, -92.0),
+    (-7.84, 31.08, -102.0),
+    (-7.49, 32.56, -115.0),
+    (-6.78, 33.89, -134.0),
+    (-5.57, 34.78, -155.0),
+    (-4.08, 35.06, -175.0),
+    (-2.59, 34.81, -192.0),
+    (-1.18, 34.24, -204.0),
+    (0.12, 33.47, -213.0),
+    (1.33, 32.55, -219.0),
+    (2.45, 31.52, -224.0),
+    (3.47, 30.40, -227.0),
+    (4.40, 29.20, -230.0),
+];
+/// Square to the page for the crouch: the next quarter turn on.
+const FLAT: f32 = -270.0;
+/// Almost a full turn further. It looks like [`TILT`], a whole number of
+/// quarter turns away.
+const LANDED: f32 = FLAT - 360.0 + TILT;
+
 /// Corners. They belong to the drawing, so they scale with it and not with
 /// the theme's radii.
 const TILE_CORNER: f32 = 14.0 * U;
 const CUBE_CORNER: f32 = 2.4 * U;
 
-// Milliseconds from when the intro starts.
-const WRITE: u32 = 840;
-const POP: u32 = WRITE - 40;
-const CROUCH: u32 = POP + 240;
-/// When the cube leaves the tail.
-pub(crate) const LEAP: u32 = CROUCH + DOWN;
-
-// How long each part of the jump takes, in milliseconds.
-const DOWN: u32 = 180;
-const RISE: u32 = 360;
-const FALL: u32 = 240;
-/// From leaving the tail to landing on the stem.
+/// How long writing the stem takes, in milliseconds.
+const WRITE: u32 = 1000;
+const WRITE_EASING: Easing = Easing::EaseInOut;
+// And each part of the jump after it.
+const DOWN: u32 = 170;
+const RISE: u32 = 370;
+const FALL: u32 = 230;
+/// When the cube leaves the line, from when the intro starts.
+pub(crate) const LEAP: u32 = WRITE + DOWN;
+/// From leaving the line to landing on the stem.
 pub(crate) const IN_THE_AIR: u32 = RISE + FALL;
 
 fn ms(n: u32) -> Duration {
@@ -106,14 +153,14 @@ component_styles! {
                 height: SIZE,
             }
         }
-        // Laid out where it lands, and invisible until it pops up on the tail.
+        // Laid out where it lands, and invisible until it starts to write.
         slot cube {
             base(_t) {
                 position: Position::Absolute,
-                left: 33.0 * U,
+                left: CUBE_LEFT * U,
                 top: CUBE_TOP * U,
-                width: 10.0 * U,
-                height: 10.0 * U,
+                width: CUBE * U,
+                height: CUBE * U,
                 border_radius: CUBE_CORNER,
                 background: on_mark(),
                 opacity: 0.0,
@@ -122,23 +169,52 @@ component_styles! {
     }
 }
 
-/// Crouch, leap past the top, drop onto the stem, one small bounce.
-fn jump_y() -> SequenceFactory<f32> {
+/// The pen after `done` (0 to 1) of the line: x and y in points, and its angle.
+fn pen(done: f32) -> (f32, f32, f32) {
+    let at = done.clamp(0.0, 1.0) * (PEN.len() - 1) as f32;
+    let i = (at as usize).min(PEN.len() - 2);
+    let (a, b, f) = (PEN[i], PEN[i + 1], at - i as f32);
+    let mix = |a: f32, b: f32| a + (b - a) * f;
+    (mix(a.0, b.0) * U, mix(a.1, b.1) * U, mix(a.2, b.2))
+}
+
+/// Follow the line. The easing is baked into the stops, to match `draw_in`.
+fn write(axis: fn((f32, f32, f32)) -> f32) -> KeyframesTo<f32> {
+    let last = PEN.len() - 1;
+    (0..=last).fold(KeyframesTo::new(ms(WRITE)).curve(Easing::Linear), |line, i| {
+        let t = i as f32 / last as f32;
+        line.stop(t, axis(pen(apply_easing(t, WRITE_EASING))))
+    })
+}
+
+/// Write, swing out clear of the stem, then come in over the top.
+fn path_x() -> SequenceFactory<f32> {
+    const OUT: u32 = 260;
+    let end = pen(1.0).0;
     SequenceFactory::new()
-        // A view scales about its center, so it sinks by half the height it
-        // loses, to keep its foot on the tail.
-        .then(TweenTo::new(TAIL_Y + 1.5 * U, ms(DOWN)).ease_in_out())
+        .then(write(|p| p.0))
+        .then(TweenTo::new(end - 0.8 * U, ms(DOWN)).ease_in_out())
+        .then(TweenTo::new(end + 4.4 * U, ms(OUT)).ease_out())
+        .then(TweenTo::new(0.0, ms(IN_THE_AIR - OUT)).ease_in_out())
+}
+
+/// Write, crouch, leap past the top, drop onto the stem, one small bounce.
+fn path_y() -> SequenceFactory<f32> {
+    SequenceFactory::new()
+        .then(write(|p| p.1))
+        .then(TweenTo::new(pen(1.0).1 + 0.4 * U, ms(DOWN)).ease_in_out())
         .then(TweenTo::new(-7.0 * U, ms(RISE)).ease_out())
         .then(TweenTo::new(0.0, ms(FALL)).ease_in())
         .then(TweenTo::new(-2.2 * U, ms(120)).ease_out())
         .then(TweenTo::new(0.0, ms(120)).ease_in())
 }
 
-/// Hold through the crouch, then travel for as long as the cube is in the air.
-fn in_the_air(from: f32, to: f32) -> SequenceFactory<f32> {
+/// Turn with the line, square up in the crouch, keep turning in the air.
+fn spin() -> SequenceFactory<f32> {
     SequenceFactory::new()
-        .then(TweenTo::new(from, ms(DOWN)).linear())
-        .then(TweenTo::new(to, ms(IN_THE_AIR)).linear())
+        .then(write(|p| p.2))
+        .then(TweenTo::new(FLAT, ms(DOWN)).ease_in_out())
+        .then(TweenTo::new(LANDED, ms(IN_THE_AIR)).linear())
 }
 
 /// One axis of the squash: `low` in the crouch, `high` on the way up.
@@ -157,9 +233,10 @@ fn squash(low: f32, high: f32) -> KeyframesTo<f32> {
 pub(crate) fn Logo(#[prop(required)] intro: ReadSignal<Intro>) -> Element {
     let cube: Ref<ViewHandle> = Ref::new();
 
-    let x = animated!(TAIL_X);
-    let y = animated!(TAIL_Y);
-    let turn = animated!(0.0_f32);
+    let (from_x, from_y, from_turn) = pen(0.0);
+    let x = animated!(from_x);
+    let y = animated!(from_y);
+    let turn = animated!(from_turn);
     let size = animated!(0.0_f32);
     let wide = animated!(1.0_f32);
     let tall = animated!(1.0_f32);
@@ -176,19 +253,20 @@ pub(crate) fn Logo(#[prop(required)] intro: ReadSignal<Intro>) -> Element {
     effect!({
         match intro.get() {
             Intro::Waiting => {}
-            Intro::Plays => timeline! {
-                POP => {
-                    show: SnapTo::new(1.0),
-                    size: KeyframesTo::new(ms(220)).stop(0.0, 0.0).stop(0.55, 1.15).stop(1.0, 1.0),
-                },
-                CROUCH => {
-                    y: jump_y(),
-                    x: in_the_air(TAIL_X, 0.0),
-                    turn: in_the_air(0.0, 360.0 + TILT),
-                    wide: squash(1.18, 0.9),
-                    tall: squash(0.7, 1.12),
-                },
-            },
+            Intro::Plays => {
+                // Now, with no timer, to leave on the same frame as the line.
+                show.animate(SnapTo::new(1.0));
+                size.animate(KeyframesTo::new(ms(230)).stop(0.0, 0.0).stop(0.6, 1.15).stop(1.0, 1.0));
+                x.animate(path_x());
+                y.animate(path_y());
+                turn.animate(spin());
+                timeline! {
+                    WRITE => {
+                        wide: squash(1.18, 0.9),
+                        tall: squash(0.82, 1.14),
+                    },
+                }
+            }
             Intro::Skipped => {
                 x.animate(SnapTo::new(0.0));
                 y.animate(SnapTo::new(0.0));
@@ -205,7 +283,7 @@ pub(crate) fn Logo(#[prop(required)] intro: ReadSignal<Intro>) -> Element {
                 match intro.get() {
                     Intro::Waiting => {}
                     Intro::Plays => {
-                        icon(data = STEM, size = SIZE, color = || on_mark().resolve(), draw_in = (WRITE, Easing::EaseInOut))
+                        icon(data = STEM, size = SIZE, color = || on_mark().resolve(), draw_in = (WRITE, WRITE_EASING))
                     }
                     Intro::Skipped => { icon(data = STEM, size = SIZE, color = || on_mark().resolve()) }
                 }
@@ -255,28 +333,43 @@ mod tests {
     }
 
     #[test]
-    fn the_cube_lands_on_top_tilted() {
-        assert!(run(TAIL_Y, jump_y()).last().unwrap().abs() < 1e-3);
-        assert!(run(TAIL_X, in_the_air(TAIL_X, 0.0)).last().unwrap().abs() < 1e-3);
-        let turn = *run(0.0, in_the_air(0.0, 360.0 + TILT)).last().unwrap();
-        assert!((turn - 374.0).abs() < 1e-3);
-        assert!((run(1.0, squash(0.7, 1.12)).last().unwrap() - 1.0).abs() < 1e-3);
+    fn the_cube_ends_on_top_tilted() {
+        let (x, y, turn) = pen(0.0);
+        assert!(run(x, path_x()).last().unwrap().abs() < 1e-3);
+        assert!(run(y, path_y()).last().unwrap().abs() < 1e-3);
+        let turn = *run(turn, spin()).last().unwrap();
+        assert!(((turn - TILT) / 90.0).fract().abs() < 1e-4, "ends at {turn}");
+        assert!((run(1.0, squash(0.82, 1.14)).last().unwrap() - 1.0).abs() < 1e-3);
     }
 
     #[test]
-    fn the_cube_goes_down_then_over_the_top_inside_the_tile() {
-        let y = run(TAIL_Y, jump_y());
-        let low = y.iter().cloned().fold(f32::MIN, f32::max);
-        let high = y.iter().cloned().fold(f32::MAX, f32::min);
-        assert!(low > TAIL_Y, "no crouch");
-        assert!(high < -5.0 * U, "no leap: {high}");
-        assert!(CUBE_TOP * U + high >= 0.0, "leaves the tile: {high}");
+    fn it_leaps_over_the_top_and_stays_inside_the_tile() {
+        let high = run(pen(0.0).1, path_y()).into_iter().fold(f32::MAX, f32::min);
+        assert!(high < -5.0 * U && CUBE_TOP * U + high >= 0.0, "apex {high}");
+        let right = run(pen(0.0).0, path_x()).into_iter().fold(f32::MIN, f32::max);
+        assert!((CUBE_LEFT + CUBE) * U + right < SIZE, "reaches {right}");
+    }
+
+    /// The cube covers the tip of the line at every frame: the distance along
+    /// the path that `draw_in`'s easing has reached.
+    #[test]
+    fn the_cube_stays_on_the_tip_of_the_line() {
+        let (xs, ys) = (run(pen(0.0).0, write(|p| p.0)), run(pen(0.0).1, write(|p| p.1)));
+        for (i, (x, y)) in xs.iter().zip(&ys).enumerate() {
+            let t = (i as f32 * 16.667 / WRITE as f32).min(1.0);
+            let tip = pen(apply_easing(t, WRITE_EASING));
+            let off = ((x - tip.0).powi(2) + (y - tip.1).powi(2)).sqrt();
+            assert!(off < 1.0 * U, "{off} off the tip at {t}");
+        }
     }
 
     #[test]
-    fn it_waits_for_the_crouch_before_moving_sideways() {
-        for v in run(TAIL_X, in_the_air(TAIL_X, 0.0)).iter().take(10) {
-            assert!((v - TAIL_X).abs() < 1e-3);
+    fn it_only_ever_turns_one_way_and_never_snaps() {
+        let turn = run(pen(0.0).2, spin());
+        for (a, b) in turn.iter().zip(&turn[1..]) {
+            // A small wobble is fine on the near-straight part of the stem.
+            assert!(b - a < 1.5, "turned back: {a} to {b}");
+            assert!(a - b < 25.0, "snapped: {a} to {b}");
         }
     }
 }
