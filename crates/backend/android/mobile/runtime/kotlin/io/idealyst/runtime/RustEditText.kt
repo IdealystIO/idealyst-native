@@ -53,6 +53,12 @@ import android.widget.EditText
  * press arrives as an editor action (`RustKeyListener.onEditorAction`).
  */
 class RustEditText(context: Context) : EditText(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     init {
         // The theme's field size (18sp), held in dp: the framework scales
         // text for the OS text size itself, under the app's clamp, so a

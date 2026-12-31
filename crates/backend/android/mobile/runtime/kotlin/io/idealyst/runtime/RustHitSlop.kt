@@ -53,8 +53,8 @@ import java.util.WeakHashMap
  *
  * # Registry
  *
- * [setSlop], [clearSlop], [markTouchOwner] and [setPointerEvents] are called
- * from the style and install paths in `imp/hit_slop.rs`. The slop numbers sit
+ * [setSlop], [clearSlop] and [markTouchOwner] are called from the style and
+ * install paths in `imp/hit_slop.rs`. The slop numbers sit
  * in a weak map keyed by view identity: nothing keeps a view alive, and a
  * recycled address in Rust can never hand a new view an old one's numbers.
  *
@@ -88,14 +88,9 @@ object RustHitSlop {
     const val SURFACE = 4096
     const val KEEPS_KEYBOARD = 8192
 
-    /** `hit_slop_policy::ExplicitPointerEvents` codes (0 is unset). */
-    const val POINTER_EVENTS_AUTO = 1
-    const val POINTER_EVENTS_NONE = 2
-
     /** `View.setTag` keys; like [RustKeyboardDismiss]'s, above the range the
      *  framework reserves. */
     private const val TAG_TOUCH_OWNER = 0x1DEAF0C6
-    private const val TAG_POINTER_EVENTS = 0x1DEAF0C7
     private const val TAG_PASSIVE = 0x1DEAF0C8
     private const val TAG_SURFACE = 0x1DEAF0C9
     private const val TAG_KEEPS_KEYBOARD = 0x1DEAF0CA
@@ -154,14 +149,6 @@ object RustHitSlop {
     @JvmStatic
     fun markKeepsKeyboard(view: View) {
         view.setTag(TAG_KEEPS_KEYBOARD, true)
-    }
-
-    /** The view's own `pointer_events` ([POINTER_EVENTS_AUTO],
-     *  [POINTER_EVENTS_NONE]; 0 clears). Read by [walk] only: this backend
-     *  doesn't act on the style anywhere else. */
-    @JvmStatic
-    fun setPointerEvents(view: View, code: Int) {
-        view.setTag(TAG_POINTER_EVENTS, if (code == 0) null else code)
     }
 
     // ---- The window callback --------------------------------------------
@@ -354,8 +341,6 @@ object RustHitSlop {
         return view.javaClass.name.endsWith("SwipeRefreshLayout")
     }
 
-    private fun pointerEventsOf(view: View): Int = (view.getTag(TAG_POINTER_EVENTS) as? Int) ?: 0
-
     /**
      * The views whose box holds the window point ([x], [y]) in px, in the
      * order the touch is offered to them: four ints each (handle, depth,
@@ -386,7 +371,7 @@ object RustHitSlop {
         out.add(handle(view))
         out.add(depth)
         out.add(factsOf(view))
-        out.add(pointerEventsOf(view))
+        out.add(RustPointerEvents.explicit(view))
         if (view !is ViewGroup) return
         val count = view.childCount
         val order = dispatchOrder(view, count)

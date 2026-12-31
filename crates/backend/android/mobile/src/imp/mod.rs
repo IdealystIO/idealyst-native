@@ -48,6 +48,7 @@ pub(crate) mod text_size;
 pub(crate) mod focus_within;
 pub(crate) mod focus_view;
 pub(crate) mod hit_slop;
+pub(crate) mod pointer_events;
 
 use crate::phase_timer;
 use runtime_shared::primitives::navigator::NavigatorOps;
@@ -4203,6 +4204,7 @@ impl AndroidBackend {
             if let Some((view, layout_node)) = self.view_to_layout.remove(&key) {
                 self.layout.remove_node(layout_node);
                 hit_slop::forget(&view);
+                pointer_events::forget(&view);
             }
             self.forget_view_key(key);
         }
@@ -4324,10 +4326,10 @@ impl AndroidBackend {
 
     pub(crate) fn apply_style_impl(&mut self, node: &GlobalRef, style: &Rc<StyleRules>) {
         let key = Self::node_key(node);
-        // Hit slop and the walk-only `pointer_events` go to `RustHitSlop` as
-        // plain numbers here, where reading a token is allowed; the touch
-        // path only reads them.
+        // Hit slop and `pointer_events` go to Kotlin as plain numbers here,
+        // where reading a token is allowed; the touch path only reads them.
         hit_slop::sync_style(node, style);
+        pointer_events::sync_style(node, style);
         // External content-measured scroller (SDK leaf like `codeblock`):
         // its `padding_*` goes to the view's own `setPadding` (widget sets
         // `clipToPadding = false`) instead of Taffy padding, so the padding
@@ -4948,6 +4950,7 @@ impl AndroidBackend {
         self.display_none.forget(&node_key);
         self.glyph_tints.forget(&node_key);
         hit_slop::forget(node);
+        pointer_events::forget(node);
         // If this node is a ScrollView outer, drop our held inner
         // GlobalRef so the JVM can GC the inner LinearLayout once
         // the outer is released.

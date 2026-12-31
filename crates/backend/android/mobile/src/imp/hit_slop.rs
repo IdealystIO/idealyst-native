@@ -38,78 +38,51 @@ use runtime_shared::touch::hit_slop::HitSlop;
 use runtime_shared::{StyleRules, TouchPoint};
 
 use crate::hit_slop_policy::{
-    event_allows_slop, resolve_press, Ancestor, Density, ExplicitPointerEvents, RawCandidate, SyncAction,
+    event_allows_slop, resolve_press, Ancestor, Density, RawCandidate, SyncAction,
     SyncedKeys, TreeSource, ViewFacts, WalkEntry,
 };
 use crate::imp::{with_env, AndroidBackend};
+use crate::pointer_events_policy::ExplicitPointerEvents;
 
 const CLASS: &str = "io/idealyst/runtime/RustHitSlop";
 
 runtime_tls::thread_local! {
     /// Views `RustHitSlop` holds slop numbers for.
     static SLOP_KEYS: RefCell<SyncedKeys> = RefCell::new(SyncedKeys::default());
-    /// Views `RustHitSlop` holds an explicit `pointer_events` for.
-    static POINTER_EVENTS_KEYS: RefCell<SyncedKeys> = RefCell::new(SyncedKeys::default());
 }
 
-/// Record what `style` asks for on `node`. Called by `apply_style` on every
-/// style pass; a style that asks for nothing drops an earlier push.
-///
-/// `pointer_events` goes along because this backend does not act on it
-/// anywhere else: the slop walk skips a view whose own or inherited value is
-/// `None`, so an always-mounted click-through overlay doesn't count as the
-/// layer (`crate::hit_slop_policy`).
+/// Record the tap area `style` asks for on `node`. Called by `apply_style` on
+/// every style pass; a style that asks for nothing drops an earlier push.
 pub(crate) fn sync_style(node: &GlobalRef, style: &StyleRules) {
-    let key = AndroidBackend::node_key_of(node);
     let slop = HitSlop::of(style);
-    let pointer_events = ExplicitPointerEvents::to_code(style.pointer_events);
-    let slop_action = SLOP_KEYS.with(|k| k.borrow_mut().note(key, slop.is_some()));
-    let events_action = POINTER_EVENTS_KEYS.with(|k| k.borrow_mut().note(key, pointer_events != 0));
-    if slop_action == SyncAction::Nothing && events_action == SyncAction::Nothing {
+    let action = SLOP_KEYS.with(|k| k.borrow_mut().note(AndroidBackend::node_key_of(node), slop.is_some()));
+    if action == SyncAction::Nothing {
         return;
     }
-    with_env(|env| {
-        match (slop_action, slop) {
-            (SyncAction::Set, Some(s)) => call_void(
-                env,
-                "setSlop",
-                "(Landroid/view/View;FFFFF)V",
-                &[
-                    JValue::Object(node.as_obj()),
-                    JValue::Float(s.top),
-                    JValue::Float(s.right),
-                    JValue::Float(s.bottom),
-                    JValue::Float(s.left),
-                    JValue::Float(s.min_size),
-                ],
-            ),
-            (SyncAction::Clear, _) => clear_slop(env, node),
-            _ => {}
-        }
-        match events_action {
-            SyncAction::Set => set_pointer_events(env, node, pointer_events),
-            SyncAction::Clear => set_pointer_events(env, node, 0),
-            SyncAction::Nothing => {}
-        }
+    with_env(|env| match (action, slop) {
+        (SyncAction::Set, Some(s)) => call_void(
+            env,
+            "setSlop",
+            "(Landroid/view/View;FFFFF)V",
+            &[
+                JValue::Object(node.as_obj()),
+                JValue::Float(s.top),
+                JValue::Float(s.right),
+                JValue::Float(s.bottom),
+                JValue::Float(s.left),
+                JValue::Float(s.min_size),
+            ],
+        ),
+        (SyncAction::Clear, _) => clear_slop(env, node),
+        _ => {}
     });
 }
 
 /// `node` is being torn down: remove what was pushed for it.
 pub(crate) fn forget(node: &GlobalRef) {
-    let key = AndroidBackend::node_key_of(node);
-    let had_slop = SLOP_KEYS.with(|k| k.borrow_mut().forget(key));
-    let had_events = POINTER_EVENTS_KEYS.with(|k| k.borrow_mut().forget(key));
-    if !had_slop && !had_events {
-        return;
+    if SLOP_KEYS.with(|k| k.borrow_mut().forget(AndroidBackend::node_key_of(node))) {
+        with_env(|env| clear_slop(env, node));
     }
-    with_env(|env| {
-        if had_slop {
-            clear_slop(env, node);
-        }
-        if had_events {
-            set_pointer_events(env, node, 0);
-        }
-    });
 }
 
 /// `node` was given a `RustTouchListener`: it owns the press. The listener
@@ -139,10 +112,6 @@ pub(crate) fn mark_surface(env: &mut JNIEnv, node: &JObject) {
 
 fn clear_slop(env: &mut JNIEnv, node: &GlobalRef) {
     call_void(env, "clearSlop", "(Landroid/view/View;)V", &[JValue::Object(node.as_obj())]);
-}
-
-fn set_pointer_events(env: &mut JNIEnv, node: &GlobalRef, code: i32) {
-    call_void(env, "setPointerEvents", "(Landroid/view/View;I)V", &[JValue::Object(node.as_obj()), JValue::Int(code)]);
 }
 
 /// A static `RustHitSlop` call whose failure (a stale runtime without the

@@ -25,6 +25,12 @@ import kotlin.math.abs
  * support, which calls [RustLinkSpan.onClick] with this view.
  */
 class RustSelectableText(context: Context) : TextView(context), LinkActivator {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     /** Where link activations go; `null` for a text without links. */
     private var linkListener: RustLinkListener? = null
 

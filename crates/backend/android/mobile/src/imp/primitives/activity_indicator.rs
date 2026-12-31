@@ -16,7 +16,7 @@ pub(crate) fn create(
     color: Option<&runtime_shared::Color>,
 ) -> GlobalRef {
     let node = with_env(|env| {
-        let class = env.find_class("android/widget/ProgressBar").unwrap();
+        let class = env.find_class("io/idealyst/runtime/RustProgressBar").unwrap();
         let local = env
             .new_object(
                 &class,

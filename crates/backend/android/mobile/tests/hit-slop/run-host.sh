@@ -4,4 +4,4 @@
 # CHECKLIST.md is what still needs an emulator.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-bash "$here/../host/run.sh" HostCheckKt "$here/host" RustHitSlop.kt
+bash "$here/../host/run.sh" HostCheckKt "$here/host" RustHitSlop.kt RustPointerEvents.kt

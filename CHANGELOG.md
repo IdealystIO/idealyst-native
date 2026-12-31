@@ -11,6 +11,15 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Android honours `pointer_events`** (`backend-android-mobile` minor;
+  #4355). A `None` view and its subtree no longer take touches, hover or the
+  wheel, and an `Auto` descendant still does, as on web, iOS and macOS. Before,
+  the property was ignored there, so a closed idea-ui-nav `Drawer` (its scrim
+  stays mounted) blocked every tap in the app, as could any always-mounted
+  `None` overlay, such as the `AppShell` drawer's scrim. An Android app that
+  relied on a `None` view still being pressable now needs `Auto` on it. See
+  [`docs/styling.md`](docs/styling.md).
+
 - **`idea_theme::design_data` and idea-theme's shipped design files are gone,
   and `design_generate` writes themes as `#[theme]` fns** (`idea-theme` major,
   `design-codegen` and `design-model` major, `design-mcp` minor; #4320). The

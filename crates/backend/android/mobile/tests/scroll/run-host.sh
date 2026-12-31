@@ -6,4 +6,4 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 bash "$here/../host/run.sh" ScrollCheckKt "$here/host" \
     RustNestedScroll.kt RustScrollViews.kt RustTwoAxisScrollView.kt RustVirtualGrid.kt \
-    RustRecyclerView.kt RustViewStyle.kt RustBorderDrawable.kt
+    RustRecyclerView.kt RustViewStyle.kt RustBorderDrawable.kt RustPointerEvents.kt

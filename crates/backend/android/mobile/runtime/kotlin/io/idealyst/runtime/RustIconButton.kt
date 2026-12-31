@@ -3,6 +3,7 @@ package io.idealyst.runtime
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 
@@ -22,6 +23,12 @@ import android.widget.Button
  * text, so accessibility reads it alone.
  */
 class RustIconButton(context: Context) : Button(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     // Nullable and unset until [setIcons]: `TextView`'s constructor already
     // asks for the compound padding, before any initialiser here has run.
     private var leading: Drawable? = null

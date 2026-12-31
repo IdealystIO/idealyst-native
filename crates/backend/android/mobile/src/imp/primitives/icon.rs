@@ -20,7 +20,7 @@ use jni::objects::{GlobalRef, JObject, JValue};
 pub(crate) fn create(b: &AndroidBackend, data: &IconData, color: Option<&Color>) -> GlobalRef {
     with_env(|env| {
         // Create ImageView.
-        let iv_class = env.find_class("android/widget/ImageView").unwrap();
+        let iv_class = env.find_class("io/idealyst/runtime/RustImageView").unwrap();
         let image_view = env
             .new_object(
                 &iv_class,

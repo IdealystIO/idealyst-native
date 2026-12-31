@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Resources
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -29,6 +30,12 @@ import androidx.drawerlayout.widget.DrawerLayout
  * gotten anyway.
  */
 class RustExactFrameLayout(context: Context) : FrameLayout(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // Pick the size each axis. For AT_MOST / EXACTLY, take
         // the bound the parent gave us; for UNSPECIFIED fall
@@ -97,6 +104,11 @@ class RustDrawerLayout(
     context: Context,
     private val nativePtr: Long,
 ) : DrawerLayout(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
 
     /**
      * The drawer (side panel) child. `null` until [attachDrawer]

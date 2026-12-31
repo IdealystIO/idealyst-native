@@ -110,6 +110,10 @@ mod transform_transition_policy;
 /// JNI half is `imp/hit_slop.rs`.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod hit_slop_policy;
+// `pointer_events`: the value and its inheritance rule, shared by the hit slop
+// walk and `imp/pointer_events.rs`; the dispatch half is `RustPointerEvents.kt`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod pointer_events_policy;
 // Whether a tap is on a control, which keeps the soft keyboard up. Un-gated so
 // the tests run from any host; the JNI half is in `imp/jni_exports.rs`.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]

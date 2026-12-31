@@ -32,7 +32,8 @@ apps.
   the fields and ignore them.
 - Hover, cursor and keyboard focus rings past the box.
 - An inspector overlay that draws the tap areas.
-- Android `pointer_events`, which that backend still doesn't implement.
+- Android `pointer_events` outside the slop walk (implemented since, by
+  #4355; [styling.md](../styling.md)).
 - `roku`, `terminal` and email, which have no touch.
 
 ## 2 Feature description

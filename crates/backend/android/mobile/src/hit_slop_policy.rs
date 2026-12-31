@@ -19,12 +19,12 @@
 //!   nothing). A `SeekBar` is an owner, so its own box beats a neighbour's
 //!   slop, but never gets slop itself, and neither does a scroller or
 //!   embedded content. A text field scrolls and still takes slop.
-//! - **Effective `pointer_events`** ([`hit_from_walk`]). This backend does
-//!   not implement the style, so each view's explicit value is recorded for
-//!   the slop walk alone; a view whose nearest explicit value on the way up
-//!   is `None` is skipped, as are its non-`Auto` descendants. Without that,
-//!   an always-mounted click-through overlay (a toast host fills the screen)
-//!   would count as the layer everywhere and turn all slop off.
+//! - **Effective `pointer_events`** ([`hit_from_walk`]): a view whose nearest
+//!   explicit value on the way up is `None` is skipped
+//!   (`pointer_events_policy`), as Android's dispatch skips it
+//!   (`RustPointerEvents.kt`). Without that, an always-mounted click-through
+//!   overlay (a toast host fills the screen) would count as the layer
+//!   everywhere and turn all slop off.
 //! - **The walk** ([`hit_from_walk`]). Kotlin lists the views whose box
 //!   holds the point in the order `ViewGroup` offers them the touch (parent
 //!   first, children from the highest `View.z` to the lowest, ties from the
@@ -74,6 +74,8 @@ use std::rc::Rc;
 
 use runtime_shared::touch::hit_slop::{resolve, HitAt, HitRect, HitSlop, HitSlopTree, SlopCandidate, MAX_HIT_REACH_PX};
 use runtime_shared::TouchPoint;
+
+use crate::pointer_events_policy::ExplicitPointerEvents;
 
 // ---- Units ---------------------------------------------------------------
 
@@ -185,35 +187,6 @@ pub(crate) fn view_clips(f: ViewFacts) -> bool {
     f.has(ViewFacts::CLIPS_OUTLINE) || f.has(ViewFacts::SCROLLER)
 }
 
-// ---- pointer_events -------------------------------------------------------
-
-/// A view's own `pointer_events`, as `RustHitSlop.setPointerEvents` records
-/// it: 0 unset, 1 `Auto`, 2 `None`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ExplicitPointerEvents {
-    Unset,
-    Auto,
-    None,
-}
-
-impl ExplicitPointerEvents {
-    pub(crate) fn from_code(code: i32) -> Self {
-        match code {
-            1 => Self::Auto,
-            2 => Self::None,
-            _ => Self::Unset,
-        }
-    }
-
-    pub(crate) fn to_code(style: Option<runtime_shared::PointerEvents>) -> i32 {
-        match style {
-            None => 0,
-            Some(runtime_shared::PointerEvents::Auto) => 1,
-            Some(runtime_shared::PointerEvents::None) => 2,
-        }
-    }
-}
-
 // ---- The walk -------------------------------------------------------------
 
 /// One view of the walk, in the order `ViewGroup` offers it the touch.
@@ -237,11 +210,7 @@ fn accepts_hits(entries: &[WalkEntry]) -> Vec<bool> {
         let depth = e.depth.max(0) as usize;
         by_depth.truncate(depth);
         let inherited = by_depth.last().copied().unwrap_or(true);
-        let accepts = match e.pointer_events {
-            ExplicitPointerEvents::Auto => true,
-            ExplicitPointerEvents::None => false,
-            ExplicitPointerEvents::Unset => inherited,
-        };
+        let accepts = e.pointer_events.accepts(inherited);
         by_depth.push(accepts);
         out.push(accepts);
     }
@@ -1351,8 +1320,6 @@ mod tests {
         assert_eq!(kotlin_const("SCROLLER"), ViewFacts::SCROLLER);
         assert_eq!(kotlin_const("EMBEDDED"), ViewFacts::EMBEDDED);
         assert_eq!(kotlin_const("CLIPS_OUTLINE"), ViewFacts::CLIPS_OUTLINE);
-        assert_eq!(kotlin_const("POINTER_EVENTS_AUTO"), 1);
-        assert_eq!(kotlin_const("POINTER_EVENTS_NONE"), 2);
         // The remap's clamp and push-out margins.
         assert!(KOTLIN.contains("touchSlop - 1f"), "the in-area clamp");
         assert!(KOTLIN.contains("ownLo - touchSlop - 1f"), "the push below the tap area");

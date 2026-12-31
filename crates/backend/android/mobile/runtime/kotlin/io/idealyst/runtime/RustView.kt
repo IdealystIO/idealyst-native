@@ -97,7 +97,11 @@ class RustView(context: Context) : FrameLayout(context) {
         return Connection(this)
     }
 
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!RustPointerEvents.takes(this, ev)) return false
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && focusTarget && !isFocused && isPrimary(ev)) {
             requestFocus()
         }

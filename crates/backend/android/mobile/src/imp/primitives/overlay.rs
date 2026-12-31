@@ -300,7 +300,7 @@ fn make_overlay_view(
             let _ = env.call_method(&overlay, "setModal", "(Z)V", &[JValue::Bool(trap_focus as u8)]);
             overlay
         } else {
-            let fl_class = env.find_class("android/widget/FrameLayout").unwrap();
+            let fl_class = env.find_class("io/idealyst/runtime/RustFrameLayout").unwrap();
             env.new_object(&fl_class, "(Landroid/content/Context;)V", &[JValue::Object(&b.context.as_obj())])
                 .unwrap()
         };

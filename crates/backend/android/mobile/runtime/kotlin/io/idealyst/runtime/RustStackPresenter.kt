@@ -1,5 +1,6 @@
 package io.idealyst.runtime
 
+import android.view.MotionEvent
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
@@ -86,6 +87,12 @@ class RustStackPresenter(private val outlet: ViewGroup) {
     /** [container]'s class, so [backWithin] can find the stack a view
      *  belongs to. */
     private inner class Container(context: Context) : FrameLayout(context) {
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+            RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
+
+        override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+            RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
         val presenter: RustStackPresenter get() = this@RustStackPresenter
     }
 

@@ -73,6 +73,12 @@ import kotlin.math.ceil
  * to what is beneath it, as before.
  */
 class RustLabel(context: Context) : View(context), LinkActivator {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     /** The paint every line is drawn with; spans layer over it. */
     val paint: TextPaint
     private var text: CharSequence = ""

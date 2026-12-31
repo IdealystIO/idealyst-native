@@ -170,7 +170,7 @@ pub(crate) fn mark_natural_size_dirty(key: usize) {
 
 pub(crate) fn create(b: &mut AndroidBackend, src: &str, _alt: Option<&str>) -> GlobalRef {
     let view = with_env(|env| {
-        let class = env.find_class("android/widget/ImageView").unwrap();
+        let class = env.find_class("io/idealyst/runtime/RustImageView").unwrap();
         let local = env
             .new_object(
                 &class,

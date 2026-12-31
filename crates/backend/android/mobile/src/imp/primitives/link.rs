@@ -2,7 +2,7 @@
 //! when tapped (the framework wraps push/replace/reset dispatch in
 //! there, so the backend doesn't have to care about the nav shape).
 //!
-//! Implementation: a `FrameLayout` with `setClickable(true)` and a
+//! Implementation: a `FrameLayout` (`RustFrameLayout`) with `setClickable(true)` and a
 //! `setOnClickListener` wired to a `RustClickListener` whose
 //! `nativePtr` is a leaked `ClickCallback`. `Host::insert` then
 //! attaches the link's child views via the normal view-tree path — no
@@ -15,7 +15,7 @@ use jni::objects::{GlobalRef, JValue};
 use jni::sys::jlong;
 
 pub(crate) fn create(b: &AndroidBackend, on_activate: std::rc::Rc<dyn Fn()>) -> GlobalRef {
-    create_as(b, "android/widget/FrameLayout", on_activate)
+    create_as(b, "io/idealyst/runtime/RustFrameLayout", on_activate)
 }
 
 /// [`create`] with the container built as `class`, a `FrameLayout` subclass

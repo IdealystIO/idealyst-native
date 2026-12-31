@@ -40,7 +40,7 @@ class RustNavigator(
     context: Context,
     private val nativePtr: Long,
 ) {
-    val container: FrameLayout = FrameLayout(context).apply {
+    val container: FrameLayout = RustFrameLayout(context).apply {
         id = View.generateViewId()
         // MATCH_PARENT in the cross-axis, WRAP_CONTENT in the main
         // axis. The container hosts one fragment view at a time; its

@@ -189,7 +189,7 @@ pub(crate) fn create(
         // get the dedicated overlay plane on hardware-accelerated
         // composites, but for a small embedded preview that's
         // immaterial.
-        let class = env.find_class("android/view/TextureView").unwrap();
+        let class = env.find_class("io/idealyst/runtime/RustTextureView").unwrap();
         let local = env
             .new_object(
                 &class,

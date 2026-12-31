@@ -56,7 +56,7 @@ pub(crate) fn tap_presses_control(walk: &[WalkEntry]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hit_slop_policy::ExplicitPointerEvents;
+    use crate::pointer_events_policy::ExplicitPointerEvents;
 
     const BUTTON: u32 = ViewFacts::CLICKABLE | ViewFacts::PRESS_ACTION;
 

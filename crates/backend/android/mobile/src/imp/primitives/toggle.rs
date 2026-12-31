@@ -14,7 +14,7 @@ pub(crate) fn create(
     on_change: Rc<dyn Fn(bool)>,
 ) -> GlobalRef {
     let node = with_env(|env| {
-        let class = env.find_class("android/widget/Switch").unwrap();
+        let class = env.find_class("io/idealyst/runtime/RustSwitch").unwrap();
         let local = env
             .new_object(
                 &class,

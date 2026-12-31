@@ -15,7 +15,11 @@ import androidx.recyclerview.widget.RecyclerView
 class RustRecyclerView(context: Context) : RecyclerView(context), RustScroller {
     override val nestedScroll = RustNestedScroll(this)
 
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!RustPointerEvents.takes(this, ev)) return false
         nestedScroll.before(ev)
         val handled = super.dispatchTouchEvent(ev)
         nestedScroll.after(ev)

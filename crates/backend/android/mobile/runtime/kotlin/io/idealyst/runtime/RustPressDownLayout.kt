@@ -40,6 +40,12 @@ import android.widget.FrameLayout
  *   without clicking, like a disabled release-mode pressable.
  */
 class RustPressDownLayout(context: Context) : FrameLayout(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     /** A primary press is in progress (from its down to its up / cancel). */
     private var pressing = false
 

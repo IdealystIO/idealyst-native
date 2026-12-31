@@ -18,7 +18,11 @@ import android.widget.ScrollView
 class RustScrollView(context: Context) : ScrollView(context), RustScroller {
     override val nestedScroll = RustNestedScroll(this)
 
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!RustPointerEvents.takes(this, ev)) return false
         nestedScroll.before(ev)
         val handled = super.dispatchTouchEvent(ev)
         nestedScroll.after(ev)
@@ -45,7 +49,11 @@ class RustScrollView(context: Context) : ScrollView(context), RustScroller {
 open class RustHorizontalScrollView(context: Context) : HorizontalScrollView(context), RustScroller {
     final override val nestedScroll = RustNestedScroll(this)
 
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!RustPointerEvents.takes(this, ev)) return false
         nestedScroll.before(ev)
         val handled = super.dispatchTouchEvent(ev)
         nestedScroll.after(ev)

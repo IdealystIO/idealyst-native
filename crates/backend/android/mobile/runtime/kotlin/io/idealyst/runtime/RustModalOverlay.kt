@@ -2,6 +2,7 @@ package io.idealyst.runtime
 
 import android.content.Context
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -47,6 +48,12 @@ import android.widget.FrameLayout
  * never freed while the view lives (`release_portal` blanks its closure).
  */
 class RustModalOverlay(context: Context, private val dismissPtr: Long) : FrameLayout(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     /**
      * Whether something below claimed the DOWN of the dismiss key in flight.
      * A field's `on_key_down` runs on the down; if it claimed the key

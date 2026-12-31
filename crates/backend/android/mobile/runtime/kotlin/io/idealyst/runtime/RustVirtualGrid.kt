@@ -163,7 +163,11 @@ class RustVirtualGrid(context: Context, private val nativePtr: Long) : ViewGroup
         if (x != scrollX || y != scrollY) scrollTo(x, y)
     }
 
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean =
+        RustPointerEvents.takesGeneric(this, ev) && super.dispatchGenericMotionEvent(ev)
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!RustPointerEvents.takes(this, ev)) return false
         nestedScroll.before(ev)
         val handled = super.dispatchTouchEvent(ev)
         nestedScroll.after(ev)

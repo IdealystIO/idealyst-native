@@ -21,7 +21,7 @@ pub(crate) fn create(
     // (`SliderRange`) and mapped back in the listener. The framework snaps
     // to `step` in its `on_change` wrapper.
     with_env(|env| {
-        let class = env.find_class("android/widget/SeekBar").unwrap();
+        let class = env.find_class("io/idealyst/runtime/RustSeekBar").unwrap();
         let local = env
             .new_object(
                 &class,

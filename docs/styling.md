@@ -983,9 +983,22 @@ there. Windows applies the same rule in its hit walk
 (`backend_windows::scene::hit_chain`), which every painted-view input
 channel shares: pressable clicks, `on_touch`, `on_wheel` and `on_hover`.
 The GPU engine applies it in its hit walks too: presses, `on_touch`,
-`on_hover` and the `state hovered` / `state pressed` path. Android does
-not implement `pointer_events` yet — an always-mounted `None` overlay
-will swallow input there.
+`on_hover` and the `state hovered` / `state pressed` path.
+
+Android has no such property: `setEnabled` and `setClickable` don't let a
+touch through, and neither can turn a child back on. Each view class the
+backend builds asks `RustPointerEvents` in `dispatchTouchEvent` instead. A
+view whose nearest explicit value is `None` returns `false` on the down, so
+Android offers the touch to whatever lies behind it, and the view gets no
+press, pressed state, `on_touch`, scroll or focus. If an explicit `Auto`
+descendant is under the point, the view passes the down on to its children,
+each of which decides for itself. As on web, a press on an `Auto` descendant
+that handles none reaches the handlers of its ancestors. Mouse hover and the
+wheel follow the same verdict. The decision is made once, when the gesture
+begins, so a style that flips mid-gesture applies from the next one. Portal
+containers ask too, which is what makes `click_through` work. A native view
+the backend didn't build (an SDK's or a third party's) doesn't ask: its own
+`None` has no effect there, and a `None` on a `view` around it does.
 
 A portal's own `style` (what `click_through` sets) is layered OVER the
 container's placement layout on every native backend, never in place
@@ -1127,8 +1140,8 @@ long-clickable view (a disabled one still takes the press), an `EditText`,
 a view with `on_touch` or a view that is `focusable`; a `SeekBar` is an owner that gets no slop. A view
 clips its descendants' slop with `clipToOutline` or by being a scroller.
 `on_touch` handlers and `RustPressDownLayout` hear the finger's own position.
-Android doesn't implement `pointer_events` elsewhere; the slop walk alone
-reads it, so an always-mounted `None` overlay doesn't count as a layer. A
+The walk skips a view whose `pointer_events` resolve to `None`, so an
+always-mounted `None` overlay doesn't count as a layer. A
 portal's container fills the window above the app without taking presses, so
 it is never itself the hit, and neither is a plain `android.view.View`
 backdrop (a status or navigation bar background); content inside a portal

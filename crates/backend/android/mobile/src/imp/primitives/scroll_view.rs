@@ -48,7 +48,7 @@ pub(crate) fn create(b: &mut AndroidBackend, axis: ScrollAxis) -> GlobalRef {
                 &[JValue::Object(&b.context.as_obj())],
             )
             .unwrap();
-        let inner_class = env.find_class("android/widget/FrameLayout").unwrap();
+        let inner_class = env.find_class("io/idealyst/runtime/RustFrameLayout").unwrap();
         let inner = env
             .new_object(
                 &inner_class,
