@@ -3099,6 +3099,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`idealyst test --events-file <path>`** (`idealyst-cli` minor, `robot-test`
+  minor; spec 4383 WP-1, #4387). The run writes each of its steps as a JSON
+  line: its columns and their tests, every test starting and ending with its
+  outcome and first panic, stages, workers and the exit code (see "The test
+  run's events" in `docs/robot.md`). It then captures its children's output,
+  one log file per test, in a folder kept only when the run fails. Without
+  the flag the output is what it was. `robot_test::display_name` is a test's
+  name without its suite and platform markers.
+
 - **A test run's steps are events** (`dev-events` minor; spec 4383 API-1,
   #4387). A new `DevEvent::Test` carries a `TestEvent`: the run's columns, each
   column's planned tests, every test starting and ending, workers, stages and

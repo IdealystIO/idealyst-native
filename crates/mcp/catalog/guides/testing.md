@@ -846,6 +846,16 @@ Setup inside the suite, such as seeding data through a robot function,
 belongs in the tests. The hooks are for what must exist before the app
 starts.
 
+### A run's results as data
+
+`idealyst test --events-file run.jsonl <project>` writes each step of the
+run as a JSON object per line: every planned test, each one starting and
+ending with its outcome and failure message, and the exit code. A step has
+`"type": "test"` and names itself in `event` (`case_finished`,
+`column_finished`, `run_finished`, …). The run then also writes each test's
+output to its own file, named in the events, in a log folder it keeps only
+when the run fails. See "The test run's events" in docs/robot.md.
+
 ## Driving a live app from the MCP
 
 The tools reach the same verbs, so an agent can try a flow before writing

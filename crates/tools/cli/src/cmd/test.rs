@@ -49,10 +49,11 @@
 //! replace the matrix for a run.
 
 /// A progress line on stderr: `[test] …`, or `[test ios] …` from a
-/// `--jobs` worker, whose lines interleave with the other platforms'.
+/// `--jobs` worker, whose lines interleave with the other platforms'. A
+/// `Log` event, so whatever else reads the run's events has it too.
 macro_rules! note {
     ($($arg:tt)*) => {
-        eprintln!("[{}] {}", $crate::cmd::test::note_tag(), format_args!($($arg)*))
+        dev_events::global().log($crate::cmd::test::note_tag(), format!($($arg)*))
     };
 }
 
@@ -62,15 +63,19 @@ mod gpu;
 mod matrix;
 mod ports;
 mod provision;
+mod report;
 mod rotation;
+mod suite_output;
 pub(crate) mod workers;
 
 use anyhow::{Context, Result};
 use browser::{device_preset, Emulation, HeadlessBrowser};
 use matrix::ProjectTest;
 use ports::free_port;
+use report::Report;
 use clap::Parser;
 use dev_events::sessions::{self, SessionEntry};
+use dev_events::test_run::{CaseSkip, PlannedCase, TestColumn, TestEvent, TestStage, WorkerState};
 use robot_test::{default_apps_dirs, discover_all, RobotClient};
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -241,6 +246,15 @@ pub struct Args {
     /// `skipped` with the reason.
     #[arg(long, value_name = "PATH")]
     pub junit: Option<PathBuf>,
+    /// Write each step of the run (the plan, every test starting and ending,
+    /// stages, the exit code) to this file as JSON lines: `dev-events`
+    /// objects with `"type": "test"`, and the lines the run prints as `log`
+    /// and `output` objects. The run then captures its children's output:
+    /// each test's goes to a file in a log folder, named in its events and
+    /// kept when the run fails. Ignored by `--plan`, `--list-suites` and
+    /// `--parity`.
+    #[arg(long, value_name = "PATH")]
+    pub events_file: Option<PathBuf>,
     /// How many platforms of the device matrix run at once (default 1).
     /// Native rows on one platform run in sequence. Web sizes can overlap
     /// with `--workers`. Each platform gets its own port and isolation key
@@ -409,6 +423,8 @@ fn own_group(cmd: &mut Command) -> &mut Command {
 /// One run of the suite: the app at one size, on one device.
 #[derive(Debug, Clone, PartialEq)]
 struct Size {
+    /// The run's number among the plan's ([`number_columns`]).
+    column: u32,
     /// How the summary names this run.
     label: String,
     /// `IDEALYST_TEST_VIEWPORT`; `None` on iOS/Android, where the device decides.
@@ -472,12 +488,13 @@ fn plan_launches(args: &Args, platform: &str) -> Result<Vec<Launch>> {
                 .iter()
                 .map(|&(w, h)| {
                     let e = if args.mobile { Emulation::mobile(w, h) } else { Emulation::desktop(w, h) };
-                    Size { label: e.describe(), viewport: Some((w, h)), device: None, emulation: Some(e), class: None, engine: engines::Engine::Chromium }
+                    Size { column: 0, label: e.describe(), viewport: Some((w, h)), device: None, emulation: Some(e), class: None, engine: engines::Engine::Chromium }
                 })
                 .collect();
             sizes.extend(devices.iter().map(|d| {
                 let e = d.emulation();
                 Size {
+                    column: 0,
                     label: format!("{} ({})", d.name, e.describe()),
                     viewport: Some((d.width, d.height)),
                     device: Some(d.name.to_string()),
@@ -489,7 +506,7 @@ fn plan_launches(args: &Args, platform: &str) -> Result<Vec<Launch>> {
             if sizes.is_empty() {
                 let (w, h) = DEFAULT_VIEWPORT;
                 let e = if args.mobile { Emulation::mobile(w, h) } else { Emulation::desktop(w, h) };
-                sizes.push(Size { label: e.describe(), viewport: Some((w, h)), device: None, emulation: Some(e), class: None, engine: engines::Engine::Chromium });
+                sizes.push(Size { column: 0, label: e.describe(), viewport: Some((w, h)), device: None, emulation: Some(e), class: None, engine: engines::Engine::Chromium });
             }
             if args.attach && (sizes.len() > 1 || !devices.is_empty() || args.mobile) {
                 one_launch("resize or emulate a browser it didn't start")?;
@@ -522,6 +539,7 @@ fn plan_launches(args: &Args, platform: &str) -> Result<Vec<Launch>> {
                 .map(|sim| Launch {
                     window,
                     sizes: vec![Size {
+                        column: 0,
                         label: sim.clone().unwrap_or_else(|| platform.to_string()),
                         viewport: None,
                         device: sim.clone(),
@@ -546,6 +564,7 @@ fn plan_launches(args: &Args, platform: &str) -> Result<Vec<Launch>> {
                     target_device: None,
                     window: (w, h),
                     sizes: vec![Size {
+                        column: 0,
                         label: format!("{w}x{h}"),
                         viewport: Some((w, h)),
                         device: None,
@@ -649,6 +668,8 @@ enum TestStatus {
 /// why.
 #[derive(Debug, Clone, PartialEq)]
 struct RunResult {
+    /// The [`Size::column`] it is the result of.
+    column: u32,
     label: String,
     outcome: Outcome,
     tests: Vec<(String, TestStatus)>,
@@ -660,7 +681,12 @@ struct RunResult {
 
 impl RunResult {
     fn new(label: impl Into<String>, outcome: Outcome) -> Self {
-        Self { label: label.into(), outcome, tests: Vec::new(), not_applicable: Vec::new(), trace: None }
+        Self { column: 0, label: label.into(), outcome, tests: Vec::new(), not_applicable: Vec::new(), trace: None }
+    }
+
+    fn at(mut self, column: u32) -> Self {
+        self.column = column;
+        self
     }
 }
 
@@ -860,17 +886,119 @@ fn hook_command(cmd: &str) -> Command {
 }
 
 /// Run each hook in order; the first non-zero exit fails.
-fn run_hooks(flag: &str, hooks: &[String], dir: &Path, env: &[(String, String)]) -> Result<()> {
+fn run_hooks(report: &Report, flag: &str, hooks: &[String], dir: &Path, env: &[(String, String)]) -> Result<()> {
     for hook in hooks {
         note!("{flag}: {hook}");
-        let status = hook_command(hook)
-            .current_dir(dir)
-            .envs(env.iter().map(|(k, v)| (k, v)))
-            .status()
+        let status = report
+            .status(hook_command(hook).current_dir(dir).envs(env.iter().map(|(k, v)| (k, v))), "hook")
             .with_context(|| format!("running {flag} {hook:?}"))?;
         anyhow::ensure!(status.success(), "{flag} {hook:?} failed ({status})");
     }
     Ok(())
+}
+
+/// Number the plan's columns, in the order their results come back, and
+/// describe each as `run_started` carries it.
+fn number_columns(jobs: &mut [Job]) -> Vec<TestColumn> {
+    let mut columns = Vec::new();
+    for job in jobs {
+        match job {
+            Job::Skip { label, why, platform, class, column } => {
+                *column = columns.len() as u32;
+                columns.push(TestColumn {
+                    id: *column,
+                    label: label.clone(),
+                    platform: platform.clone(),
+                    class: class.clone(),
+                    size: None,
+                    device: None,
+                    engine: None,
+                    skip: Some(why.clone()),
+                });
+            }
+            Job::Run { platform, launches, .. } => {
+                for size in launches.iter_mut().flat_map(|l| &mut l.sizes) {
+                    size.column = columns.len() as u32;
+                    columns.push(TestColumn {
+                        id: size.column,
+                        label: size.label.clone(),
+                        platform: platform.clone(),
+                        class: size.class.clone(),
+                        size: size.viewport.map(|(w, h)| format!("{w}×{h}")),
+                        device: size.device.clone(),
+                        engine: matches!(platform.as_str(), "web" | "gpu").then(|| size.engine.name().to_string()),
+                        skip: None,
+                    });
+                }
+            }
+        }
+    }
+    columns
+}
+
+/// The tests of a column on `platform`, as `column_planned` carries them:
+/// what runs, and what is planned as ignored or not applicable. In the test
+/// binary's order; tests outside `--filter` and `--suite` are left out.
+fn plan_cases(tests: &TestList, platform: &str, filter: Option<&str>, suites: &[String]) -> Vec<PlannedCase> {
+    let (planned, elsewhere) = planned_tests(tests, platform, filter, suites);
+    let planned: HashSet<&str> = planned.iter().map(|(n, _)| n.as_str()).collect();
+    let elsewhere: std::collections::HashMap<&str, &Vec<&'static str>> =
+        elsewhere.iter().map(|(n, on)| (n.as_str(), on)).collect();
+    tests
+        .all
+        .iter()
+        .filter_map(|name| {
+            let skip = if planned.contains(name.as_str()) {
+                None
+            } else if let Some(on) = elsewhere.get(name.as_str()) {
+                Some(CaseSkip::NotApplicable { reason: format!("runs on {}", on.join(", ")) })
+            } else {
+                // Neither: outside the filter or suites, or `#[ignore]`d by
+                // its author.
+                let wanted = filter.is_none_or(|f| name.contains(f))
+                    && (suites.is_empty()
+                        || robot_test::suites_of_test(name).iter().any(|s| suites.iter().any(|w| w == s)));
+                if !wanted || !tests.ignored.contains(name) {
+                    return None;
+                }
+                Some(CaseSkip::Ignored { reason: "#[ignore]".into() })
+            };
+            Some(PlannedCase {
+                id: name.clone(),
+                name: robot_test::display_name(name).to_string(),
+                groups: robot_test::suites_of_test(name).into_iter().map(str::to_string).collect(),
+                skip,
+            })
+        })
+        .collect()
+}
+
+/// Report `column`'s tests on `platform`. Nothing when the tests couldn't be
+/// listed.
+fn column_planned(report: &Report, column: u32, tests: &TestList, platform: &str, args: &Args) {
+    let cases = plan_cases(tests, platform, args.filter.as_deref(), &args.suites);
+    if !tests.all.is_empty() {
+        report.emit(TestEvent::ColumnPlanned { column, cases });
+    }
+}
+
+/// A round that ended before any column ran: reported, then `e` is the run's
+/// error. A capturing run prints it itself, so that its log folder is the
+/// last thing it names.
+fn failed_round(report: &Report, started: Instant, e: anyhow::Error) -> anyhow::Error {
+    report.emit(TestEvent::RunFinished {
+        round: report.round(),
+        code: 1,
+        ms: started.elapsed().as_millis() as u64,
+        error: Some(format!("{e:#}")),
+    });
+    if report.capture() {
+        eprintln!("Error: {e:?}");
+        report.finish(1);
+        build_ios::retention::Session::finish();
+        std::process::exit(1);
+    }
+    e
 }
 
 pub fn run(mut args: Args) -> Result<()> {
@@ -888,6 +1016,13 @@ pub fn run(mut args: Args) -> Result<()> {
         return run_parity(&args, &dir, &user_env);
     }
 
+    // `--plan`, `--list-suites` and `--parity` run no suite to report.
+    let report = if args.plan || args.list_suites || !args.parity.is_empty() {
+        Report::plain()
+    } else {
+        Report::new(args.events_file.as_deref())?
+    };
+
     // The device matrix, when the project declares one and no one-off
     // device flag overrides it (see "Device matrix" in the module docs).
     let project = matrix::load(&dir)?;
@@ -895,13 +1030,13 @@ pub fn run(mut args: Args) -> Result<()> {
     args.optimized = args.optimized.or(project.optimized);
     // The suite's test target, checked before anything builds; `--plan`
     // builds nothing and does without one.
-    let suite = SuiteTarget::resolve(&args, &project, &dir, "robot")?;
+    let suite = SuiteTarget::resolve(&report, &args, &project, &dir, "robot")?;
     if !args.plan {
         suite.ensure_exists("write `#[idea_test]` functions there")?;
     }
 
     if args.list_suites {
-        let test_bin = build_test_binary(&suite)?;
+        let test_bin = build_test_binary(&report, &suite)?;
         let tests = list_tests(&test_bin, &suite.dir)?;
         print!("{}", describe_suites(&tests));
         return Ok(());
@@ -924,7 +1059,7 @@ pub fn run(mut args: Args) -> Result<()> {
     .into_iter()
     .filter_map(|(on, p)| on.then_some(p))
     .collect();
-    let jobs = match (&project.matrix, one_off) {
+    let mut jobs = match (&project.matrix, one_off) {
         _ if args.gpu => {
             let sizes = gpu::sizes(&args, project.matrix.as_ref(), one_off)?;
             for size in &sizes {
@@ -944,7 +1079,7 @@ pub fn run(mut args: Args) -> Result<()> {
             let filter = matrix::Filter { classes: args.devices.clone(), platforms, no_create: args.no_create };
             let rows = matrix::plan(m, project.targets.as_deref(), &filter, &matrix::ThisHost)?;
             anyhow::ensure!(!rows.is_empty(), "the device matrix names nothing for the classes and platforms asked for");
-            eprintln!("{}", matrix::describe(&rows));
+            report.line(matrix::describe(&rows));
             if args.plan {
                 return Ok(());
             }
@@ -1018,36 +1153,64 @@ pub fn run(mut args: Args) -> Result<()> {
     };
     let env0 = worker_env(0);
 
+    let started = Instant::now();
+    let columns = number_columns(&mut jobs);
+    let platforms = platform_groups(&jobs).len();
+    report.emit(TestEvent::RunStarted {
+        round: report.round(),
+        runner: "idealyst test".into(),
+        title: build_ios::parse_manifest(&dir).map(|m| m.app.name).unwrap_or_else(|_| {
+            dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        }),
+        workers: if args.workers > 1 || args.gpu { args.workers } else { args.jobs.min(platforms) } as u32,
+        columns,
+        log_file: report.run_log().map(|p| p.display().to_string()),
+    });
+
     let runs_anything = jobs.iter().any(|j| matches!(j, Job::Run { .. }));
     // Compile the suite before launching anything: a compile error fails fast,
     // and the suite binary is then run directly per size (see
     // `build_test_binary` for why it must not be built after the app).
     let (test_bin, tests) = if runs_anything {
-        let test_bin = build_test_binary(&suite)?;
-        // The suite's test names, which carry the platforms a
-        // `#[idea_test(platforms = …)]` test declared.
-        let tests = if args.suites.is_empty() && !args.gpu {
-            list_tests(&test_bin, &suite.dir).unwrap_or_else(|e| {
-                note!("could not list the suite's tests ({e:#}); platform-bound tests stay ignored");
-                TestList::default()
-            })
-        } else {
-            // `--suite` selects by name from the list: without it there is
-            // nothing to select, so it fails the run.
-            let tests = list_tests(&test_bin, &suite.dir).context("listing the tests to pick --suite from")?;
-            check_suites(&tests, &args.suites)?;
-            tests
+        let build = || -> Result<(PathBuf, TestList)> {
+            let stage = report.stage(TestStage::BuildTests, None, None);
+            let test_bin = build_test_binary(&report, &suite)?;
+            // The suite's test names, which carry the platforms a
+            // `#[idea_test(platforms = …)]` test declared.
+            let tests = if args.suites.is_empty() && !args.gpu {
+                list_tests(&test_bin, &suite.dir).unwrap_or_else(|e| {
+                    note!("could not list the suite's tests ({e:#}); platform-bound tests stay ignored");
+                    TestList::default()
+                })
+            } else {
+                // `--suite` selects by name from the list: without it there is
+                // nothing to select, so it fails the run.
+                let tests = list_tests(&test_bin, &suite.dir).context("listing the tests to pick --suite from")?;
+                check_suites(&tests, &args.suites)?;
+                tests
+            };
+            stage.done();
+            Ok((test_bin, tests))
         };
-        (test_bin, tests)
+        build().map_err(|e| failed_round(&report, started, e))?
     } else {
         (PathBuf::new(), TestList::default())
     };
+    for job in &jobs {
+        let Job::Run { platform, launches, .. } = job else { continue };
+        for size in launches.iter().flat_map(|l| &l.sizes) {
+            let on = if args.gpu { gpu::platform(size) } else { platform.as_str() };
+            column_planned(&report, size.column, &tests, on, &args);
+        }
+    }
 
     let outcome = (|| -> Result<Vec<RunResult>> {
-        if runs_anything {
+        if runs_anything && !args.before.is_empty() {
+            let stage = report.stage(TestStage::Before, None, None);
             for i in 0..args.workers {
-                run_hooks("--before", &args.before, &dir, &hook_env(i))?;
+                run_hooks(&report, "--before", &args.before, &dir, &hook_env(i))?;
             }
+            stage.done();
         }
         let shared = JobCtx {
             args: &args,
@@ -1059,6 +1222,7 @@ pub fn run(mut args: Args) -> Result<()> {
             suite: &suite,
             test_bin: &test_bin,
             tests: &tests,
+            report: &report,
         };
         if args.gpu {
             let Job::Run { launches, .. } = &jobs[0] else { unreachable!() };
@@ -1072,14 +1236,21 @@ pub fn run(mut args: Args) -> Result<()> {
         Ok(results)
     })();
     // Teardown runs whatever happened above.
-    let after = if runs_anything {
+    let after = if runs_anything && !args.after.is_empty() {
+        let stage = report.stage(TestStage::After, None, None);
         // Every worker's teardown runs, whichever fails.
-        (0..args.workers).map(|i| run_hooks("--after", &args.after, &dir, &hook_env(i))).fold(Ok(()), Result::and)
+        let after = (0..args.workers)
+            .map(|i| run_hooks(&report, "--after", &args.after, &dir, &hook_env(i)))
+            .fold(Ok(()), Result::and);
+        if after.is_ok() {
+            stage.done();
+        }
+        after
     } else {
         Ok(())
     };
 
-    let results = outcome?;
+    let results = outcome.map_err(|e| failed_round(&report, started, e))?;
     if let Some(path) = &args.junit {
         match std::fs::write(path, junit(&results)) {
             Ok(()) => note!("JUnit report: {}", path.display()),
@@ -1088,16 +1259,23 @@ pub fn run(mut args: Args) -> Result<()> {
     }
     let traces = trace_report(&results);
     if !traces.is_empty() {
-        eprintln!("{traces}");
+        report.line(traces);
     }
     let (summary, mut code) = summarize(&results);
-    eprintln!("\n{summary}");
+    report.line(format!("\n{summary}"));
     if let Err(e) = after {
         note!("{e:#}");
         if code == 0 {
             code = 1;
         }
     }
+    report.emit(TestEvent::RunFinished {
+        round: report.round(),
+        code,
+        ms: started.elapsed().as_millis() as u64,
+        error: None,
+    });
+    report.finish(code);
     if code == 0 {
         Ok(())
     } else {
@@ -1122,6 +1300,7 @@ struct JobCtx<'a> {
     suite: &'a SuiteTarget,
     test_bin: &'a Path,
     tests: &'a TestList,
+    report: &'a Report,
 }
 
 /// `--workers` runs N browser pages of one web app: refuse what it can't
@@ -1150,15 +1329,23 @@ fn check_workers(args: &Args, jobs: &[Job]) -> Result<()> {
 /// parallel run) instead of the terminal.
 fn run_job(cx: &JobCtx, job: &Job, port: u16, index: usize, suite_log: Option<&Path>) -> Vec<RunResult> {
     let mut results = Vec::new();
+    let report = cx.report;
     let (platform, launches, create, device) = match job {
-        Job::Skip { label, why } => return vec![RunResult::new(label.clone(), Outcome::Skipped(why.clone()))],
+        Job::Skip { label, why, column, .. } => {
+            let result = RunResult::new(label.clone(), Outcome::Skipped(why.clone())).at(*column);
+            report.column_finished(&result);
+            return vec![result];
+        }
         Job::Run { platform, launches, create, device } => (platform.as_str(), launches.clone(), create, device.clone()),
     };
     // A device the plan said to make: made now, and the launches pointed
     // at it.
     let (launches, device) = match create {
         None => (launches, device),
-        Some(c) => match provision::create(c) {
+        Some(c) => match {
+            let stage = report.stage(TestStage::CreateDevice, Some(platform), None);
+            provision::create(c).inspect(|_| stage.done())
+        } {
             Ok(id) => {
                 let mut launches = launches;
                 for launch in &mut launches {
@@ -1178,7 +1365,11 @@ fn run_job(cx: &JobCtx, job: &Job, port: u16, index: usize, suite_log: Option<&P
                 return launches
                     .iter()
                     .flat_map(|l| &l.sizes)
-                    .map(|size| RunResult::new(size.label.clone(), Outcome::Error(format!("{e:#}"))))
+                    .map(|size| {
+                        let result = RunResult::new(size.label.clone(), Outcome::Error(format!("{e:#}"))).at(size.column);
+                        report.column_finished(&result);
+                        result
+                    })
                     .collect();
             }
         },
@@ -1201,19 +1392,22 @@ fn run_job(cx: &JobCtx, job: &Job, port: u16, index: usize, suite_log: Option<&P
             tests: cx.tests,
             index: index + n,
             suite_log,
+            report,
         };
         let before = results.len();
         if let Err(e) = run_launch(&ctx, launch, &mut results, &mut builds) {
             note!("{e:#}");
             // Every size this launch didn't reach is reported, not dropped.
             for size in &launch.sizes[results.len() - before..] {
-                results.push(RunResult::new(size.label.clone(), Outcome::Error(format!("{e:#}"))));
+                let result = RunResult::new(size.label.clone(), Outcome::Error(format!("{e:#}"))).at(size.column);
+                report.column_finished(&result);
+                results.push(result);
             }
         }
     }
     if let Some(device) = &device {
         if !cx.args.keep_devices && !was_running && device.running() {
-            device.stop();
+            device.stop(report);
         }
     }
     results
@@ -1296,7 +1490,7 @@ enum Job {
         /// and web platforms.
         device: Option<provision::Device>,
     },
-    Skip { label: String, why: String },
+    Skip { label: String, why: String, platform: String, class: Option<String>, column: u32 },
 }
 
 /// Group web sizes at the first web row so they share a build and worker pool.
@@ -1326,7 +1520,15 @@ fn merge_web(jobs: Vec<Job>) -> Vec<Job> {
 fn job_for_row(args: &Args, row: &matrix::Row) -> Result<Job> {
     let target = match &row.plan {
         Ok(t) => t,
-        Err(why) => return Ok(Job::Skip { label: row.label(), why: why.clone() }),
+        Err(why) => {
+            return Ok(Job::Skip {
+                label: row.label(),
+                why: why.clone(),
+                platform: row.platform.clone(),
+                class: Some(row.class.clone()),
+                column: 0,
+            })
+        }
     };
     let mut one = args.clone();
     one.viewport = target.viewport.map(|(w, h)| format!("{w}x{h}")).into_iter().collect();
@@ -1380,6 +1582,7 @@ struct LaunchCtx<'a> {
     index: usize,
     /// Where the suites' output goes, when not the terminal (`--jobs`).
     suite_log: Option<&'a Path>,
+    report: &'a Report,
 }
 
 /// Launch the app (unless attaching), then run the suite at each of the
@@ -1404,6 +1607,7 @@ fn run_launch(
         tests,
         index,
         suite_log,
+        report,
     } = *ctx;
     let apps_dirs = registry_dirs()?;
     // Registrations already live before the launch belong to another run
@@ -1420,6 +1624,12 @@ fn run_launch(
         Some(log) => format!("{what} — the dev session's output is in {}", log.display()),
         None => what.to_string(),
     };
+    // With `--workers` this app is worker 0 of several; else the platform's
+    // app is the one worker.
+    let pooled = platform == "web" && !args.attach && !worker_ports.is_empty();
+    let name = if pooled { workers::worker_name(platform, 0) } else { platform.to_string() };
+    let worker = report.worker_scope(name);
+    let mut building = (!args.attach).then(|| report.stage(TestStage::BuildApp, Some(platform), dev_log.as_deref()));
     if !args.attach {
         // Launch the app by spawning a `dev` session of THIS binary. Robot is on
         // by default, so the app dials the relay; killing the child tears it down.
@@ -1471,6 +1681,9 @@ fn run_launch(
         let launched = Launched { platform, child: kill.0.last_mut(), log: dev_log.as_deref() };
         wait_for_session_web_server(port, Duration::from_secs(600), launched)
             .with_context(|| see_log("the app's page was never served"))?;
+        if let Some(stage) = building.take() {
+            stage.done();
+        }
         control = Some(serve_browser_control(Arc::downgrade(&browser))?);
     }
     // A phone or tablet row's screen, which the runner turns where the app
@@ -1483,6 +1696,9 @@ fn run_launch(
         note!("waiting for the {platform} build…");
         let launched = Launched { platform, child: kill.0.last_mut(), log: dev_log.as_deref() };
         wait_for_initial_build(events, launched).with_context(|| see_log("the app did not build"))?;
+        if let Some(stage) = building.take() {
+            stage.done();
+        }
     }
     let device_screen: Option<Arc<rotation::DeviceScreen>> = match launch.target_device.as_deref() {
         Some(device) if !args.attach => rotation::DeviceScreen::new(platform, device).map(Arc::new),
@@ -1494,28 +1710,47 @@ fn run_launch(
     if web && !worker_ports.is_empty() {
         // The run's one Chromium: every worker's page is a context in it.
         let chromium = browser::ChromiumShare::new(&session_state_dir(dir, isolated));
-        let pool = start_workers(dir, isolated, port, addr, user_env, env_template, worker_ports, browser.clone())?;
-        let mut pool = pool;
+        let others: Vec<_> = (1..=worker_ports.len())
+            .map(|i| report.worker_scope(workers::worker_name(platform, i)))
+            .collect();
+        let stage = report.stage(TestStage::StartWorkers, Some(platform), None);
+        let mut pool = start_workers(dir, isolated, port, addr, user_env, env_template, worker_ports, browser.clone())?;
+        stage.done();
         let here = app_platform(addr).unwrap_or_else(|| platform.to_string());
         let (planned, elsewhere) = planned_tests(tests, &here, args.filter.as_deref(), &args.suites);
         for (name, on) in &elsewhere {
             note!("not on {here}: {name} (runs on {})", on.join(", "));
         }
-        if planned.is_empty() {
+        if here != platform {
             for size in &launch.sizes {
-                results.push(RunResult::new(size.label.clone(), Outcome::Skipped(nothing_to_run(args, &here))));
+                column_planned(report, size.column, tests, &here, args);
             }
-        } else {
-            results.extend(workers::run_matrix(
-                &mut pool, &launch.sizes, &vec![&planned; launch.sizes.len()], test_bin, &suite.dir,
-                &index.to_string(), suite_log, |w, size| workers::prepare(w, &chromium, size),
-            ));
         }
+        let ran = if planned.is_empty() {
+            launch
+                .sizes
+                .iter()
+                .map(|size| {
+                    RunResult::new(size.label.clone(), Outcome::Skipped(nothing_to_run(args, &here))).at(size.column)
+                })
+                .collect()
+        } else {
+            workers::run_matrix(
+                report, platform, &mut pool, &launch.sizes, &vec![&planned; launch.sizes.len()], test_bin,
+                &suite.dir, &index.to_string(), suite_log, |w, size| workers::prepare(w, &chromium, size),
+            )
+        };
+        for result in &ran {
+            report.column_finished(result);
+        }
+        results.extend(ran);
         // Workers 1… first (their servers and browsers), then this
         // launch's own browser and dev session.
         drop(pool);
         browser.lock().unwrap().take();
+        drop(others);
         drop(kill);
+        drop(worker);
         return Ok(());
     }
 
@@ -1525,6 +1760,7 @@ fn run_launch(
         let test_log = std::env::temp_dir().join(format!("idealyst-test-log-{}-{index}-{n}.txt", std::process::id()));
         let _ = std::fs::remove_file(&test_log);
         let trace = trace_dir(&size.label);
+        report.worker(worker.name(), WorkerState::Preparing, Some(size.column));
         let ran = (|| -> Result<Outcome> {
             if let (true, Some(e)) = (web, &size.emulation) {
                 let mut slot = browser.lock().unwrap();
@@ -1575,6 +1811,10 @@ fn run_launch(
                     note!("the app's bridge did not take the runner's control socket ({e:#}); set_viewport and set_orientation reach only what the app can do itself");
                 }
             }
+            if here != platform {
+                column_planned(report, size.column, tests, &here, args);
+            }
+            report.worker(worker.name(), WorkerState::Ready, Some(size.column));
             let selection = select_tests(tests, &here, args.filter.as_deref(), &args.suites);
             for (name, on) in &selection.elsewhere {
                 note!("not on {here}: {name} (runs on {})", on.join(", "));
@@ -1589,15 +1829,38 @@ fn run_launch(
             if let Some(trace) = &trace {
                 suite_cmd.env(robot_test::trace::TRACE_ENV, trace);
             }
-            if let Some(log) = suite_log {
-                let file = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(log)
-                    .with_context(|| format!("opening {}", log.display()))?;
-                suite_cmd.stdout(file.try_clone()?).stderr(file);
+            let suite_log_file = suite_log
+                .map(|log| {
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(log)
+                        .with_context(|| format!("opening {}", log.display()))
+                })
+                .transpose()?;
+            let status = if report.capture() {
+                let cases = plan_cases(tests, &here, args.filter.as_deref(), &args.suites);
+                let mut to: Box<dyn std::io::Write> = match suite_log_file {
+                    Some(file) => Box::new(file),
+                    None => Box::new(std::io::stdout()),
+                };
+                suite_output::SuiteRun {
+                    report,
+                    column: size.column,
+                    worker: worker.name(),
+                    listed: (!tests.all.is_empty()).then(|| cases.iter().map(|c| c.id.clone()).collect()),
+                    skipped: cases.iter().filter(|c| c.skip.is_some()).map(|c| c.id.clone()).collect(),
+                    test_log: &test_log,
+                    results_file: &na_file,
+                }
+                .run(&mut suite_cmd, &mut to)
+            } else {
+                if let Some(file) = suite_log_file {
+                    suite_cmd.stdout(file.try_clone()?).stderr(file);
+                }
+                suite_cmd.status()
             }
-            let status = suite_cmd.status().with_context(|| format!("running {}", test_bin.display()))?;
+            .with_context(|| format!("running {}", test_bin.display()))?;
             Ok(if status.success() { Outcome::Passed } else { Outcome::Failed(status.code()) })
         })();
         let outcome = ran.unwrap_or_else(|e| {
@@ -1608,7 +1871,9 @@ fn run_launch(
         let _ = std::fs::remove_file(&na_file);
         let tests = read_test_log(&test_log);
         let _ = std::fs::remove_file(&test_log);
-        results.push(RunResult { label: size.label.clone(), outcome, tests, not_applicable, trace });
+        let result = RunResult { column: size.column, label: size.label.clone(), outcome, tests, not_applicable, trace };
+        report.column_finished(&result);
+        results.push(result);
     }
     browser.lock().unwrap().take();
     drop(kill); // tear down the dev session
@@ -1766,9 +2031,10 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
     // suite's), in the suite's package.
     let project = matrix::load(dir)?;
     let optimized = args.optimized.or(project.optimized);
-    let suite = SuiteTarget::resolve(args, &ProjectTest { test: None, ..project }, dir, "parity")?;
+    let report = Report::plain();
+    let suite = SuiteTarget::resolve(&report, args, &ProjectTest { test: None, ..project }, dir, "parity")?;
     suite.ensure_exists("write a `#[test]` using `robot_test::parity` there")?;
-    let test_bin = build_test_binary(&suite)?;
+    let test_bin = build_test_binary(&report, &suite)?;
 
     let viewport = match args.viewport.first() {
         Some(v) => parse_viewport(v)?,
@@ -2069,7 +2335,7 @@ fn dev_command(self_exe: &Path, o: &DevOpts) -> Command {
 /// error[E0308]: expected `Element`, found `Element`
 /// note: there are multiple different versions of crate `runtime_scene`
 /// ```
-fn build_test_binary(suite: &SuiteTarget) -> Result<PathBuf> {
+fn build_test_binary(report: &Report, suite: &SuiteTarget) -> Result<PathBuf> {
     let test_name = &suite.name;
     let what = match &suite.package {
         Some(p) => format!("the `{test_name}` test target of {p}"),
@@ -2081,11 +2347,15 @@ fn build_test_binary(suite: &SuiteTarget) -> Result<PathBuf> {
     if let Some(package) = &suite.package {
         cmd.args(["-p", package]);
     }
-    let out = cmd
-        .args(["--test", test_name, "--no-run", "--message-format=json"])
-        .stderr(Stdio::inherit())
-        .output()
-        .context("running `cargo test --no-run` (is cargo on PATH?)")?;
+    cmd.args(["--test", test_name, "--no-run", "--message-format=json"]);
+    let out = report.output(&mut cmd, "cargo").context("running `cargo test --no-run` (is cargo on PATH?)")?;
+    // The compiler's errors are in the JSON, not on stderr: whatever reads
+    // the run's events gets them as lines.
+    if report.capture() {
+        for error in report::compiler_errors(&String::from_utf8_lossy(&out.stdout)) {
+            error.lines().for_each(|line| report.child_line("cargo", line));
+        }
+    }
     anyhow::ensure!(out.status.success(), "building {what} failed (cargo's errors are above)");
     test_executable(&String::from_utf8_lossy(&out.stdout), test_name, &suite.dir.join("Cargo.toml")).ok_or_else(|| {
         anyhow::anyhow!(
@@ -2134,12 +2404,18 @@ impl SuiteTarget {
     /// `[package.metadata.idealyst.test]` `package` / `test`, else the app
     /// and `default_name`. Another package must be in the app's cargo
     /// workspace; its directory comes from `cargo metadata`.
-    fn resolve(args: &Args, project: &ProjectTest, app_dir: &Path, default_name: &str) -> Result<SuiteTarget> {
+    fn resolve(
+        report: &Report,
+        args: &Args,
+        project: &ProjectTest,
+        app_dir: &Path,
+        default_name: &str,
+    ) -> Result<SuiteTarget> {
         let name = args.test.clone().or_else(|| project.test.clone()).unwrap_or_else(|| default_name.to_string());
         let Some(package) = args.test_package.clone().or_else(|| project.package.clone()) else {
             return Ok(SuiteTarget { package: None, name, dir: app_dir.to_path_buf() });
         };
-        let dir = workspace_package_dir(app_dir, &package)?;
+        let dir = workspace_package_dir(report, app_dir, &package)?;
         Ok(SuiteTarget { package: Some(package), name, dir })
     }
 
@@ -2166,12 +2442,11 @@ impl SuiteTarget {
 
 /// The directory of workspace package `name`, as `cargo metadata` run in
 /// `app_dir` reports it.
-fn workspace_package_dir(app_dir: &Path, name: &str) -> Result<PathBuf> {
-    let out = Command::new("cargo")
-        .current_dir(app_dir)
-        .args(["metadata", "--format-version", "1", "--no-deps"])
-        .stderr(Stdio::inherit())
-        .output()
+fn workspace_package_dir(report: &Report, app_dir: &Path, name: &str) -> Result<PathBuf> {
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(app_dir).args(["metadata", "--format-version", "1", "--no-deps"]);
+    let out = report
+        .output(&mut cmd, "cargo")
         .context("running `cargo metadata` (is cargo on PATH?)")?;
     anyhow::ensure!(out.status.success(), "`cargo metadata` failed in {}", app_dir.display());
     let meta: serde_json::Value = serde_json::from_slice(&out.stdout).context("reading `cargo metadata`")?;
@@ -2925,6 +3200,46 @@ fn wait_for_web_server(port: u16, timeout: Duration) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Every test within the filter is planned, with why the ones that won't
+    /// run here won't; the plan's columns are numbered in result order.
+    #[test]
+    fn a_column_plans_what_runs_and_why_the_rest_does_not() {
+        let all = ["adds", "pays::idea_suites_smoke::robot_only_ios", "later", "swipes::robot_only_web"];
+        let tests = TestList {
+            all: all.iter().map(|n| n.to_string()).collect(),
+            ignored: all[1..].iter().map(|n| n.to_string()).collect(),
+        };
+        let cases = plan_cases(&tests, "web", None, &[]);
+        let seen: Vec<_> = cases.iter().map(|c| (c.name.as_str(), c.skip.clone())).collect();
+        assert_eq!(
+            seen,
+            [
+                ("adds", None),
+                ("pays", Some(CaseSkip::NotApplicable { reason: "runs on ios".into() })),
+                ("later", Some(CaseSkip::Ignored { reason: "#[ignore]".into() })),
+                ("swipes", None),
+            ]
+        );
+        assert_eq!(cases[1].id, all[1], "the id is the full name");
+        assert_eq!(cases[1].groups, ["smoke"]);
+        assert_eq!(plan_cases(&tests, "web", Some("add"), &[]).len(), 1);
+        assert_eq!(plan_cases(&tests, "web", None, &["smoke".into()]).len(), 1);
+
+        let args = Args::try_parse_from(["test", "--viewport", "390x844,390x844"]).unwrap();
+        let mut jobs = vec![
+            Job::Skip { label: "phone on ios".into(), why: "no Mac".into(), platform: "ios".into(), class: None, column: 9 },
+            Job::Run { platform: "web".into(), launches: plan_launches(&args, "web").unwrap(), create: None, device: None },
+        ];
+        let columns = number_columns(&mut jobs);
+        assert_eq!(columns.iter().map(|c| c.id).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(columns[0].skip.as_deref(), Some("no Mac"));
+        assert_eq!(columns[1].label, columns[2].label, "labels can repeat");
+        assert_eq!(columns[1].size.as_deref(), Some("390×844"));
+        assert_eq!(columns[1].engine.as_deref(), Some("chromium"));
+        let Job::Run { launches, .. } = &jobs[1] else { unreachable!() };
+        assert_eq!(launches[0].sizes.iter().map(|s| s.column).collect::<Vec<_>>(), [1, 2]);
+    }
+
     /// Phones and tablets start upright, whatever the device boots in;
     /// a desktop window and a web page keep the size the row gave them.
     #[test]
@@ -3384,13 +3699,13 @@ mod tests {
     fn the_suite_target_comes_from_flags_then_the_manifest_then_the_app() {
         let app = Path::new("/w/crates/app");
         let plain = project("[package]\nname = \"app\"\n");
-        let own = SuiteTarget::resolve(&args(&[]), &plain, app, "robot").unwrap();
+        let own = SuiteTarget::resolve(&Report::plain(), &args(&[]), &plain, app, "robot").unwrap();
         assert_eq!(own, SuiteTarget { package: None, name: "robot".into(), dir: app.to_path_buf() });
-        assert_eq!(SuiteTarget::resolve(&args(&["--test", "smoke"]), &plain, app, "robot").unwrap().name, "smoke");
+        assert_eq!(SuiteTarget::resolve(&Report::plain(), &args(&["--test", "smoke"]), &plain, app, "robot").unwrap().name, "smoke");
 
         let named = project("[package]\nname = \"app\"\n[package.metadata.idealyst.test]\ntest = \"main\"\n");
-        assert_eq!(SuiteTarget::resolve(&args(&[]), &named, app, "robot").unwrap().name, "main");
-        assert_eq!(SuiteTarget::resolve(&args(&["--test", "x"]), &named, app, "robot").unwrap().name, "x", "the flag wins");
+        assert_eq!(SuiteTarget::resolve(&Report::plain(), &args(&[]), &named, app, "robot").unwrap().name, "main");
+        assert_eq!(SuiteTarget::resolve(&Report::plain(), &args(&["--test", "x"]), &named, app, "robot").unwrap().name, "x", "the flag wins");
 
         let with_package = project(
             "[package]\nname = \"app\"\n[package.metadata.idealyst.test]\npackage = \"robot-e2e\"\ntest = \"main\"\n\
@@ -3573,7 +3888,7 @@ mod tests {
     #[test]
     fn parallel_runs_group_jobs_by_platform() {
         let run = |p: &str| Job::Run { platform: p.into(), launches: Vec::new(), create: None, device: None };
-        let skip = Job::Skip { label: "x".into(), why: "y".into() };
+        let skip = Job::Skip { label: "x".into(), why: "y".into(), platform: "ios".into(), class: None, column: 0 };
         let jobs = vec![run("ios"), run("android"), skip, run("ios"), run("macos")];
         assert_eq!(
             platform_groups(&jobs),
@@ -3657,6 +3972,7 @@ mod tests {
         let tests = read_test_log(&log);
         assert_eq!(tests.len(), 4);
         let run = RunResult {
+            column: 0,
             label: "phone on web (chromium:iphone-15)".into(),
             outcome: Outcome::Failed(Some(101)),
             tests,
@@ -3699,7 +4015,7 @@ mod tests {
             Job::Skip { .. } => panic!("runs"),
         }
         match job_for_row(&args(&[]), &row("ios", Err("no Mac".into()))).unwrap() {
-            Job::Skip { label, why } => assert_eq!((label.as_str(), why.as_str()), ("phone on ios (x)", "no Mac")),
+            Job::Skip { label, why, .. } => assert_eq!((label.as_str(), why.as_str()), ("phone on ios (x)", "no Mac")),
             Job::Run { .. } => panic!("skips"),
         }
     }
@@ -3709,9 +4025,9 @@ mod tests {
     fn hooks_get_the_env_and_a_failing_one_fails_the_run() {
         let dir = tempfile::tempdir().unwrap();
         let env = vec![("IDEALYST_TEST_PORT".to_string(), "4242".to_string())];
-        run_hooks("--before", &["echo $IDEALYST_TEST_PORT > port.txt".into()], dir.path(), &env).unwrap();
+        run_hooks(&Report::plain(), "--before", &["echo $IDEALYST_TEST_PORT > port.txt".into()], dir.path(), &env).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join("port.txt")).unwrap().trim(), "4242");
-        let err = run_hooks("--before", &["exit 3".into(), "touch never".into()], dir.path(), &env).unwrap_err();
+        let err = run_hooks(&Report::plain(), "--before", &["exit 3".into(), "touch never".into()], dir.path(), &env).unwrap_err();
         assert!(err.to_string().contains("exit 3"), "{err}");
         assert!(!dir.path().join("never").exists(), "hooks stop at the first failure");
     }

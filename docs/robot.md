@@ -1529,6 +1529,51 @@ child process inherits it; Android gets it through the manifest
 (`io.idealyst.env`), iOS through `simctl`, a remote Windows app through its
 launch environment, and a web page as a global the dev server injects.
 
+### The test run's events
+
+`idealyst test --events-file <path>` writes each step of the run to `<path>`
+as one JSON object per line, in the envelope `idealyst dev --events-file`
+uses (`v`, `seq`, `at_ms`, `type`). A step of the run has `"type": "test"`
+and says which in `event`; the lines the run prints are `log` and `output`
+objects in the same file. `--plan`, `--list-suites` and `--parity` write
+nothing to it.
+
+```json
+{"v":1,"seq":88,"at_ms":102031,"type":"test","event":"case_finished","column":1,
+ "case":"adds_an_item","worker":"web 1","outcome":"failed",
+ "message":"expected 1 row (tests/robot.rs:41)","ms":4100}
+```
+
+A **column** is one run of the suite (a platform, class or device, and
+size), one line of the summary. A **case** is one test in one column, named
+by its full libtest name. A **worker** is a copy of the app under
+`--workers` (`web 0`), else the platform's app (`ios`).
+
+| `event` | Says |
+|---|---|
+| `run_started` | the round (1), `runner`, the app's name, how many workers run at once, every column (with `skip` for one this machine can't run), and `log_file` |
+| `stage_started` / `stage_finished` | `build_tests`, `before`, `create_device`, `build_app`, `start_workers` or `after`, with the platform (`on`) and the stage's own `log` |
+| `column_planned` | a column's tests: `id`, `name` (without the markers `#[idea_test]` adds), `groups` (its suites), and `skip` when it is ignored or doesn't apply there. Sent again if the app reports another platform than planned. Not sent when the tests couldn't be listed |
+| `worker_changed` | a worker is `starting`, `preparing` for a column, `ready` or `stopped` |
+| `case_started` / `case_finished` | a test started (with its `log`) and ended: `passed`, `failed` (with its first panic as `message`), `error` (it never got a result), `ignored` or `not_applicable` |
+| `column_finished` | `passed`, `failed`, `error`, `skipped` or `stopped` |
+| `run_finished` | after `--after`: the exit code, and `error` when no column ran |
+
+The schema is part of `idealyst dev --events-schema`.
+
+With `--events-file` the run captures its children's output. Cargo's and the
+hooks' lines become `output` objects (`cargo`, `hook`; `app` for the
+`--gpu` app, `device` for stopping a simulator or emulator), and the
+terminal still shows them, on stderr. Cargo's compile errors are printed
+too. Each test's output goes to a file of its own in a log folder,
+`<temp dir>/idealyst-test-<pid>/` (readable by you alone), with every event
+in its `run.log`. A passing run deletes the folder; a failed one keeps it
+and prints `[test] logs: <folder>` last. A suite's stderr reaches the
+terminal on stdout, since the two are read as one stream.
+
+Without `--events-file` nothing is captured: every child writes to the
+terminal itself.
+
 ### MCP server
 
 Every verb is reachable: dedicated tools for the element verbs (`find_element`, `click`,

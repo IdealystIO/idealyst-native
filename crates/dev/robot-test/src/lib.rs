@@ -99,4 +99,4 @@ pub use serde_json::{json, Value};
 #[allow(deprecated)]
 pub use harness::{__acquire, __acquire_on, __robot_test_is_now_idea_test, Acquire, AppGuard};
 /// How `idealyst test` reads which platforms and suites a test declared.
-pub use harness::{platform_marker, platforms_of_test, suite_marker, suites_of_test};
+pub use harness::{display_name, platform_marker, platforms_of_test, suite_marker, suites_of_test};

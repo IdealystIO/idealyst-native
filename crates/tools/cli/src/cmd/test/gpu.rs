@@ -1,6 +1,7 @@
 //! One native wrapper build, one direct Robot bridge per active worker.
 use super::*;
 use build_ios::write_if_changed;
+use dev_events::test_run::TestStage;
 use std::fs;
 
 pub(super) fn sizes(
@@ -75,7 +76,8 @@ pub(super) fn sizes(
     Ok(sizes)
 }
 
-fn platform(size: &Size) -> &'static str {
+/// The platform a size's GPU worker reports.
+pub(super) fn platform(size: &Size) -> &'static str {
     if matches!(size.class.as_deref(), Some("phone" | "tablet"))
         || size.emulation.as_ref().is_some_and(|e| e.touch)
     {
@@ -85,7 +87,7 @@ fn platform(size: &Size) -> &'static str {
     }
 }
 
-fn build(dir: &Path) -> Result<PathBuf> {
+fn build(report: &Report, dir: &Path) -> Result<PathBuf> {
     let app = build_ios::parse_manifest(dir)?;
     let source = crate::framework_source::resolve(dir)?;
     let root = crate::framework_source::cli_target_root(&source, dir, None);
@@ -130,11 +132,10 @@ file-picker = {picker}
     )?;
     build_ios::seed_wrapper_lockfile(&wrapper, dir)?;
     note!("building {bin}…");
-    let status = Command::new("cargo")
-        .current_dir(&wrapper)
-        .args(["build", "--target-dir"])
-        .arg(&target)
-        .status()?;
+    let status = report.status(
+        Command::new("cargo").current_dir(&wrapper).args(["build", "--target-dir"]).arg(&target),
+        "cargo",
+    )?;
     anyhow::ensure!(status.success(), "building {bin} failed");
     build_ios::record_resolved_lock(&wrapper)?;
     Ok(target.join("debug").join(bin))
@@ -153,11 +154,21 @@ pub(super) fn run(cx: &JobCtx, sizes: &[Size], port: u16) -> Result<Vec<RunResul
             .0
         })
         .collect();
-    let bin = build(cx.dir)?;
+    let report = cx.report;
+    let bin = {
+        let stage = report.stage(TestStage::BuildApp, Some("gpu"), None);
+        let bin = build(report, cx.dir)?;
+        stage.done();
+        bin
+    };
     let mut pool: Vec<_> = (0..cx.args.workers)
         .map(|i| (i, Kill(Vec::new())))
         .collect();
+    let workers_alive: Vec<_> =
+        pool.iter().map(|(i, _)| report.worker_scope(workers::worker_name("gpu", *i))).collect();
     let mut results = workers::run_matrix(
+        report,
+        "gpu",
         &mut pool,
         sizes,
         &plans.iter().collect::<Vec<_>>(),
@@ -185,7 +196,7 @@ pub(super) fn run(cx: &JobCtx, sizes: &[Size], port: u16) -> Result<Vec<RunResul
                 .envs(runner.iter().cloned())
                 .env("IDEALYST_GPU_READY", &ready)
                 .env("IDEALYST_TEST_DRIVER", "1");
-            child.0.push(own_group(&mut cmd).spawn()?);
+            child.0.push(report.spawn(own_group(&mut cmd), "app")?);
             let started = Instant::now();
             let bridge = loop {
                 if let Some(status) = child.0[0].try_wait()? {
@@ -213,10 +224,13 @@ pub(super) fn run(cx: &JobCtx, sizes: &[Size], port: u16) -> Result<Vec<RunResul
             })
         },
     );
+    drop(pool);
+    drop(workers_alive);
     for ((result, plan), size) in results.iter_mut().zip(plans).zip(sizes) {
         if plan.is_empty() {
             result.outcome = Outcome::Skipped(format!("no matching tests for {}", platform(size)));
         }
+        report.column_finished(result);
     }
     Ok(results)
 }

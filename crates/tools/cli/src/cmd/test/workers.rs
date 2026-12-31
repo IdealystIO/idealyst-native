@@ -30,12 +30,14 @@
 //! one report.
 
 use super::browser::ChromiumShare;
+use super::report::{panic_message, Report};
 use super::{
     engines, kill_tree, own_group, read_not_applicable, read_test_log, serve_browser_control,
     suite_env, tell_relay_runner_control, wait_for_web_server, wait_until_ready, BrowserSlot,
     Outcome, RunResult, Size, TestStatus,
 };
 use anyhow::{Context, Result};
+use dev_events::test_run::{CaseOutcome, TestEvent, WorkerState};
 use serde::{Deserialize, Serialize};
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -447,8 +449,18 @@ pub(super) struct Endpoint {
     pub runner: Vec<(String, String)>,
 }
 
+/// The name events give worker `index` of a `--workers` pool.
+pub(super) fn worker_name(platform: &str, index: usize) -> String {
+    format!("{platform} {index}")
+}
+
+/// Run each column's planned tests, a process each, on the pool's workers
+/// (`workers[i]` is worker `i`). The caller reports each result's column as
+/// finished, once it has settled it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_matrix<W: Send>(
+    report: &Report,
+    platform: &str,
     workers: &mut [W],
     sizes: &[Size],
     plans: &[&Planned],
@@ -472,23 +484,57 @@ pub(super) fn run_matrix<W: Send>(
         .iter()
         .map(|size| super::trace_dir(&size.label))
         .collect();
-    let mut pool: Vec<_> = workers.iter_mut().map(|w| (w, None)).collect();
+    let mut pool: Vec<_> = workers
+        .iter_mut()
+        .enumerate()
+        .map(|(i, w)| (worker_name(platform, i), w, None))
+        .collect();
     let rows = run_queue(
         &mut pool,
         &counts,
-        |(worker, endpoint), row, test, changed| {
+        |(called, worker, endpoint), row, test, changed| {
             let size = &sizes[row];
-            if changed {
-                *endpoint = Some(prepare(worker, size).map_err(|e| format!("{e:#}")));
-            }
-            let w = endpoint.as_ref().expect("worker prepared").as_ref().map_err(Clone::clone)?;
             let (name, ignored) = &plans[row][test];
+            let finished = |outcome, ms| {
+                report.emit(TestEvent::CaseFinished {
+                    column: size.column,
+                    case: name.clone(),
+                    worker: called.clone(),
+                    outcome,
+                    ms,
+                })
+            };
+            if changed {
+                report.worker(called, WorkerState::Preparing, Some(size.column));
+                let prepared = prepare(worker, size).map_err(|e| format!("{e:#}"));
+                if prepared.is_ok() {
+                    report.worker(called, WorkerState::Ready, Some(size.column));
+                }
+                *endpoint = Some(prepared);
+            }
+            let w = match endpoint.as_ref().expect("worker prepared") {
+                Ok(w) => w,
+                Err(message) => {
+                    finished(CaseOutcome::Error { message: message.clone() }, 0);
+                    return Err(message.clone());
+                }
+            };
             let index = w.index;
             let na = scratch.join(format!("na-{row}-{test}.jsonl"));
             let _ = std::fs::remove_file(&na);
             let log = scratch.join(format!("log-w{index}-{}.txt", sanitize(name)));
-            let output = scratch.join(format!("out-w{index}-{}.txt", sanitize(name)));
+            // Captured output stays in the run's log folder.
+            let kept = report.case_log(size.column, name);
+            let output = kept
+                .clone()
+                .unwrap_or_else(|| scratch.join(format!("out-w{index}-{}.txt", sanitize(name))));
             let _ = std::fs::remove_file(&log);
+            report.emit(TestEvent::CaseStarted {
+                column: size.column,
+                case: name.clone(),
+                worker: called.clone(),
+                log: kept.as_ref().map(|p| p.display().to_string()),
+            });
             let started = Instant::now();
             let ran = (|| -> Result<std::process::ExitStatus> {
                 let file = std::fs::File::create(&output)?;
@@ -520,6 +566,16 @@ pub(super) fn run_matrix<W: Send>(
                 // could not start) — a failure, never a quiet pass.
                 .unwrap_or(TestStatus::Failed);
             let text = std::fs::read_to_string(&output).unwrap_or_default();
+            let ms = started.elapsed().as_millis() as u64;
+            let not_applicable = read_not_applicable(&na);
+            let outcome = match (&ran, status, not_applicable.first()) {
+                (Err(e), _, _) => CaseOutcome::Error { message: format!("could not run: {e:#}") },
+                (_, _, Some((_, reason))) => CaseOutcome::NotApplicable { reason: reason.clone() },
+                (_, TestStatus::Ok, None) => CaseOutcome::Passed,
+                (_, TestStatus::Failed, None) => CaseOutcome::Failed { message: panic_message(&text) },
+                (_, TestStatus::Ignored, None) => CaseOutcome::Ignored { reason: "ignored".into() },
+            };
+            finished(outcome, ms);
             let _guard = out_lock.lock().unwrap();
             let verdict = match (&ran, status) {
                 (Err(e), _) => format!("could not run: {e:#}"),
@@ -546,9 +602,11 @@ pub(super) fn run_matrix<W: Send>(
             if status != TestStatus::Ok {
                 let _ = out.write_all(text.as_bytes());
             }
-            let _ = std::fs::remove_file(&output);
+            if kept.is_none() {
+                let _ = std::fs::remove_file(&output);
+            }
             let _ = std::fs::remove_file(&log);
-            Ok((status, read_not_applicable(&na)))
+            Ok((status, not_applicable))
         },
     );
     let _ = std::fs::remove_dir_all(&scratch);
@@ -558,7 +616,7 @@ pub(super) fn run_matrix<W: Send>(
         .zip(traces)
         .zip(plans)
         .map(|(((size, row), trace), planned)| {
-            let mut result = RunResult::new(size.label.clone(), Outcome::Passed);
+            let mut result = RunResult::new(size.label.clone(), Outcome::Passed).at(size.column);
             result.trace = trace;
             for ((name, _), entry) in planned.iter().zip(row) {
                 match entry {
@@ -582,7 +640,7 @@ pub(super) fn run_matrix<W: Send>(
 }
 
 /// A test name as a file-name part.
-fn sanitize(name: &str) -> String {
+pub(super) fn sanitize(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect()
 }
 
@@ -606,6 +664,103 @@ mod tests {
             "a stale worker number is replaced, not doubled"
         );
         assert_eq!(for_worker(&[], 0), pairs(&[(WORKER_ENV, "0")]));
+    }
+
+    /// The pool reports a start and an end for every test, with why it failed
+    /// or didn't apply, and capturing changes no result.
+    #[cfg(unix)]
+    #[test]
+    fn every_test_of_the_pool_is_reported_and_capture_changes_no_result() {
+        use dev_events::{DevEvent, Queue, Reporter};
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("suite");
+        std::fs::write(
+            &binary,
+            r#"#!/bin/sh
+name="$2"
+while [ $# -gt 0 ]; do [ "$1" = --logfile ] && log="$2"; shift; done
+case "$name" in
+  fails) printf "thread 'fails' panicked at tests/robot.rs:41:5:\nexpected 1 row\n" >&2; echo "failed $name" > "$log" ;;
+  touch) echo '{"test":"touch","outcome":"na","reason":"needs touch input"}' >> "$IDEALYST_TEST_RESULTS"; echo "ok $name" > "$log" ;;
+  crashes) exit 139 ;;
+  *) echo "ok $name" > "$log" ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(robot_test::RESULTS_ENV, "IDEALYST_TEST_RESULTS", "the stub writes it by name");
+
+        let size = Size {
+            column: 3,
+            label: "stub".into(),
+            viewport: None,
+            device: None,
+            emulation: None,
+            class: None,
+            engine: engines::Engine::Chromium,
+        };
+        let planned: Planned = ["passes", "fails", "touch", "crashes"].iter().map(|n| (n.to_string(), false)).collect();
+        let run = |report: &Report, tag: &str| {
+            run_matrix(
+                report,
+                "web",
+                &mut [()],
+                std::slice::from_ref(&size),
+                &[&planned],
+                &binary,
+                root.path(),
+                tag,
+                Some(&root.path().join("suites.log")),
+                |_, _| {
+                    Ok(Endpoint {
+                        index: 0,
+                        port: 1,
+                        env: Vec::new(),
+                        bridge: "127.0.0.1:1".parse().unwrap(),
+                        runner: Vec::new(),
+                    })
+                },
+            )
+        };
+        let reporter = Reporter::new();
+        let queue = Queue::new();
+        reporter.add_sink(Arc::new(queue.clone()));
+        let report = Report::capturing(reporter, root.path()).unwrap();
+        let captured = run(&report, "captured");
+        assert_eq!(captured, run(&Report::plain(), "plain"), "capture changes no result");
+        assert_eq!(captured[0].column, 3);
+        assert_eq!(captured[0].outcome, Outcome::Failed(Some(101)));
+
+        let mut started = Vec::new();
+        let mut finished = Vec::new();
+        let mut logs = Vec::new();
+        for envelope in queue.drain() {
+            match envelope.event {
+                DevEvent::Test { event: TestEvent::CaseStarted { case, column: 3, log, .. } } => {
+                    logs.push(log.expect("a captured test has a log"));
+                    started.push(case);
+                }
+                DevEvent::Test { event: TestEvent::CaseFinished { case, column: 3, worker, outcome, .. } } => {
+                    assert_eq!(worker, "web 0");
+                    finished.push((case, outcome));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(started, ["passes", "fails", "touch", "crashes"]);
+        assert_eq!(
+            finished,
+            [
+                ("passes".to_string(), CaseOutcome::Passed),
+                ("fails".to_string(), CaseOutcome::Failed { message: Some("expected 1 row (tests/robot.rs:41)".into()) }),
+                ("touch".to_string(), CaseOutcome::NotApplicable { reason: "needs touch input".into() }),
+                ("crashes".to_string(), CaseOutcome::Failed { message: None }),
+            ]
+        );
+        assert!(std::fs::read_to_string(&logs[1]).unwrap().contains("expected 1 row"), "the test's own log");
     }
 
     #[test]

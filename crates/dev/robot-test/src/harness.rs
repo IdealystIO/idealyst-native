@@ -195,6 +195,22 @@ pub fn suites_of_test(name: &str) -> Vec<&str> {
         .unwrap_or_default()
 }
 
+/// What people call a test: its libtest name without the segments
+/// `#[idea_test]` adds for its suites (`idea_suites_…`) and platforms
+/// (`robot_only_…`). `pays::idea_suites_smoke::robot_only_ios` is `pays`.
+/// Only trailing segments are cut, so an author's own module of such a name
+/// stays.
+pub fn display_name(name: &str) -> &str {
+    let mut shown = name;
+    while let Some((head, last)) = shown.rsplit_once("::") {
+        if !last.starts_with(SUITES_PREFIX) && !last.starts_with("robot_only_") {
+            break;
+        }
+        shown = head;
+    }
+    shown
+}
+
 /// The deprecated `#[robot_test]` expands to a use of this, which is what
 /// puts the deprecation warning on the caller's attribute.
 #[doc(hidden)]
@@ -365,6 +381,17 @@ mod suite_tests {
         assert!(suites_of_test("plain").is_empty());
         // Only the test's own segment counts, not an author's module.
         assert!(suites_of_test("idea_suites_smoke::helper").is_empty());
+    }
+
+    #[test]
+    fn a_display_name_drops_the_suite_and_platform_segments() {
+        assert_eq!(display_name("pays"), "pays");
+        assert_eq!(display_name("pays::idea_suites_smoke"), "pays");
+        assert_eq!(display_name("pays::robot_only_ios"), "pays");
+        assert_eq!(display_name("pays::robot_only_ios_ignored"), "pays");
+        assert_eq!(display_name("pays::idea_suites_smoke::robot_only_ios"), "pays");
+        assert_eq!(display_name("flows::pays::idea_suites_smoke"), "flows::pays");
+        assert_eq!(display_name("idea_suites_smoke::helper"), "idea_suites_smoke::helper");
     }
 }
 

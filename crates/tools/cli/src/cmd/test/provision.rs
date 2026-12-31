@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use super::matrix::{self, Create};
+use super::report::Report;
 
 /// Make the device; returns what `idealyst dev` is then pointed at: the new
 /// simulator's UDID, or the AVD's name.
@@ -78,17 +79,17 @@ impl Device {
     }
 
     /// Stop it. Best-effort: a failure is printed, not fatal.
-    pub fn stop(&self) {
+    pub fn stop(&self, report: &Report) {
         match self {
             Device::Simulator(udid) => {
                 note!("shutting down simulator {udid} (this run booted it)");
-                let _ = Command::new("xcrun").args(["simctl", "shutdown", udid]).status();
+                let _ = report.status(Command::new("xcrun").args(["simctl", "shutdown", udid]), "device");
             }
             Device::Avd(name) => {
                 let Some(serial) = emulator_serial(name) else { return };
                 note!("shutting down emulator {name} ({serial}; this run booted it)");
                 if let Some(adb) = adb() {
-                    let _ = Command::new(adb).args(["-s", &serial, "emu", "kill"]).status();
+                    let _ = report.status(Command::new(adb).args(["-s", &serial, "emu", "kill"]), "device");
                 }
             }
         }
