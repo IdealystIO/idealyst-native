@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Review |
-| Version | 0.1.0 |
+| Status | Review (approved except section 5, D-8) |
+| Version | 0.1.1 |
 | Author | "Idealyst docs system" session, Opus 5.6 |
 | LumiTask | #4358 https://lumitask.app/lumi/idealyst/p/4358 |
 | Design | Pending design (section 5 holds the direction) |
@@ -368,13 +368,16 @@ runs the integration and e2e tests.
   D-3 described a lazy chunk per page *and* static HTML, and those don't work
   together: the server keeps a lazy component at its loading state
   (`renders_lazy_chunks` in `crates/backend/ssr/src/newcore.rs`), so a lazy
-  page would export with no text. By: author; Nicho to confirm with approval.
+  page would export with no text. By: author, confirmed by Nicho in D-8.
 - **D-6** Guides stay as checked-in files, generated from pages. Why:
   `mcp-catalog` can't depend on docs crates (they depend on it, through the
   framework), and it is published with its guides inside. By: author.
 - **D-7** `docs-build` reads pages with the lowering library, not the whole
   catalog. Why: it runs in every docs crate's build, and needs only the page's
   shape. By: author.
+- **D-8** The spec is approved, with the D-5 correction stated in the question.
+  Section 5 goes back to Nicho before any work package starts. By: Nicho,
+  choosing "Approve", 2026-12-31.
 - **Q-1** If page text makes `main.wasm` too large, should static export learn
   to render lazy pages, or should text be fetched per page? Owner: Nicho, with
   WP-3's numbers. Blocks: the SDKs after the pilots, no WP here.
@@ -394,3 +397,4 @@ runs the integration and e2e tests.
 ## Changelog
 
 - 0.1.0 2026-12-31: first draft.
+- 0.1.1 2026-12-31: Nicho's approval recorded (D-8).
