@@ -907,6 +907,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                         push_when_narrowed: d.push_when_narrowed,
                         back_leaves: d.back_leaves,
                         fold_own_link: d.fold_own_link,
+                        in_fragment: d.in_fragment,
                     }),
                     // The options live in the bundle, and so does the one
                     // reader of the header: the presenter (`WirePresented`).
@@ -1738,6 +1739,9 @@ fn remote_presentations(
             }
             if let Some(from) = BREAKPOINTS.get(w.from as usize) {
                 presentation = presentation.wide_from(*from);
+            }
+            if !w.in_fragment {
+                presentation = presentation.in_fragment(false);
             }
             (intern(&w.route), presentation)
         })

@@ -282,3 +282,67 @@ async fn a_default_detail_comes_in_beside_the_adopted_list() {
     assert!(now.is_same_node(Some(&list)), "the adopted list stays");
     assert_eq!((builds.0.get(), builds.1.get()), (1, 1));
 }
+
+/// T-42 (BR-41): a server never receives the fragment, so it renders the
+/// page alone. The browser at `/files#settings` adopts that page, and the
+/// adaptive screen comes in the first frame, over the same page node.
+#[wasm_bindgen_test]
+async fn an_adaptive_screen_in_the_fragment_opens_over_the_adopted_page() {
+    const LIST: Route<()> = Route::<()>::new("list", "/");
+    const FILES: Route<()> = Route::<()>::new("files", "/files");
+    const SETTINGS: Route<()> = Route::<()>::new("settings", "/settings");
+    fn app(builds: Rc<Cell<u32>>) -> Element {
+        let presenter = Presenter::new(|p| view().child(text().content("SETTINGS SURFACE")).child(p.outlet()).build());
+        StackNavigator::new(&LIST)
+            .screen(LIST, |_| Screen::new(view().child(text().content("ROOT PAGE")).build()))
+            .screen(FILES, move |_| {
+                builds.set(builds.get() + 1);
+                Screen::new(view().child(text().content("FILES PAGE")).build())
+            })
+            .screen(SETTINGS, |_| Screen::new(view().child(text().content("SETTINGS SCREEN")).build()))
+            // The headless window is narrow.
+            .present(SETTINGS, Presentation::adaptive(presenter).wide_from(Breakpoint::Xs))
+            .layout(|nav| view().child(nav.outlet).child(nav.presented).build())
+            .into_element()
+    }
+
+    web_scheduler();
+    let html = {
+        let builds = Rc::new(Cell::new(0));
+        backend_ssr::newcore::render_path_with("/files", |_| {}, move || app(builds.clone())).html
+    };
+    assert!(html.contains("FILES PAGE") && !html.contains("SETTINGS SCREEN"), "{html}");
+    let win = web_sys::window().unwrap();
+    win.history()
+        .unwrap()
+        .replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/files#settings"))
+        .unwrap();
+    // What a fresh document's boot seeds; the provider installs once per
+    // test page.
+    runtime_shared::primitives::navigator::set_initial_path(Some("/files".to_string()));
+    let doc = win.document().unwrap();
+    if let Some(existing) = doc.get_element_by_id("app") {
+        existing.remove();
+    }
+    let mount = doc.create_element("div").unwrap();
+    mount.set_id("app");
+    mount.set_inner_html(&html);
+    doc.body().unwrap().append_child(&mount).unwrap();
+    let page = showing(mount.clone().into(), "FILES PAGE").expect("the server drew the page");
+
+    let builds = Rc::new(Cell::new(0));
+    {
+        let builds = builds.clone();
+        backend_web::newcore::hydrate_in("#app", |_| {}, move || app(builds.clone()));
+    }
+    let body: web_sys::Node = doc.body().unwrap().into();
+    assert!(showing(body.clone(), "SETTINGS SCREEN").is_none(), "the first render is the page alone");
+    Sleep { ms: 100, state: None }.await;
+
+    assert!(showing(body.clone(), "SETTINGS SURFACE").is_some(), "{}", mount.inner_html());
+    assert!(showing(body.clone(), "SETTINGS SCREEN").is_some(), "{}", mount.inner_html());
+    let now = showing(body, "FILES PAGE").expect("the page is still beneath");
+    assert!(now.is_same_node(Some(&page)), "the adopted page stayed");
+    assert_eq!(builds.get(), 1);
+    win.history().unwrap().replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/")).unwrap();
+}

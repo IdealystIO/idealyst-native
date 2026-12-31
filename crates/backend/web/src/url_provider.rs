@@ -7,7 +7,7 @@
 //! `NavigatorControl::enable_url_sync()`.
 //!
 //! Also seeds `runtime_shared`'s initial-path slot from
-//! `window.location.pathname` so the navigator handlers' cold-start
+//! `window.location`'s path and query so the navigator handlers' cold-start
 //! deep-link resolution (the same path SSR and native deep links use)
 //! mounts the URL's screen instead of the configured initial. The root
 //! navigator clears the slot once its subtree has mounted.
@@ -86,7 +86,8 @@ pub fn install_url_provider() {
     POPSTATE_LISTENER.with(|slot| *slot.borrow_mut() = Some(listener));
 
     // Cold-start deep-link seed for the navigators' initial resolution.
-    nav::set_initial_path(Some(pathname()));
+    let search = window.location().search().unwrap_or_default();
+    nav::set_initial_path(Some(pathname() + &search));
     // The page address is this target's launch link: record it for
     // `deep_link::initial_link()` (the slot above is already seeded from
     // the path, so record only — `inbound_link::launch` would re-seed it).

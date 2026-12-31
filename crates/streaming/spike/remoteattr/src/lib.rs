@@ -428,7 +428,8 @@ fn presented_stack(with_default: bool) -> Element {
             ..StackHeaderState::default()
         })
         .present(DETAIL, Presentation::adaptive(presenter.clone()))
-        .present(NOTE, Presentation::adaptive(presenter))
+        // A note keeps its own path in the address.
+        .present(NOTE, Presentation::adaptive(presenter).in_fragment(false))
         .layout(move || {
             let nav = runtime_world::inject::<StackNav>().expect("StackNav in the layout");
             let presented = (nav.presented)();
@@ -451,7 +452,9 @@ fn presented_stack(with_default: bool) -> Element {
         })
         .on_handle(move |h| handle.fill(h));
     if with_default {
-        stack = stack.default_detail(DefaultDetail::new(DETAIL, ItemId(1)));
+        // The list here is a page, so the address names the default only
+        // because it is asked to.
+        stack = stack.default_detail(DefaultDetail::new(DETAIL, ItemId(1)).in_fragment(true));
     }
     stack.build()
 }

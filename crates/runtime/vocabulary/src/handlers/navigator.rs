@@ -249,6 +249,54 @@ pub fn register_navigator<H: NavCaps + 'static>(registry: &mut Registry<H>) {
 }
 
 // ===========================================================================
+// Where a navigator sits, for its address
+// ===========================================================================
+
+/// Where a navigator sits, for the address its screens are written in
+/// ([`super::nav_address`]). Every screen provides its own to the navigators
+/// inside it.
+#[derive(Clone, Default)]
+struct NavPlace {
+    /// This navigator's id and the enclosing ones', outermost first.
+    tree: Rc<Vec<u64>>,
+    /// Inside an adaptive screen: everything here is in the fragment.
+    inside: bool,
+    /// An enclosing navigator opened the address's fragment, so the ones
+    /// beneath it read the page.
+    taken: bool,
+    /// The full paths here begin with a route parameter.
+    param_rooted: bool,
+    /// The window's breakpoint is in use around here, so a stack mounting
+    /// now needn't wait for a first frame.
+    width_known: bool,
+}
+
+impl NavPlace {
+    /// The place of the navigator mounting now.
+    fn enter() -> Self {
+        runtime_tls::thread_local! {
+            static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+        }
+        let id = NEXT.with(|n| {
+            let id = n.get();
+            n.set(id + 1);
+            id
+        });
+        let mut place = runtime_world::inject::<NavPlace>().unwrap_or_default();
+        let mut tree = (*place.tree).clone();
+        tree.push(id);
+        place.tree = Rc::new(tree);
+        place
+    }
+
+    /// Whether `pattern`, a screen of a navigator at `base`, makes a full
+    /// path that begins with a parameter.
+    fn begins_with_param(&self, base: &str, pattern: &str) -> bool {
+        self.param_rooted || (base.is_empty() && pattern.trim_start_matches('/').starts_with([':', '*']))
+    }
+}
+
+// ===========================================================================
 // Outlet capture
 // ===========================================================================
 
@@ -625,6 +673,7 @@ fn realize_screen<H: NavCaps + 'static>(
     overlay: Option<&Rc<StyleRules>>,
     frame: Option<runtime_world::ContextFrame>,
     extend: Option<&dyn Fn(crate::prims::ScreenNav) -> crate::prims::ScreenNav>,
+    place: NavPlace,
 ) -> LiveScreen<H::Node> {
     let entry = screens
         .get(name)
@@ -666,6 +715,7 @@ fn realize_screen<H: NavCaps + 'static>(
             Some(extend) => extend(nav),
             None => nav,
         });
+        provide(place);
         // The ambient route-link seam: a `link(route = …)` mounted in
         // THIS screen's subtree resolves to THIS navigator's dispatch —
         // push-vs-select decided by the navigator kind. Owned by the screen so a
@@ -913,6 +963,31 @@ pub mod url_sync {
         /// must tolerate a foreign node type. Scroll is not the service's:
         /// the navigators restore it themselves (module docs, "Scroll").
         pub outlet: Rc<dyn Any>,
+        /// This navigator's id and the enclosing ones', outermost first:
+        /// which navigators sit inside which.
+        pub tree: Rc<Vec<u64>>,
+        /// This navigator sits inside an adaptive screen, so all its
+        /// screens are in the fragment (`nav_address`).
+        pub inside: bool,
+        /// Whether a full path is an adaptive screen this navigator writes
+        /// in the fragment, over the page. Its root screen never is, which
+        /// the caller knows from the stack's history.
+        pub in_fragment: Rc<dyn Fn(&str) -> bool>,
+        /// The default detail, on a stack that writes it in the address.
+        /// `None` from the reader once the navigator is gone.
+        pub default_detail: Option<Rc<dyn Fn() -> Option<DefaultAddress>>>,
+    }
+
+    /// A stack's default detail as its address has it.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct DefaultAddress {
+        /// The default's full path.
+        pub path: String,
+        /// The full path of its list.
+        pub list: String,
+        /// The window is wide for it, so going to `path` shows the default
+        /// rather than pushing an entry.
+        pub wide: bool,
     }
 
     /// The service a URL-bearing host installs. All methods run on the
@@ -948,6 +1023,13 @@ pub mod url_sync {
         fn current_url(&self) -> Option<String> {
             None
         }
+        /// The fragment of the platform's live URL, as written and without
+        /// `#`. Read with [`current_url`](Self::current_url), which leaves
+        /// it off: it may name an adaptive screen open over the page
+        /// (`nav_address`). Default `None`.
+        fn current_fragment(&self) -> Option<String> {
+            None
+        }
         /// Runs at DISPATCH time with the base-composed command, before
         /// it is staged — the outlet still shows the outgoing screen, so
         /// scroll snapshots see it.
@@ -978,6 +1060,25 @@ pub mod url_sync {
         /// Default: no-op (no URL surface).
         #[allow(unused_variables)]
         fn show_fragment(&self, fragment: &str) {}
+        /// A stack's default detail began to show (`names_default`, with its
+        /// path), or was hidden leaving the bare list (with the list's).
+        /// Neither is a navigation: a host with an address bar rewrites the
+        /// current entry. Asked again with what it already shows, it has
+        /// nothing to do.
+        ///
+        /// Default: no-op.
+        #[allow(unused_variables)]
+        fn default_address(&self, id: u64, path: &str, query: &QueryParams, names_default: bool) {}
+        /// A navigator put the adaptive screens `fragment` names over its
+        /// page: `screens` are their full paths with query, bottom first,
+        /// and `fragment` is as written, without `#`. `record_only`: the
+        /// platform's history has the entry already (its walk mounted the
+        /// navigator). Otherwise this is the first time the address opens,
+        /// and it needs an entry over the page's.
+        ///
+        /// Default: no-op.
+        #[allow(unused_variables)]
+        fn opened(&self, id: u64, screens: &[String], fragment: &str, record_only: bool) {}
         /// Which way the platform walked its history, asked by a navigator
         /// right after [`before_command`] reported the dispatch as the
         /// service's echo. The navigator uses it to find the history entry
@@ -1014,6 +1115,22 @@ pub mod url_sync {
     /// [`UrlSyncService::before_command`] and append it to the URL the
     /// command writes, so the address bar keeps `path#name`.
     pub use super::super::nav_anchor::staging_fragment;
+
+    runtime_tls::thread_local! {
+        static COVERED_STAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Whether the `Replace` being dispatched is a push that takes over the
+    /// entry of the screen it covers (`DefaultDetail::back_leaves`): that
+    /// screen stays in the stack, so it is still the page an adaptive screen
+    /// is written over.
+    pub fn covered_screen_stays() -> bool {
+        COVERED_STAYS.with(|c| c.get())
+    }
+
+    pub(super) fn set_covered_screen_stays(stays: bool) {
+        COVERED_STAYS.with(|c| c.set(stays));
+    }
 
     runtime_tls::thread_local! {
         static SERVICE: RefCell<Option<Rc<dyn UrlSyncService>>> =
@@ -1088,13 +1205,26 @@ pub mod inbound {
         pub(super) active_path: Signal<String>,
         pub(super) active_query: Signal<QueryParams>,
         pub(super) dispatch: Rc<dyn Fn(NavCommand, Option<Rc<str>>)>,
+        /// See `NavSyncRegistration::tree`.
+        pub(super) tree: Rc<Vec<u64>>,
+        pub(super) inside: bool,
+        /// See `NavSyncRegistration::in_fragment`.
+        pub(super) in_fragment: Rc<dyn Fn(&str) -> bool>,
+        /// The front screen as the address has it, and whether it is in the
+        /// fragment.
+        pub(super) front: Rc<dyn Fn() -> Option<(String, QueryParams, bool)>>,
+        /// The screen beneath the ones in the fragment.
+        pub(super) page: Rc<dyn Fn() -> Option<(String, QueryParams)>>,
+        /// Put an adaptive screen over the page, with the presented parents
+        /// between. `None` for a swap, which has no surfaces.
+        pub(super) open_over: Option<Rc<dyn Fn(NavCommand, Option<Rc<str>>)>>,
     }
 
     runtime_tls::thread_local! {
         static LIVE: RefCell<Vec<(u64, Rc<LiveNav>)>> = const { RefCell::new(Vec::new()) };
         static NEXT_ID: Cell<u64> = const { Cell::new(0) };
         static LINK_PATH: RefCell<Option<Rc<str>>> = const { RefCell::new(None) };
-        static LAUNCH: RefCell<LaunchHold> = const { RefCell::new(LaunchHold { held: None, reached: false }) };
+        static LAUNCH: RefCell<LaunchHold> = const { RefCell::new(LaunchHold { held: None, reached: false, fragment: None }) };
     }
 
     /// The cold-start link's path past the root's mount, on a host with
@@ -1106,11 +1236,19 @@ pub mod inbound {
         /// A navigator resolved the end of the launch slot's path during
         /// the current initial mount.
         reached: bool,
+        /// The launch address's fragment, when a navigator opened it: the
+        /// navigators inside its screen read it.
+        fragment: Option<Rc<str>>,
     }
 
     /// A navigator resolved the launch slot's path to its end (the leaf).
     pub(super) fn note_launch_reached() {
         LAUNCH.with(|l| l.borrow_mut().reached = true);
+    }
+
+    /// A navigator opened the launch address's `fragment`.
+    pub(super) fn note_launch_fragment(fragment: &str) {
+        LAUNCH.with(|l| l.borrow_mut().fragment = Some(Rc::from(fragment)));
     }
 
     /// The root's initial mount is up and `launch` is the launch slot it
@@ -1126,7 +1264,11 @@ pub mod inbound {
         let native = url_sync::service().is_none();
         LAUNCH.with(|l| {
             let mut l = l.borrow_mut();
-            l.held = (native && !l.reached).then(|| Rc::from(launch));
+            let fragment = l.fragment.take();
+            l.held = (native && (!l.reached || fragment.is_some())).then(|| match fragment {
+                Some(fragment) => Rc::from(format!("{launch}#{fragment}")),
+                None => Rc::from(launch),
+            });
             l.reached = false;
         });
     }
@@ -1184,56 +1326,133 @@ pub mod inbound {
         LINK_PATH.with(|l| l.borrow().as_deref().map(str::to_string))
     }
 
-    /// Move the live navigators to `full` (`/path?query`). Returns whether
-    /// the link landed: some navigator moved, or the screen at the end of
-    /// the path is already showing. Commands are STAGED — they commit on
-    /// the world's next flush, so a caller outside a framework-wrapped
-    /// handler must flush afterwards (the hosts' link entry points do).
+    /// Move the live navigators to `full` (`/path?query#fragment`). Returns
+    /// whether the link landed: some navigator moved, or the screen it names
+    /// is already showing. Commands are STAGED — they commit on the world's
+    /// next flush, so a caller outside a framework-wrapped handler must flush
+    /// afterwards (the hosts' link entry points do).
     ///
     /// Routes match by PREFIX, exactly as at cold start: an index route
     /// (`/`) matches every path and leaves the rest for a nested
     /// navigator. A path no screen consumes therefore resolves the way the
     /// same URL would at launch — usually to the index — and reports
     /// `false` only when that is where the app already is.
+    ///
+    /// A fragment that names an adaptive route opens that screen over the
+    /// page (`nav_address`); any other is an in-page anchor.
     pub fn open_path(full: &str) -> bool {
-        // The fragment never routes: it names an anchor on the screen the
+        use super::super::{nav_address, nav_anchor};
+        let address = nav_address::split(full);
+        if let Some((opener, screen)) = address.fragment.and_then(claimant) {
+            return open_over(address.page, &screen, address.fragment.unwrap_or_default(), &opener);
+        }
+        // Not an adaptive screen's: it names an anchor on the screen the
         // rest opens (`nav_anchor`). A navigator that moves carries it to
         // its commit; when none moves, the screen is already showing and
         // the anchor is revealed in place.
-        let (full, anchor) = super::super::nav_anchor::split_fragment(full);
-        if split_query(full).0.is_empty() {
+        let (path, anchor) = nav_anchor::split_fragment(full);
+        if split_query(path).0.is_empty() {
             // `#team` alone: this page, whatever it is.
             if let Some(name) = anchor {
-                super::super::nav_anchor::reveal_in_place(name);
+                nav_anchor::reveal_in_place(name);
                 return true;
             }
         }
         let moved = Cell::new(false);
-        let landed = super::super::nav_anchor::with_anchor(anchor.clone(), || route_live(full, &moved));
+        // The whole link, fragment and all: a navigator that mounts inside
+        // the commit may be the one the fragment is for.
+        let link: Rc<str> = Rc::from(full);
+        let landed = nav_anchor::with_anchor(anchor.clone(), || route_live(path, &link, &moved, |_| true));
         if let Some(name) = anchor {
             if landed && !moved.get() {
-                super::super::nav_anchor::reveal_in_place(name);
+                nav_anchor::reveal_in_place(name);
             }
         }
         landed
     }
 
-    /// [`open_path`]'s routing over the live navigators; sets `moved` when
-    /// it staged a command.
-    fn route_live(full: &str, moved: &Cell<bool>) -> bool {
+    /// The live navigators, parents before children. Stable, so equal depths
+    /// keep mount order.
+    fn live() -> Vec<Rc<LiveNav>> {
+        let mut navs: Vec<Rc<LiveNav>> = LIVE.with(|l| l.borrow().iter().map(|(_, n)| n.clone()).collect());
+        navs.sort_by_key(|n| (n.tree.len(), n.base.split('/').filter(|s| !s.is_empty()).count()));
+        navs
+    }
+
+    /// The navigator that opens `fragment` over the page: from the root
+    /// down, the first with an adaptive route for it.
+    fn claimant(fragment: &str) -> Option<(Rc<LiveNav>, super::super::nav_address::FragmentScreen<'_>)> {
+        let screen = super::super::nav_address::screen_of(fragment)?;
+        let path = split_query(&screen.screen).0.to_string();
+        let opener = live()
+            .into_iter()
+            .find(|n| !n.inside && n.open_over.is_some() && (n.in_fragment)(&path))?;
+        Some((opener, screen))
+    }
+
+    /// Open the link to the adaptive screen `screen` over `page`: the page's
+    /// navigators first, then the screen in `opener`, then the navigators
+    /// inside it that are there already.
+    fn open_over(
+        page: &str,
+        screen: &super::super::nav_address::FragmentScreen<'_>,
+        fragment: &str,
+        opener: &Rc<LiveNav>,
+    ) -> bool {
+        use super::super::nav_anchor;
+        let anchor = screen.anchor.map(|a| nav_anchor::split_fragment(&format!("#{a}")).1).unwrap_or_default();
+        let moved = Cell::new(false);
+        nav_anchor::with_anchor(anchor.clone(), || {
+            if !split_query(page).0.is_empty() {
+                route_live(page, &Rc::from(page), &moved, |n| !n.inside);
+            }
+            let (path, query) = split_query(&screen.screen);
+            // For the navigators the screen mounts: the fragment is theirs.
+            let link: Rc<str> = Rc::from(format!("#{fragment}"));
+            let resolved = (opener.resolve)(path);
+            let Some((name, params, rem)) = resolved else { return };
+            let owned = consumed_prefix(path, &rem);
+            let shown = (opener.front)().filter(|(_, _, in_fragment)| *in_fragment);
+            let same = shown.as_ref().is_some_and(|(at, _, _)| url_key(at) == url_key(&owned));
+            let same_query = shown.is_some_and(|(_, at, _)| !rem.is_empty() || at == query);
+            if same && same_query {
+                route_live(&screen.screen, &link, &moved, |n| n.inside && n.tree.starts_with(&opener.tree));
+                return;
+            }
+            let url = match_prefix(&owned, &opener.base).map(|(_, rel)| rel).unwrap_or(owned);
+            let cmd = match same {
+                true => NavCommand::Replace { name, url, params, query },
+                false => NavCommand::Push { name, url, params, query },
+            };
+            moved.set(true);
+            if let Some(open) = &opener.open_over {
+                open(cmd, Some(link));
+            }
+        });
+        if let Some(name) = anchor {
+            if !moved.get() {
+                nav_anchor::reveal_in_place(name);
+            }
+        }
+        true
+    }
+
+    /// [`open_path`]'s routing of `full` over the live navigators `which`
+    /// picks; sets `moved` when it staged a command. `link` is what the
+    /// screens a command mounts keep resolving.
+    fn route_live(full: &str, link: &Rc<str>, moved: &Cell<bool>, which: impl Fn(&LiveNav) -> bool) -> bool {
         let (path, query) = split_query(full);
-        let mut navs: Vec<Rc<LiveNav>> =
-            LIVE.with(|l| l.borrow().iter().map(|(_, n)| n.clone()).collect());
-        // Parents first. Stable, so equal depths keep mount order.
-        navs.sort_by_key(|n| n.base.split('/').filter(|s| !s.is_empty()).count());
-        let link: Rc<str> = Rc::from(full);
         let mut landed = false;
-        for nav in navs {
+        for nav in live().into_iter().filter(|n| which(n)) {
             let Some((name, params, rem)) = (nav.resolve)(path) else { continue };
             let owned = consumed_prefix(path, &rem);
             let leaf = rem.is_empty();
-            let same_slice = url_key(&owned) == url_key(&nav.active_path.peek());
-            if same_slice && (!leaf || query == nav.active_query.peek()) {
+            // Under screens in the fragment, a page link is compared with
+            // the page beneath them.
+            let under = (nav.front)().filter(|(_, _, in_fragment)| *in_fragment && !nav.inside).and_then(|_| (nav.page)());
+            let (at, at_query) = under.unwrap_or_else(|| (nav.active_path.peek(), nav.active_query.peek()));
+            let same_slice = url_key(&owned) == url_key(&at);
+            if same_slice && (!leaf || query == at_query) {
                 landed |= leaf;
                 continue;
             }
@@ -1251,6 +1470,54 @@ pub mod inbound {
             (nav.dispatch)(cmd, (!leaf).then(|| link.clone()));
         }
         landed
+    }
+
+    /// What the address bar shows for the screen of navigator `id`, when an
+    /// adaptive screen is part of it: the page, then the fragment. `None`
+    /// when the navigator's own path and query are the whole of it.
+    #[cfg(feature = "robot")]
+    pub(super) fn address_of(id: u64) -> Option<String> {
+        let navs = live();
+        let nav = navs.iter().find(|n| n.tree.last() == Some(&id))?;
+        let in_fragment = |n: &LiveNav| (n.front)().is_some_and(|(_, _, f)| f);
+        // The navigator the fragment opened in: itself, or the one around
+        // it outside every adaptive screen.
+        let opener = match nav.inside {
+            false => nav,
+            true => navs.iter().rev().find(|n| !n.inside && nav.tree.starts_with(&n.tree))?,
+        };
+        if !in_fragment(opener) {
+            return None;
+        }
+        let within = |n: &LiveNav, inside: bool| {
+            n.inside == inside && n.tree.len() > opener.tree.len() && n.tree.starts_with(&opener.tree)
+        };
+        // Follow the navigators that extend a path, deepest wins.
+        let deepest = |mut at: (String, QueryParams), inside: bool| {
+            let mut used: Vec<u64> = Vec::new();
+            loop {
+                let next = navs
+                    .iter()
+                    .filter(|n| within(n, inside))
+                    .filter_map(|n| Some((*n.tree.last()?, (n.front)()?)))
+                    .find(|(id, (path, _, _))| {
+                        !used.contains(id)
+                            && url_key(path) != url_key(&at.0)
+                            && match_prefix(path, url_key(&at.0).trim_end_matches('/')).is_some()
+                    });
+                let Some((id, (path, query, _))) = next else { break at };
+                used.push(id);
+                at = (path, query);
+            }
+        };
+        let page = deepest((opener.page)()?, false);
+        let (path, query, _) = (opener.front)()?;
+        let screen = deepest((path, query), true);
+        Some(super::super::nav_address::join(
+            &with_query(&page.0, &page.1),
+            Some(&with_query(&screen.0, &screen.1)),
+            None,
+        ))
     }
 
     /// How far the SHOWING navigator chain has resolved toward `full`
@@ -1273,6 +1540,10 @@ pub mod inbound {
     /// parent's base), the one whose path leads toward `full` wins.
     #[cfg(feature = "robot")]
     pub fn progress(full: &str) -> (String, bool) {
+        // The chain runs into the screen a fragment opens, so that is what
+        // to reach.
+        let fragment = super::super::nav_address::split(full).fragment.and_then(claimant);
+        let full = fragment.as_ref().map_or(full, |(_, screen)| screen.screen.as_str());
         let (path, query) = split_query(full);
         let target = url_key(path);
         let navs: Vec<(u64, Rc<LiveNav>)> = LIVE.with(|l| l.borrow().clone());
@@ -1468,6 +1739,18 @@ impl SyncSlot {
         match (url_sync::service(), self.id.get()) {
             (Some(svc), Some(_)) => svc.history_walk(),
             _ => url_sync::HistoryWalk::Unknown,
+        }
+    }
+
+    fn default_address(&self, path: &str, query: &QueryParams, names_default: bool) {
+        if let (Some(svc), Some(id)) = (url_sync::service(), self.id.get()) {
+            svc.default_address(id, path, query, names_default);
+        }
+    }
+
+    fn opened(&self, screens: &[String], fragment: &str, record_only: bool) {
+        if let (Some(svc), Some(id)) = (url_sync::service(), self.id.get()) {
+            svc.opened(id, screens, fragment, record_only);
         }
     }
 
@@ -1732,7 +2015,14 @@ struct InitialResolution {
 ///
 /// [`ScreenState`]: runtime_shared::primitives::navigator::ScreenState
 /// [`UrlSyncService::current_url`]: url_sync::UrlSyncService::current_url
-fn resolve_initial(config: &NavConfig, base: &str) -> InitialResolution {
+fn resolve_initial(config: &NavConfig, base: &str, place: &NavPlace) -> InitialResolution {
+    // Inside an adaptive screen opened from the fragment, the fragment has
+    // this navigator's part of the path.
+    if place.inside {
+        if let Some(hit) = resolve_fragment(config, base) {
+            return hit;
+        }
+    }
     let resolve_from = |raw: Option<String>, from_launch_url: bool| {
         let raw = raw?;
         let (path, query) = split_query(&raw);
@@ -1820,6 +2110,98 @@ fn resolve_initial(config: &NavConfig, base: &str) -> InitialResolution {
         query,
         from_launch_url: false,
         from_url: false,
+    }
+}
+
+/// The fragment of the address a navigator mounting now reads, as written,
+/// and whether the platform's history already has its entry.
+fn address_fragment() -> Option<(String, bool)> {
+    use super::nav_address::split;
+    let of = |address: &str| split(address).fragment.map(str::to_string);
+    if let Some(link) = inbound::pending_link_path() {
+        return of(&link).map(|f| (f, false));
+    }
+    let live = || url_sync::service().and_then(|svc| svc.current_fragment());
+    if peek_initial_path().is_some() {
+        // The launch address: the live one where there is an address bar.
+        let fragment = match url_sync::service() {
+            Some(_) => live(),
+            None => runtime_shared::inbound_link::launch_url().as_deref().and_then(of),
+        };
+        return fragment.map(|f| (f, false));
+    }
+    if let Some(held) = inbound::held_launch() {
+        return of(&held).map(|f| (f, false));
+    }
+    live().map(|f| (f, true))
+}
+
+/// A navigator inside an adaptive screen, reading its path from the
+/// fragment: `None` when the fragment says nothing below `base`.
+fn resolve_fragment(config: &NavConfig, base: &str) -> Option<InitialResolution> {
+    let (fragment, _) = address_fragment()?;
+    let screen = super::nav_address::screen_of(&fragment)?.screen;
+    let (path, query) = split_query(&screen);
+    let below = match_prefix(path, base).is_some_and(|(_, rem)| !rem.is_empty());
+    if !below {
+        return None;
+    }
+    let (route, params, rem) = resolve_entry(&config.screens, base, path)?;
+    Some(InitialResolution {
+        route,
+        params,
+        path: consumed_prefix(path, &rem),
+        query,
+        from_launch_url: false,
+        from_url: true,
+    })
+}
+
+/// An adaptive screen the address's fragment has a stack open over its
+/// page.
+struct Claim {
+    route: &'static str,
+    path: String,
+    query: QueryParams,
+    /// The fragment as written, and its anchor.
+    fragment: String,
+    anchor: Option<String>,
+    /// The platform's history has the entry already.
+    record_only: bool,
+}
+
+/// The adaptive screen the address's fragment names, when this stack opens
+/// it: one of `routes` (the ones it writes in the fragment).
+fn claim_fragment(
+    screens: &HashMap<&'static str, NavScreenEntry>,
+    routes: &HashSet<&'static str>,
+    base: &str,
+    initial: &str,
+) -> Option<Claim> {
+    let (fragment, record_only) = address_fragment()?;
+    let read = super::nav_address::screen_of(&fragment)?;
+    let (path, query) = split_query(&read.screen);
+    let (route, _, rem) = resolve_entry(screens, base, path)?;
+    let path = consumed_prefix(path, &rem);
+    let root = url_key(&path) == "/" || url_key(&path) == url_key(initial);
+    if !routes.contains(route) || root {
+        return None;
+    }
+    let anchor = read.anchor.map(str::to_string);
+    Some(Claim { route, path, query, fragment, anchor, record_only })
+}
+
+/// The screens a stack puts over its page for a [`Claim`], until it can.
+struct Opening {
+    /// `(route, full path, query)`, bottom first.
+    over: Vec<(&'static str, String, QueryParams)>,
+    fragment: String,
+    record_only: bool,
+}
+
+impl Opening {
+    fn paths(&self) -> Vec<String> {
+        self.over.iter().map(|(_, path, query)| with_query(path, query)).collect()
     }
 }
 
@@ -1929,6 +2311,8 @@ struct SwapShared<H: NavCaps + 'static> {
     /// Currently shown `(route name, normalized url)`.
     active: RefCell<Option<(&'static str, String)>>,
     mount_policy: MountPolicy,
+    place: NavPlace,
+    base: String,
     /// The route mirror, captured for `ScreenNav` provision at screen
     /// mount (the dispatch closure owns the write side).
     active_route: Signal<&'static str>,
@@ -1961,6 +2345,13 @@ struct SwapShared<H: NavCaps + 'static> {
 }
 
 impl<H: NavCaps + 'static> SwapShared<H> {
+    /// The place of the screen of route `name`.
+    fn screen_place(&self, name: &str) -> NavPlace {
+        let mut place = self.place.clone();
+        place.param_rooted = self.screens.get(name).is_some_and(|e| self.place.begins_with_param(&self.base, e.path));
+        place
+    }
+
     /// This navigator's link activator (filled at mount, module docs).
     fn activator(&self) -> LinkActivator {
         self.link_activator
@@ -2075,6 +2466,7 @@ impl<H: NavCaps + 'static> SwapShared<H> {
                         None,
                         self.outlet_frame.borrow().clone(),
                         None,
+                        self.screen_place(name),
                     )
                 },
             );
@@ -2107,6 +2499,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     let backend = cx.backend().clone();
     let registry = cx.registry().clone();
     let base = current_nav_base();
+    let place = NavPlace::enter();
 
     // Root container + fill-the-container default (a bare root hugs
     // content, collapsing a viewport-height app). The author's style is
@@ -2145,7 +2538,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         query: initial_query,
         from_launch_url,
         from_url: _,
-    } = resolve_initial(&prim.config, &base);
+    } = resolve_initial(&prim.config, &base, &place);
     // The CONFIGURED initial's full path (vs the resolved, possibly
     // deep-linked `initial_path`) — the URL-sync registration needs both.
     let initial_cfg_full = join_path(&base, split_query(prim.config.initial_path).0);
@@ -2179,6 +2572,8 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         mounted: RefCell::new(HashMap::new()),
         active: RefCell::new(None),
         mount_policy: prim.mount_policy,
+        place: place.clone(),
+        base: base.clone(),
         active_route,
         active_path,
         active_query,
@@ -2201,6 +2596,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         let weak = Rc::downgrade(&shared);
         let base = base.clone();
         let snapshot_history = history.clone();
+        let tree_id = *place.tree.last().expect("this navigator's own");
         let nav_id = crate::robot::register_navigator(
             // Presentation label: the SDK supplies its presentation type
             // name; bare vocabulary mounts fall back to the builder name.
@@ -2215,7 +2611,9 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                 } else {
                     vec![(route.clone(), path.clone())]
                 };
+                let href = inbound::address_of(tree_id).unwrap_or_else(|| with_query(&path, &active_query.peek()));
                 Some(crate::robot::NavSnapshotData {
+                    href,
                     active_route: route,
                     active_path: path,
                     query: active_query.peek(),
@@ -2548,6 +2946,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                 None,
                 shared.outlet_frame.borrow().clone(),
                 None,
+                shared.screen_place(initial_route),
             )
         },
     );
@@ -2590,6 +2989,15 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             active_path,
             active_query,
             dispatch: dispatch_linked.clone(),
+            tree: place.tree.clone(),
+            inside: place.inside,
+            in_fragment: Rc::new(|_| false),
+            front: {
+                let inside = place.inside;
+                Rc::new(move || active_path.is_alive().then(|| (active_path.peek(), active_query.peek(), inside)))
+            },
+            page: Rc::new(move || active_path.is_alive().then(|| (active_path.peek(), active_query.peek()))),
+            open_over: None,
         });
         sync.register(NavSyncRegistration {
             kind: NavSyncKind::Swap,
@@ -2602,6 +3010,10 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             resolve_entry: resolve,
             dispatch: dispatch.clone(),
             outlet: outlet_erased,
+            tree: place.tree.clone(),
+            inside: place.inside,
+            in_fragment: Rc::new(|_| false),
+            default_detail: None,
         });
     }
 
@@ -2778,6 +3190,12 @@ struct StackShared<H: NavCaps + 'static> {
     /// push drops them, as a browser push drops its forward entries; a
     /// replace or reset keeps them, as a browser replace does.
     ahead: RefCell<Vec<(String, (f32, f32))>>,
+    /// Where this navigator sits.
+    place: NavPlace,
+    /// The presented routes it writes in the fragment (`nav_address`).
+    fragment_routes: Rc<HashSet<&'static str>>,
+    /// It opened the address's fragment.
+    claimed: std::cell::Cell<bool>,
     /// The surfaces, on a stack that presents routes.
     presenting: Option<Presenting<H>>,
     /// The routes presented at some width.
@@ -2803,6 +3221,26 @@ impl<H: NavCaps + 'static> StackShared<H> {
             .borrow()
             .clone()
             .expect("navigator: link activator installed before any screen mounts")
+    }
+
+    /// Whether the screen `name` at `path`, above the root, is written in
+    /// the fragment: an adaptive one, or any inside one.
+    fn writes_in_fragment(&self, name: &str, path: &str) -> bool {
+        self.place.inside
+            || (self.fragment_routes.contains(name)
+                && url_key(path) != "/"
+                && url_key(path) != url_key(&self.initial_path))
+    }
+
+    /// The place of the screen of route `name` at `path`.
+    fn screen_place(&self, name: &str, path: &str) -> NavPlace {
+        NavPlace {
+            tree: self.place.tree.clone(),
+            inside: self.writes_in_fragment(name, path),
+            taken: self.place.taken || self.claimed.get(),
+            param_rooted: self.screens.get(name).is_some_and(|e| self.place.begins_with_param(&self.base, e.path)),
+            width_known: self.presenting.as_ref().map_or(self.place.width_known, Presenting::width_known),
+        }
     }
 
     /// `path` is the entry's CONCRETE full path — it becomes the nav
@@ -2859,6 +3297,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
                 Some(&overlay),
                 self.outlet_frame.borrow().clone(),
                 extend,
+                self.screen_place(name, path),
             )
         };
         at_outlet(
@@ -3153,9 +3592,17 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// `seeded_history`: the platform's history gets an entry for each of
     /// them (a cold start of the root stack).
     ///
+    /// `over`: the adaptive screens the address's fragment put above `entry`.
+    ///
     /// Returns the path, with query, of an entry the default detail took over
     /// at once (`fold_own_link`), for the URL sync registration.
-    fn seat_initial(&self, entry: StackEntry<H::Node>, from_url: bool, seeded_history: bool) -> Option<String> {
+    fn seat_initial(
+        &self,
+        entry: StackEntry<H::Node>,
+        from_url: bool,
+        seeded_history: bool,
+        over: Option<&Opening>,
+    ) -> Option<String> {
         let below = self.entries_below(entry.route, &entry.path, from_url);
         let count = below.len();
         for (route, path, query) in below {
@@ -3163,11 +3610,21 @@ impl<H: NavCaps + 'static> StackShared<H> {
             self.stack.borrow_mut().push(under);
         }
         self.stack.borrow_mut().push(entry);
+        if let Some(opening) = over {
+            self.push_cold(opening);
+        }
         if !seeded_history {
             self.stack.borrow_mut().iter_mut().for_each(|e| e.history_below = false);
         }
+        // For the navigators the fragment's screens mount.
+        let _link = over.map(|o| inbound::LinkPathGuard::set(Rc::from(format!("#{}", o.fragment))));
         if self.retention.get() != StackRetention::Rebuild {
             (0..count).for_each(|at| self.materialize(at));
+        }
+        if let Some(opening) = over {
+            // `entry` is built; the screens over it aren't.
+            let len = self.stack.borrow().len();
+            (len - opening.over.len()..len).for_each(|at| self.materialize(at));
         }
         let folded = self.seat_default();
         if self.seat_presented() {
@@ -3183,8 +3640,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
         // They are live here whenever a presenter is attached: attach
         // tightens retention to `Retain`, and only `Rebuild` leaves them
         // cold.
+        let under_top = self.stack.borrow().len() - 1;
         let beneath: Vec<H::Node> = match self.presenter.borrow().as_ref() {
-            Some(_) => self.stack.borrow().iter().take(count).filter_map(|e| e.live.as_ref().map(|l| l.node.clone())).collect(),
+            Some(_) => self.stack.borrow().iter().take(under_top).filter_map(|e| e.live.as_ref().map(|l| l.node.clone())).collect(),
             None => Vec::new(),
         };
         if beneath.is_empty() {
@@ -3198,6 +3656,66 @@ impl<H: NavCaps + 'static> StackShared<H> {
         self.publish_depth();
         self.sync_chrome();
         folded
+    }
+
+    /// Push `opening`'s screens, unbuilt.
+    fn push_cold(&self, opening: &Opening) {
+        for (route, path, query) in &opening.over {
+            let entry = self.cold_entry(route, path.clone(), query.clone(), None);
+            self.stack.borrow_mut().push(entry);
+        }
+    }
+
+    /// The screens `claim` puts over the page: its own, and the presented
+    /// parents between.
+    fn opening(&self, claim: &Claim) -> Opening {
+        let mut over: Vec<(&'static str, String, QueryParams)> =
+            parents_of(&self.screens, &self.presented_routes, &self.base, &claim.path)
+                .into_iter()
+                .filter(|(route, _, path)| {
+                    self.presented_routes.contains(route) && url_key(path) != url_key(&self.initial_path)
+                })
+                .map(|(route, _, path)| (route, path, Default::default()))
+                .collect();
+        over.push((claim.route, claim.path.clone(), claim.query.clone()));
+        Opening { over, fragment: claim.fragment.clone(), record_only: claim.record_only }
+    }
+
+    /// The pushes a link to the fragment screen at full path `path` puts
+    /// under it: the presented parents that aren't there yet. The page takes
+    /// the place of the pushed one (`link_parents`).
+    fn fragment_parents(&self, path: &str) -> Vec<NavCommand> {
+        let there: Vec<String> = self.stack.borrow().iter().filter(|e| !e.default).map(|e| url_key(&e.path)).collect();
+        parents_of(&self.screens, &self.presented_routes, &self.base, path)
+            .into_iter()
+            .filter(|(route, _, path)| self.presented_routes.contains(route) && !there.contains(&url_key(path)))
+            .map(|(name, params, path)| {
+                let url = match_prefix(&path, &self.base).map(|(_, rel)| rel).unwrap_or(path);
+                NavCommand::Push { name, url, params, query: Default::default() }
+            })
+            .collect()
+    }
+
+    /// The front screen as the address has it, and whether it is in the
+    /// fragment. A default detail the address doesn't name leaves the
+    /// list's.
+    fn address_front(&self) -> Option<(String, QueryParams, bool)> {
+        let stack = self.stack.borrow();
+        let written = self.presenting.as_ref().is_some_and(Presenting::default_written);
+        let (at, e) = stack.iter().enumerate().rev().find(|(_, e)| !e.default || written)?;
+        let in_fragment = e.default || (at > 0 && self.writes_in_fragment(e.route, &e.path));
+        Some((e.path.clone(), e.query.clone(), in_fragment || self.place.inside))
+    }
+
+    /// The screen beneath the ones in the fragment.
+    fn address_page(&self) -> Option<(String, QueryParams)> {
+        let stack = self.stack.borrow();
+        let page = stack
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(at, e)| !e.default && (*at == 0 || !self.writes_in_fragment(e.route, &e.path)))?;
+        Some((page.1.path.clone(), page.1.query.clone()))
     }
 
     /// `walk`: the platform's walk direction when this push replays its
@@ -3357,6 +3875,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     let backend = cx.backend().clone();
     let registry = cx.registry().clone();
     let base = current_nav_base();
+    let place = NavPlace::enter();
 
     let root = backend.borrow_mut().create_view(&prim.a11y);
     backend.borrow_mut().apply_style(&root, &navigator_fill_rules());
@@ -3395,15 +3914,45 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         query: initial_query,
         from_launch_url,
         from_url,
-    } = resolve_initial(&prim.config, &base);
+    } = resolve_initial(&prim.config, &base, &place);
     let (cfg_initial_path, cfg_initial_query) = split_query(prim.config.initial_path);
 
     let active_route = signal(initial_route);
     let active_path = signal(initial_path.clone());
     let active_query = signal(initial_query.clone());
     let configured_initial = join_path(&base, cfg_initial_path);
+    let mut fragment_routes: HashSet<&'static str> = HashSet::new();
+    for (route, presentation) in &prim.presentations {
+        let Some(entry) = prim.config.screens.get(route).filter(|_| presentation.presents()) else { continue };
+        if place.begins_with_param(&base, entry.path) {
+            if presentation.fragment_setting() == Some(true) && cfg!(debug_assertions) {
+                panic!(
+                    "`in_fragment(true)` on route `{route}`: its full path begins with a parameter, \
+                     so in the fragment it would match any anchor"
+                );
+            }
+        } else if presentation.fragment_setting() != Some(false) {
+            fragment_routes.insert(*route);
+        }
+    }
+    let claim = (!place.inside && !place.taken && !fragment_routes.is_empty())
+        .then(|| claim_fragment(&prim.config.screens, &fragment_routes, &base, &configured_initial))
+        .flatten()
+        .filter(|claim| url_key(&claim.path) != url_key(&initial_path));
+    if let Some(claim) = &claim {
+        // It names a screen, not an anchor.
+        super::nav_anchor::claim_fragment(&claim.fragment, claim.anchor.as_deref());
+    }
     let default_spec = prim.default_detail.as_ref().map(|d| {
-        present::DefaultSpec::new(d, &prim.config.screens, &prim.presentations, &base, &configured_initial)
+        present::DefaultSpec::new(
+            d,
+            &prim.config.screens,
+            &prim.presentations,
+            &base,
+            &configured_initial,
+            &fragment_routes,
+            place.inside,
+        )
     });
     // Apart from the active entry's only with a default detail to show.
     let (front_path, front_query) = match default_spec {
@@ -3457,7 +4006,11 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             prim.screen_behavior.clone(),
             prim.screen_header,
             default_spec,
+            place.width_known,
         ),
+        place: place.clone(),
+        fragment_routes: Rc::new(fragment_routes),
+        claimed: std::cell::Cell::new(claim.is_some()),
     });
 
     // Robot nav registry: the stack's snapshot reads the live back-stack
@@ -3467,6 +4020,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     let nav_id = {
         let weak = Rc::downgrade(&shared);
         let base = base.clone();
+        let tree_id = *place.tree.last().expect("this navigator's own");
         let nav_id = crate::robot::register_navigator(
             // Presentation label — see the swap mount's note.
             prim.nav_label.unwrap_or("stack_navigator"),
@@ -3480,7 +4034,10 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
                     .filter(|e| !e.default)
                     .map(|e| (e.route.to_string(), e.path.clone()))
                     .collect();
+                let href = inbound::address_of(tree_id)
+                    .unwrap_or_else(|| with_query(&active_path.peek(), &active_query.peek()));
                 Some(crate::robot::NavSnapshotData {
+                    href,
                     active_route: active_route.peek().to_string(),
                     active_path: active_path.peek(),
                     query: active_query.peek(),
@@ -3533,7 +4090,9 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
                 let (instead, in_lists_place) = weak.upgrade().map_or((None, false), |s| s.history_step(&cmd));
                 let is_pop = matches!(cmd, NavCommand::Pop);
                 mirror_command(&cmd, active_route, active_path, active_query);
+                url_sync::set_covered_screen_stays(instead.is_some() && !is_pop);
                 let suppress = sync.before(instead.as_ref().unwrap_or(&cmd));
+                url_sync::set_covered_screen_stays(false);
                 // A stack returns by popping, whatever asked for it; a walk
                 // forward is a push the driver matches against what pops
                 // left ahead.
@@ -3773,6 +4332,11 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     backend.borrow_mut().hydrate_nav_screen_begin(&root, &base);
     let initial = shared.mounted_entry(initial_route, initial_path.clone(), initial_query, initial_params);
     backend.borrow_mut().hydrate_nav_screen_end();
+    if let Some(claim) = &claim {
+        if peek_initial_path().is_some() {
+            inbound::note_launch_fragment(&claim.fragment);
+        }
+    }
     // Root: clear the launch slot, holding an unreached path for late
     // navigators (see the swap mount).
     if base.is_empty() {
@@ -3811,7 +4375,31 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     }
 
     let seeded_history = base.is_empty() && from_launch_url;
-    let folded = shared.seat_initial(initial, from_url, seeded_history);
+    // The fragment's screens go over the page now where the width is
+    // known. Where it isn't (a browser before its first frame, which must
+    // draw what a server drew), with the first breakpoint.
+    let mut opening = claim.as_ref().map(|claim| shared.opening(claim));
+    let deferred = match shared.presenting.as_ref() {
+        Some(p) if !p.width_known() => opening.take(),
+        _ => None,
+    };
+    let now = opening;
+    let folded = shared.seat_initial(initial, from_url, seeded_history, now.as_ref());
+    if let Some(deferred) = deferred {
+        shared.defer_opening(deferred);
+    }
+    // A default the address names isn't a history entry: it is written over
+    // the list's.
+    let written = shared.presenting.as_ref().is_some_and(Presenting::default_written);
+    let mut opened = now.as_ref().map(Opening::paths);
+    let folded = folded.filter(|_| {
+        if written {
+            if let Some(paths) = &mut opened {
+                paths.pop();
+            }
+        }
+        !written
+    });
 
     // What the front screen asks of the platform — the back lock and
     // full-screen — re-applied on every publish of its chrome (push,
@@ -3910,6 +4498,40 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
                 dispatch_group(group, link)
             })
         };
+        let weak = Rc::downgrade(&shared);
+        let front: Rc<dyn Fn() -> Option<(String, QueryParams, bool)>> = {
+            let weak = weak.clone();
+            Rc::new(move || weak.upgrade()?.address_front())
+        };
+        let page: Rc<dyn Fn() -> Option<(String, QueryParams)>> = {
+            let weak = weak.clone();
+            Rc::new(move || weak.upgrade()?.address_page())
+        };
+        let in_fragment: Rc<dyn Fn(&str) -> bool> = {
+            let screens = shared.screens.clone();
+            let routes = shared.fragment_routes.clone();
+            let base = base.clone();
+            let initial = url_key(&shared.initial_path);
+            Rc::new(move |path: &str| {
+                resolve_entry(&screens, &base, path).is_some_and(|(route, _, rem)| {
+                    let at = url_key(&consumed_prefix(path, &rem));
+                    routes.contains(route) && at != "/" && at != initial
+                })
+            })
+        };
+        let open_over: Rc<dyn Fn(NavCommand, Option<Rc<str>>)> = {
+            let dispatch_group = dispatch_group.clone();
+            Rc::new(move |cmd, link| {
+                let mut group = match (&cmd, weak.upgrade()) {
+                    (NavCommand::Push { url, .. }, Some(shared)) => {
+                        shared.fragment_parents(&join_path(&shared.base, url))
+                    }
+                    _ => Vec::new(),
+                };
+                group.push(cmd);
+                dispatch_group(group, link)
+            })
+        };
         inbound::register(inbound::LiveNav {
             base: base.clone(),
             kind: NavSyncKind::Stack,
@@ -3917,12 +4539,26 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             active_path,
             active_query,
             dispatch: linked,
+            tree: place.tree.clone(),
+            inside: place.inside,
+            in_fragment: in_fragment.clone(),
+            front,
+            page,
+            open_over: shared.presenting.is_some().then_some(open_over),
+        });
+        let default_detail = shared.presenting.as_ref().filter(|p| p.default_written()).map(|_| {
+            let weak = Rc::downgrade(&shared);
+            Rc::new(move || weak.upgrade()?.default_in_address())
+                as Rc<dyn Fn() -> Option<url_sync::DefaultAddress>>
         });
         // The history gets the screen the default took over too, so taking
         // it off again is the pop `fold_own_link` promises.
+        // The screens over the page are told apart (`opened`).
+        let over = now.as_ref().map_or(0, |o| o.over.len());
         let mut seeded_paths: Vec<String> =
             shared.stack.borrow().iter().filter(|e| !e.default).map(|e| with_query(&e.path, &e.query)).collect();
-        seeded_paths.extend(folded.clone());
+        seeded_paths.truncate(seeded_paths.len().saturating_sub(over).max(1));
+        seeded_paths.extend(folded.clone().filter(|_| now.is_none()));
         let depth = seeded_paths.len();
         sync.register(NavSyncRegistration {
             kind: NavSyncKind::Stack,
@@ -3935,10 +4571,18 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             resolve_entry: resolve,
             dispatch: dispatch.clone(),
             outlet: outlet_erased,
+            tree: place.tree.clone(),
+            inside: place.inside,
+            in_fragment,
+            default_detail,
         });
-        if folded.is_some() {
-            shared.tell_folded(seeded_history);
+        if let (Some(opening), Some(paths)) = (&now, &opened) {
+            sync.opened(paths, &opening.fragment, opening.record_only);
         }
+        if folded.is_some() {
+            shared.tell_folded(now.as_ref().map_or(seeded_history, |o| !o.record_only));
+        }
+        shared.sync_default_address(&sync);
     }
 
     crate::style_attach::on_teardown(move || drop(chrome));

@@ -968,3 +968,416 @@ mod default_links {
         clear_url_sync_service();
     }
 }
+
+// ---------------------------------------------------------------------------
+// Fragment addresses: an adaptive screen is written over its page
+// (docs/specs/4302-adaptive-presentation.md, BR-35 to BR-41 / T-37, T-38,
+// T-40)
+// ---------------------------------------------------------------------------
+
+mod fragment_links {
+    use super::*;
+    use runtime_shared::__serde_json::{self as serde_json, json, Value};
+    use runtime_shared::primitives::navigator::{set_initial_path, NavCommand, QueryParams};
+    use runtime_shared::ViewportSize;
+    use runtime_vocabulary::handlers::nav_url_sync::{
+        clear_url_sync_service, install_url_sync_service, CommittedKind, NavSyncRegistration, UrlSyncService,
+    };
+    use runtime_vocabulary::prims::{DefaultDetail, NavHandle, Presentation, Presenter};
+    use runtime_vocabulary::robot::bridge::invoke_command;
+    use runtime_vocabulary::viewport::viewport_ctx;
+
+    const FILES_TABS: Route<()> = Route::new("tabs", "/");
+    const CHAT: Route<()> = Route::new("chat", "");
+    const FILES: Route<()> = Route::new("files", "/files");
+    const PREFS: Route<()> = Route::new("settings", "/settings");
+    const LIST: Route<()> = Route::new("categories", "");
+    const PROFILE: Route<()> = Route::new("profile", "/profile");
+    const SECURITY: Route<()> = Route::new("security", "/security");
+
+    const WIDE: f32 = 1200.0;
+    const COMPACT: f32 = 400.0;
+
+    /// What URL sync hears: the calls that write an address.
+    #[derive(Default)]
+    struct Heard(RefCell<Vec<String>>);
+
+    struct Service {
+        heard: Rc<Heard>,
+        /// The address bar at launch.
+        page: &'static str,
+        fragment: Option<&'static str>,
+    }
+
+    impl UrlSyncService for Service {
+        fn register(&self, _reg: NavSyncRegistration) -> Option<u64> {
+            Some(1)
+        }
+        fn current_url(&self) -> Option<String> {
+            Some(self.page.to_string())
+        }
+        fn current_fragment(&self) -> Option<String> {
+            self.fragment.map(str::to_string)
+        }
+        fn before_command(&self, _id: u64, cmd: &NavCommand) -> bool {
+            self.heard.0.borrow_mut().push(match cmd {
+                NavCommand::Push { url, .. } => format!("push {url}"),
+                NavCommand::Replace { url, .. } => format!("replace {url}"),
+                NavCommand::Pop => "pop".into(),
+                _ => "other".into(),
+            });
+            false
+        }
+        fn default_address(&self, _id: u64, path: &str, _query: &QueryParams, names_default: bool) {
+            let which = if names_default { "default" } else { "list" };
+            self.heard.0.borrow_mut().push(format!("{which} {path}"));
+        }
+        fn after_commit(&self, _id: u64, _kind: CommittedKind) {}
+        fn deregister(&self, _id: u64) {}
+    }
+
+    fn harness(width: f32) -> Harness {
+        runtime_vocabulary::robot::Robot::new().reset();
+        let h = Harness::new();
+        h.shared.splice.set(true);
+        let (enter, flush) = (h.world.clone(), h.world.clone());
+        runtime_vocabulary::robot::install_driver_env(move |f| enter.enter(|| f()), move || flush.flush());
+        resize(&h, width);
+        h
+    }
+
+    fn resize(h: &Harness, width: f32) {
+        h.world.enter(|| viewport_ctx().set(ViewportSize { width, height: 800.0 }));
+        h.flush();
+    }
+
+    fn navigators() -> Vec<Value> {
+        let all = invoke_command("list_navigators", &json!({})).unwrap();
+        serde_json::from_str::<Value>(&all).unwrap().as_array().unwrap().clone()
+    }
+
+    fn navigator(base: &str, type_name: &str) -> Value {
+        navigators()
+            .into_iter()
+            .find(|n| n["base"] == base && n["type_name"] == type_name)
+            .unwrap_or_else(|| panic!("no {type_name} at {base:?}: {:?}", navigators()))
+    }
+
+    fn stack_paths(navigator: &Value) -> Vec<String> {
+        navigator["stack"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn region() -> Presenter {
+        Presenter::new(|p| view().child(p.outlet()).build()).modal(false)
+    }
+
+    /// A root stack of tabs (chat, files) with Settings over it: a stack of
+    /// its own, Profile the default.
+    fn settings_app(default: DefaultDetail) -> (Rc<RefCell<Option<NavHandle>>>, Element) {
+        let inner: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let fill = inner.clone();
+        let tabs = |_: ()| {
+            swap_navigator(&CHAT)
+                .screen(CHAT, leaf("CHAT"))
+                .screen(FILES, leaf("FILES"))
+                .layout(|| view().child(navigator_outlet()).build())
+                .build()
+        };
+        let settings = move |_: ()| {
+            let fill = fill.clone();
+            stack_navigator(&LIST)
+                .screen(LIST, leaf("CATEGORIES"))
+                .screen(PROFILE, leaf("PROFILE"))
+                .screen(SECURITY, leaf("SECURITY"))
+                .present(PROFILE, Presentation::adaptive(region()))
+                .present(SECURITY, Presentation::adaptive(region()))
+                .default_detail(default.clone())
+                .layout(|| {
+                    let stack = inject::<StackNav>().expect("around the layout");
+                    let presented = (stack.presented)();
+                    view().child(navigator_outlet()).child(presented).build()
+                })
+                .on_handle(move |n| *fill.borrow_mut() = Some(n))
+                .build()
+        };
+        let element = stack_navigator(&FILES_TABS)
+            .screen(FILES_TABS, tabs)
+            .screen(PREFS, settings)
+            .present(PREFS, Presentation::adaptive(Presenter::new(|p| view().child(p.outlet()).build())))
+            .layout(|| {
+                let stack = inject::<StackNav>().expect("around the layout");
+                let presented = (stack.presented)();
+                view().child(navigator_outlet()).child(presented).build()
+            })
+            .build();
+        (inner, element)
+    }
+
+    fn profile_default() -> DefaultDetail {
+        DefaultDetail::new(PROFILE, ())
+    }
+
+    /// T-37 (UC-15, UC-16, BR-37): Files is the page, with its query, and
+    /// Settings and Security are over it — cold and warm, wide and compact,
+    /// with an address bar and without one.
+    #[test]
+    fn a_fragment_link_opens_its_screen_over_the_page() {
+        const LINK: &str = "/files?sort=name#settings/security";
+        for (cold, width, service) in [true, false]
+            .into_iter()
+            .flat_map(|c| [WIDE, COMPACT].map(|w| (c, w)))
+            .flat_map(|(c, w)| [true, false].map(|s| (c, w, s)))
+        {
+            std::thread::spawn(move || {
+                let case = format!("cold {cold}, width {width}, service {service}");
+                let h = harness(width);
+                if service {
+                    install_url_sync_service(Rc::new(Service {
+                        heard: Rc::default(),
+                        page: if cold { "/files?sort=name" } else { "/" },
+                        fragment: cold.then_some("settings/security"),
+                    }));
+                }
+                if cold {
+                    if service {
+                        set_initial_path(Some("/files?sort=name".to_string()));
+                    } else {
+                        runtime_shared::inbound_link::launch("myapp://files?sort=name#settings/security");
+                    }
+                }
+                let (_inner, element) = settings_app(profile_default());
+                let realized = h.mount(element);
+                h.flush();
+                if !cold {
+                    assert!(deliver("myapp://files?sort=name#settings/security"), "{case}");
+                    h.flush();
+                }
+
+                let tabs = navigator("/", "swap_navigator");
+                assert_eq!(tabs["active_path"], "/files", "{case}");
+                assert_eq!(tabs["query"], json!({ "sort": "name" }), "{case}");
+                assert_eq!(
+                    stack_paths(&navigator("", "stack_navigator")),
+                    ["/", "/settings"],
+                    "{case}: Settings over the tabs"
+                );
+                let settings = navigator("/settings", "stack_navigator");
+                assert_eq!(stack_paths(&settings), ["/settings", "/settings/security"], "{case}");
+                assert_eq!(settings["href"], LINK, "{case}");
+
+                h.world.enter(|| drop(realized));
+                clear_url_sync_service();
+            })
+            .join()
+            .expect("case");
+        }
+    }
+
+    #[test]
+    fn a_pop_from_a_cold_category_goes_to_the_list() {
+        let h = harness(WIDE);
+        install_url_sync_service(Rc::new(Service { heard: Rc::default(), page: "/settings/security", fragment: None }));
+        set_initial_path(Some("/settings/security".to_string()));
+        let (inner, element) = settings_app(profile_default());
+        let realized = h.mount(element);
+        h.flush();
+        assert_eq!(settings_nav(), (2, "/#settings/security".to_string()), "{:?}", navigators());
+        inner.borrow().as_ref().expect("mounted").pop();
+        h.flush();
+        assert_eq!(settings_nav(), (1, "/#settings/profile".to_string()), "{:?}", navigators());
+        h.world.enter(|| drop(realized));
+        clear_url_sync_service();
+    }
+
+    /// BR-42: a fragment no route claims opens nothing.
+    #[test]
+    fn a_fragment_no_adaptive_route_claims_opens_nothing() {
+        let h = harness(WIDE);
+        runtime_shared::inbound_link::launch("myapp://files#team");
+        let (_inner, element) = settings_app(profile_default());
+        let realized = h.mount(element);
+        h.flush();
+        assert_eq!(stack_paths(&navigator("", "stack_navigator")), ["/"]);
+        assert_eq!(navigator("/", "swap_navigator")["href"], "/files");
+        h.world.enter(|| drop(realized));
+    }
+
+    const PROJECTS: Route<()> = Route::new("projects", "/projects");
+    const PROJECT: Route<()> = Route::new("project", "/projects/42");
+    const SLUG: Route<()> = Route::new("slug", "/:slug");
+
+    fn project_app(in_fragment: bool) -> (Rc<RefCell<Option<StackNav>>>, Element) {
+        let ctx: Rc<RefCell<Option<StackNav>>> = Rc::default();
+        let slot = ctx.clone();
+        let presentation = || Presentation::adaptive(region());
+        let element = stack_navigator(&HOME)
+            .screen(HOME, leaf("HOME"))
+            .screen(PROJECTS, leaf("PROJECTS"))
+            .screen(PROJECT, leaf("PROJECT"))
+            .screen(SLUG, leaf("SLUG"))
+            .present(PROJECT, presentation().in_fragment(in_fragment))
+            .present(SLUG, presentation())
+            .layout(move || {
+                *slot.borrow_mut() = inject::<StackNav>();
+                let presented = (slot.borrow().as_ref().unwrap().presented)();
+                view().child(navigator_outlet()).child(presented).build()
+            })
+            .build();
+        (ctx, element)
+    }
+
+    /// T-38 (UC-17, BR-36, BR-38): an adaptive screen's own path opens it
+    /// over its parent, and its address moves into the fragment unless the
+    /// route opted out or begins with a parameter.
+    #[test]
+    fn an_own_path_opens_the_screen_and_only_one_in_the_fragment_is_rewritten() {
+        for (path, in_fragment, stack, href) in [
+            ("/projects/42", true, vec!["/", "/projects", "/projects/42"], "/projects#projects/42"),
+            ("/projects/42", false, vec!["/", "/projects", "/projects/42"], "/projects/42"),
+            ("/acme", true, vec!["/", "/acme"], "/acme"),
+        ] {
+            std::thread::spawn(move || {
+                let h = harness(WIDE);
+                set_initial_path(Some(path.to_string()));
+                let (_ctx, element) = project_app(in_fragment);
+                let realized = h.mount(element);
+                h.flush();
+                let nav = navigator("", "stack_navigator");
+                assert_eq!(stack_paths(&nav), stack, "{path} {in_fragment}");
+                assert_eq!(nav["href"], href, "{path} {in_fragment}");
+                h.world.enter(|| drop(realized));
+            })
+            .join()
+            .expect("case");
+        }
+    }
+
+    /// BR-36: a route whose path begins with a parameter can't be asked into
+    /// the fragment.
+    #[test]
+    #[should_panic(expected = "begins with a parameter")]
+    fn in_fragment_on_a_parameter_route_panics() {
+        let h = harness(WIDE);
+        let element = stack_navigator(&HOME)
+            .screen(HOME, leaf("HOME"))
+            .screen(SLUG, leaf("SLUG"))
+            .present(SLUG, Presentation::adaptive(region()).in_fragment(true))
+            .build();
+        let _realized = h.mount(element);
+        h.flush();
+    }
+
+    /// The Settings app at `/`, Settings open, with what URL sync heard.
+    fn open_settings(width: f32, default: DefaultDetail) -> (Harness, Rc<Heard>, runtime_scene::Realized<host_mock::Node>) {
+        let h = harness(width);
+        let heard: Rc<Heard> = Rc::default();
+        install_url_sync_service(Rc::new(Service { heard: heard.clone(), page: "/", fragment: None }));
+        let (_inner, element) = settings_app(default);
+        let realized = h.mount(element);
+        h.flush();
+        deliver("myapp://#settings");
+        h.flush();
+        (h, heard, realized)
+    }
+
+    fn settings_nav() -> (u64, String) {
+        let nav = navigator("/settings", "stack_navigator");
+        (nav["depth"].as_u64().unwrap(), nav["href"].as_str().unwrap().to_string())
+    }
+
+    fn take(heard: &Heard) -> Vec<String> {
+        std::mem::take(&mut *heard.0.borrow_mut())
+    }
+
+    /// T-40 (BR-40): a default whose list is in the fragment is written while
+    /// it shows, taken off by narrowing and put back by widening, each in
+    /// place.
+    #[test]
+    fn a_default_over_a_list_in_the_fragment_is_written_while_it_shows() {
+        let (h, heard, realized) = open_settings(WIDE, profile_default());
+        assert_eq!(settings_nav(), (1, "/#settings/profile".to_string()));
+        assert_eq!(take(&heard), ["push /settings", "default /settings/profile"]);
+
+        resize(&h, COMPACT);
+        assert_eq!(settings_nav(), (1, "/#settings".to_string()));
+        assert_eq!(take(&heard), ["list /settings"]);
+
+        resize(&h, WIDE);
+        assert_eq!(settings_nav(), (1, "/#settings/profile".to_string()));
+        assert_eq!(take(&heard), ["default /settings/profile"]);
+
+        // A link to it is the default on a wide window, `fold_own_link` or
+        // not.
+        deliver("myapp://#settings/profile");
+        h.flush();
+        assert_eq!(settings_nav(), (1, "/#settings/profile".to_string()));
+        h.world.enter(|| drop(realized));
+        clear_url_sync_service();
+    }
+
+    #[test]
+    fn a_link_to_a_written_default_is_an_entry_on_a_compact_window() {
+        let (h, _heard, realized) = open_settings(COMPACT, profile_default());
+        assert_eq!(settings_nav(), (1, "/#settings".to_string()));
+        deliver("myapp://#settings/profile");
+        h.flush();
+        assert_eq!(settings_nav(), (2, "/#settings/profile".to_string()));
+        h.world.enter(|| drop(realized));
+        clear_url_sync_service();
+    }
+
+    /// BR-32 with the default in the address: the entry goes back to the
+    /// list's before the default's is pushed.
+    #[test]
+    fn narrowing_that_keeps_the_default_writes_the_list_under_it() {
+        let (h, heard, realized) = open_settings(WIDE, profile_default().push_when_narrowed(true));
+        take(&heard);
+        resize(&h, COMPACT);
+        assert_eq!(settings_nav(), (2, "/#settings/profile".to_string()));
+        assert_eq!(take(&heard), ["list /settings", "push /settings/profile"]);
+        h.world.enter(|| drop(realized));
+        clear_url_sync_service();
+    }
+
+    /// T-40: with `in_fragment(false)` the address is the list's.
+    #[test]
+    fn a_default_kept_out_of_the_address_leaves_the_lists() {
+        let (h, heard, realized) = open_settings(WIDE, profile_default().in_fragment(false));
+        assert_eq!(settings_nav(), (1, "/#settings".to_string()));
+        assert_eq!(take(&heard), ["push /settings"]);
+        h.world.enter(|| drop(realized));
+        clear_url_sync_service();
+    }
+
+    /// T-40: a list that is a page keeps its own address, unless the app
+    /// asks for the default's.
+    #[test]
+    fn a_default_over_a_page_list_is_written_only_when_asked() {
+        for (asked, href) in [(false, "/"), (true, "/#projects/42")] {
+            std::thread::spawn(move || {
+                let h = harness(WIDE);
+                let element = stack_navigator(&HOME)
+                    .screen(HOME, leaf("HOME"))
+                    .screen(PROJECT, leaf("PROJECT"))
+                    .present(PROJECT, Presentation::adaptive(region()))
+                    .default_detail(if asked {
+                        DefaultDetail::new(PROJECT, ()).in_fragment(true)
+                    } else {
+                        DefaultDetail::new(PROJECT, ())
+                    })
+                    .layout(|| {
+                        let stack = inject::<StackNav>().expect("around the layout");
+                        let presented = (stack.presented)();
+                        view().child(navigator_outlet()).child(presented).build()
+                    })
+                    .build();
+                let realized = h.mount(element);
+                h.flush();
+                assert_eq!(navigator("", "stack_navigator")["href"], href);
+                h.world.enter(|| drop(realized));
+            })
+            .join()
+            .expect("case");
+        }
+    }
+}

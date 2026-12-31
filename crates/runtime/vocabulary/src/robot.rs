@@ -1264,6 +1264,10 @@ pub struct NavSnapshotData {
     /// (`active_path`) last. More than one while a stack presents a screen
     /// over another.
     pub visible: Vec<String>,
+    /// What the address bar shows for this navigator's screen: the page,
+    /// then the fragment (`handlers::nav_address`). The same on platforms
+    /// with no address bar.
+    pub href: String,
 }
 
 /// A read-only snapshot of one registered navigator — the field set
@@ -1287,6 +1291,8 @@ pub struct NavSnapshot {
     pub stack: Vec<(String, String)>,
     /// See [`NavSnapshotData::visible`].
     pub visible: Vec<String>,
+    /// See [`NavSnapshotData::href`].
+    pub href: String,
     /// Accepts [`navigate`] commands.
     pub controllable: bool,
 }
@@ -1473,6 +1479,7 @@ pub fn all_navigators() -> Vec<NavSnapshot> {
                 base: data.base,
                 stack: data.stack,
                 visible: data.visible,
+                href: data.href,
                 controllable,
             }),
             None => dead.push(NavId(id)),
@@ -4394,9 +4401,9 @@ pub mod bridge {
     ///
     /// `query` is the active screen's query as a JSON object of decoded
     /// values (a repeated key reports its first value, as
-    /// `QueryParams::get` does); `href` is `active_path` with the encoded
-    /// query appended — the URL web's address bar shows for this
-    /// navigator's screen. `active_path` itself stays path-only.
+    /// `QueryParams::get` does); `href` is the address web's address bar
+    /// shows for this navigator's screen (`NavSnapshotData::href`).
+    /// `active_path` itself stays path-only.
     fn nav_snapshot_json(s: &NavSnapshot) -> String {
         let stack: Vec<String> = s
             .stack
@@ -4417,7 +4424,6 @@ pub mod bridge {
         for (k, v) in s.query.iter() {
             query.entry(k.to_string()).or_insert_with(|| serde_json::Value::String(v.to_string()));
         }
-        let href = runtime_shared::primitives::navigator::with_query(&s.active_path, &s.query);
         format!(
             "{{\"nav_id\":{},\"element_id\":{},\"type_name\":{},\"active_route\":{},\
                \"active_path\":{},\"query\":{},\"href\":{},\"depth\":{},\"can_go_back\":{},\
@@ -4428,7 +4434,7 @@ pub mod bridge {
             serde_json::to_string(&s.active_route).unwrap_or_else(|_| "\"\"".into()),
             serde_json::to_string(&s.active_path).unwrap_or_else(|_| "\"\"".into()),
             serde_json::Value::Object(query),
-            serde_json::to_string(&href).unwrap_or_else(|_| "\"\"".into()),
+            serde_json::to_string(&s.href).unwrap_or_else(|_| "\"\"".into()),
             s.depth,
             s.can_go_back,
             s.is_current,
@@ -4937,6 +4943,7 @@ mod tests {
                         ("detail".into(), "/detail".into()),
                     ],
                     visible: vec!["/".into(), "/detail".into()],
+                    href: "/detail?tag=~7781&tag=2&q=a+b".into(),
                 })
             }),
         );
@@ -4973,6 +4980,7 @@ mod tests {
                     base: String::new(),
                     stack: vec![("home".into(), "/".into())],
                     visible: vec!["/".into()],
+                    href: "/".into(),
                 })
             }),
         );

@@ -34,6 +34,12 @@
 //! - Popstate dispatch only STAGES commands, so the listener calls
 //!   [`crate::newcore::schedule_flush`] afterwards — popstate is a raw
 //!   DOM event outside every wrapped author callback.
+//! - An adaptive screen is written in the fragment, over the page it opened
+//!   on (`nav_address`, `/files#settings/profile`). Only this module
+//!   converts: `active_owned`, the recorded history and every command stay in
+//!   a screen's own path. A navigator says which of its paths go there
+//!   (`NavSyncRegistration::in_fragment`) and whether it sits inside such a
+//!   screen, where everything does.
 //! - Scroll position is not this module's: the navigators move the scroll
 //!   surface around their outlet themselves, on every backend, and keep
 //!   each history entry's offset in their own record. A dispatch this
@@ -58,8 +64,9 @@ use std::rc::Rc;
 use runtime_shared::primitives::navigator::{
     split_query, with_query, NavCommand, QueryParams,
 };
+use runtime_vocabulary::handlers::nav_address::{self, screen_of, split};
 use runtime_vocabulary::handlers::nav_url_sync::{
-    CommittedKind, HistoryWalk, NavSyncKind, NavSyncRegistration, UrlSyncService,
+    CommittedKind, DefaultAddress, HistoryWalk, NavSyncKind, NavSyncRegistration, UrlSyncService,
 };
 
 // ---------------------------------------------------------------------------
@@ -135,14 +142,35 @@ fn current_hash() -> String {
     web_glue::dom::window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
 }
 
-/// `url` with the fragment the dispatch being written carries
-/// (`nav_url_sync::staging_fragment`), so the address bar keeps
-/// `path#name` for a navigation to an anchor.
-fn with_staging_fragment(url: String) -> String {
-    match runtime_vocabulary::handlers::nav_url_sync::staging_fragment() {
-        Some(fragment) => url + &fragment,
-        None => url,
-    }
+/// The anchor the dispatch being written carries
+/// (`nav_url_sync::staging_fragment`), without its `#`.
+fn staging_anchor() -> Option<String> {
+    runtime_vocabulary::handlers::nav_url_sync::staging_fragment().map(|f| f.trim_start_matches('#').to_string())
+}
+
+/// The whole address the browser shows: path, query and fragment.
+fn browser_address() -> String {
+    pathname() + &current_hash()
+}
+
+/// The address as it stands once every write issued so far has applied. A
+/// `history.back()` of ours in flight leaves `location` behind it.
+fn current_address() -> String {
+    PENDING_BACK
+        .with(|c| c.get())
+        .and_then(|_| LOGICAL.with(|a| a.borrow().clone()))
+        .unwrap_or_else(browser_address)
+}
+
+fn set_logical(address: &str) {
+    LOGICAL.with(|a| *a.borrow_mut() = Some(address.to_string()));
+}
+
+/// The adaptive screen `address` has open, as `/path?query`, with its
+/// anchor. Only meaningful while a navigator shows one: an anchor name
+/// reads the same way.
+fn screen_in(address: &str) -> Option<(String, Option<String>)> {
+    split(address).fragment.and_then(screen_of).map(|s| (s.screen, s.anchor.map(str::to_string)))
 }
 
 // ---------------------------------------------------------------------------
@@ -445,12 +473,20 @@ enum HistoryOp {
     Back(Option<Landing>),
 }
 
-/// The URL a pop after a reload has to leave in the address bar.
+/// The address a pop has to leave in the address bar, where the browser's
+/// entry below may not read so.
 struct Landing {
     nav: u64,
+    /// The revealed screen.
     owned: String,
     query: QueryParams,
     url: String,
+    /// The pop left or revealed a screen in the fragment, so the whole
+    /// address is compared.
+    in_fragment: bool,
+    /// The step was rebuilt after a reload: with nothing of ours below,
+    /// write instead of going back.
+    reload: bool,
 }
 
 /// A self-initiated `history.back()` whose popstate has not arrived.
@@ -467,6 +503,9 @@ struct PendingBack {
 
 /// Issue `op` now, or queue it behind the pending self-initiated back.
 fn history_op(op: HistoryOp) {
+    if let HistoryOp::Push(url) | HistoryOp::Replace(url) = &op {
+        set_logical(url);
+    }
     if PENDING_BACK.with(|c| c.get()).is_some() {
         QUEUED_HISTORY_OPS.with(|q| q.borrow_mut().push(op));
         return;
@@ -484,7 +523,7 @@ fn apply_history_op(op: HistoryOp) {
             let target = current_tag().and_then(|t| t.prev);
             // After a reload, with nothing of ours below, backing would
             // leave the app: the revealed screen takes over this entry.
-            if let (Some(landing), None) = (&landing, target) {
+            if let (Some(landing @ Landing { reload: true, .. }), None) = (&landing, target) {
                 replace_state(&landing.url);
                 return;
             }
@@ -513,9 +552,15 @@ fn drain_queued_history_ops() {
 fn settle_landing() {
     let Some(landing) = PENDING_LANDING.with(|c| c.borrow_mut().take()) else { return };
     let Some(entry) = entry_by_id(landing.nav) else { return };
-    let full = pathname();
-    let (path, query) = split_query(&full);
-    if entry.owned_of(path) != landing.owned || query != landing.query {
+    let full = browser_address();
+    let (now, want) = (split(&full), split(&landing.url));
+    let page_differs = if landing.in_fragment {
+        now.page != want.page
+    } else {
+        let (path, query) = split_query(now.page);
+        entry.owned_of(path) != landing.owned || query != landing.query
+    };
+    if page_differs || ((landing.in_fragment || want.fragment.is_some()) && now.fragment != want.fragment) {
         replace_state(&landing.url);
     }
 }
@@ -541,10 +586,23 @@ fn history_back() {
 struct HistoryEntry {
     owned_url: String,
     query: QueryParams,
-    /// Set for a step rebuilt after a reload, where the browser's own
-    /// entries below may not be the ones the stack seated: the full URL of
-    /// the screen a pop reveals. A pop writes it over whatever it lands on.
-    reloaded: Option<String>,
+    /// The whole address when the screen was covered.
+    address: String,
+    front_in_fragment: bool,
+    below: Below,
+}
+
+/// What the browser holds for a recorded step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Below {
+    /// Its own entry: a pop goes back to it.
+    Entry,
+    /// A step rebuilt after a reload, where the browser's own entries below
+    /// may not be the ones the stack seated: a pop writes the step's address
+    /// over whatever it lands on.
+    Reloaded,
+    /// No entry: a pop rewrites the current one.
+    Nothing,
 }
 
 struct NavEntry {
@@ -563,16 +621,68 @@ struct NavEntry {
     /// ONLY the query is still recognized as a real navigation.
     active_query: RefCell<QueryParams>,
     history: RefCell<Vec<HistoryEntry>>,
+    /// This navigator's id and the enclosing ones', outermost first.
+    tree: Rc<Vec<u64>>,
+    /// Inside an adaptive screen: every path here is in the fragment.
+    inside: bool,
+    in_fragment: Rc<dyn Fn(&str) -> bool>,
+    default_detail: Option<Rc<dyn Fn() -> Option<DefaultAddress>>>,
+    /// The screen on show is in the fragment.
+    front_in_fragment: Cell<bool>,
 }
 
 impl NavEntry {
+    /// The owned path of the screen under the ones in the fragment.
+    fn page_beneath(&self) -> Option<String> {
+        if !self.front_in_fragment.get() {
+            return Some(self.active_owned.borrow().clone());
+        }
+        self.history.borrow().iter().rev().find(|h| !h.front_in_fragment).map(|h| h.owned_url.clone())
+    }
+
     /// The step back to the screen showing now.
     fn covered(&self) -> HistoryEntry {
         HistoryEntry {
             owned_url: self.active_owned.borrow().clone(),
             query: self.active_query.borrow().clone(),
-            reloaded: None,
+            address: current_address(),
+            front_in_fragment: self.front_in_fragment.get(),
+            below: Below::Entry,
         }
+    }
+
+    /// The address that shows this navigator's screen at full path `url`,
+    /// and whether the screen is in the fragment. `above_root`: it covers,
+    /// or takes the place of, a screen over the first.
+    fn address_of(&self, url: &str, query: &QueryParams, above_root: bool) -> (String, bool) {
+        let screen = with_query(url, query);
+        let anchor = staging_anchor();
+        let current = current_address();
+        if self.inside || (above_root && (self.in_fragment)(url)) {
+            // Where a page gives way to an adaptive screen, the page is the
+            // one beneath: the covered entry's.
+            let replaced = !runtime_vocabulary::handlers::nav_url_sync::covered_screen_stays();
+            let below = (replaced && !self.inside && !self.front_in_fragment.get())
+                .then(|| self.history.borrow().last().map(|h| split(&h.address).page.to_string()))
+                .flatten();
+            let page = below.unwrap_or_else(|| split(&current).page.to_string());
+            return (nav_address::join(&page, Some(&screen), anchor.as_deref()), true);
+        }
+        // A page moving under an adaptive screen that stays on show keeps
+        // the fragment: its opener encloses this navigator.
+        let kept = REGISTRY
+            .with(|r| {
+                r.borrow().iter().any(|o| {
+                    o.id != self.id
+                        && !o.inside
+                        && o.front_in_fragment.get()
+                        && o.tree.len() < self.tree.len()
+                        && self.tree.starts_with(&o.tree)
+                })
+            })
+            .then(|| screen_in(&current).map(|(screen, _)| screen))
+            .flatten();
+        (nav_address::join(&screen, kept.as_deref(), anchor.as_deref()), false)
     }
 
     /// The portion of `url` THIS navigator owns: the full URL minus the
@@ -597,6 +707,12 @@ thread_local! {
     static PENDING_BACK: Cell<Option<PendingBack>> = const { Cell::new(None) };
     /// The [`Landing`] of the pending back, if it has one.
     static PENDING_LANDING: RefCell<Option<Landing>> = const { RefCell::new(None) };
+    /// The address as of the last write issued or landing seen
+    /// ([`current_address`]).
+    static LOGICAL: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The writes of an adaptive screen opened by a nested navigator before
+    /// the root claimed the boot entry: the page, then each entry to push.
+    static BOOT_OPENS: RefCell<Vec<(String, Vec<String>)>> = const { RefCell::new(Vec::new()) };
     /// The entry this document loaded on already carried our tag, so the
     /// load is a reload of an entry this app wrote. Read before any
     /// navigator mounts, since mounting writes history.
@@ -643,7 +759,7 @@ pub(crate) fn install() {
         let _ = history.set_scroll_restoration("manual");
     }
     let popstate = crate::glue_dom::listen(&window, "popstate", web_glue::dom::ListenerOptions::default(), move |_| {
-        handle_popstate(&pathname());
+        handle_popstate(&browser_address());
     });
     let pageshow = crate::glue_dom::listen(&window, "pageshow", web_glue::dom::ListenerOptions::default(), move |ev| {
         let restored = ev
@@ -671,6 +787,8 @@ pub(crate) fn reset() {
     RECONCILING.with(|c| c.set(false));
     SHOWN_TAG.with(|c| c.set(None));
     WALK.with(|c| c.set(HistoryWalk::Unknown));
+    LOGICAL.with(|a| *a.borrow_mut() = None);
+    BOOT_OPENS.with(|o| o.borrow_mut().clear());
     HISTORY_PORT.with(|p| *p.borrow_mut() = None);
 }
 
@@ -696,61 +814,18 @@ impl UrlSyncService for WebUrlSync {
             active_owned: RefCell::new(String::new()),
             active_query: RefCell::new(split_query(&reg.active_path).1),
             history: RefCell::new(Vec::new()),
+            tree: reg.tree,
+            inside: reg.inside,
+            in_fragment: reg.in_fragment,
+            default_detail: reg.default_detail,
+            front_in_fragment: Cell::new(reg.inside),
         });
         *entry.active_owned.borrow_mut() = entry.owned_of(&reg.active_path);
         REGISTRY.with(|r| r.borrow_mut().push(entry.clone()));
-
-        // Cold-start browser-history seed — ROOT navigator only (a
-        // nested navigator must not stomp the entry its parent owns).
-        // Synchronous: the handlers seat their initial screen (and any
-        // back-stack a link synthesizes below it) before registering, so
-        // the seeded paths are already committed.
-        //
-        // `from_launch_url` gates the whole block: the seed exists
-        // because a COLD START has exactly one history entry, so an
-        // app-synthesized back-stack has no browser counterpart. A root
-        // that remounts MID-session (an auth-signal refresh rebuilding
-        // the shell over a deep URL) resolves the live address bar and
-        // sits under history the browser already holds — replacing and
-        // re-pushing there would split the user's current entry in two.
-        if reg.base.is_empty() && reg.from_launch_url {
-            // Capture the FULL platform path BEFORE any write (so a deeper
-            // nested remainder survives). The fragment survives too: on a
-            // cold load it names the anchor the page opens at
-            // (`nav_anchor`), and the address bar must keep showing it.
-            let full = pathname() + &current_hash();
-            let below = reg.seeded_paths.split_last().map_or(&[][..], |(_, below)| below);
-            // A reload (or a restore of this tab) lands on an entry an
-            // earlier document of this app already tagged; the entries
-            // below it are still in the browser, so none are added.
-            let reload = LOADED_TAGGED.with(|c| c.get());
-            match below.first() {
-                Some(bottom) if !reload => {
-                    // Deep link with screens synthesized below it: give
-                    // each its own entry, so the browser Back button works
-                    // at once.
-                    //
-                    // Tags: the replace keeps the boot entry's key (or
-                    // adopts it), and each push links to the entry below,
-                    // so a programmatic pop knows its exact landing.
-                    replace_state(bottom);
-                    for url in &below[1..] {
-                        push_state(url);
-                    }
-                    push_state(&full);
-                }
-                // Plain mount or reload: claim the current history entry
-                // (clears a stray hash and tags the entry; any other state
-                // on it is kept — see `js_write_entry`) WITHOUT rewriting
-                // the path — replacing with our own slice would clobber a
-                // nested navigator's remainder on a cold deep link.
-                _ => replace_state(&full),
-            }
-            entry.history.borrow_mut().extend(below.iter().map(|url| {
-                let (path, query) = split_query(url);
-                HistoryEntry { owned_url: entry.owned_of(path), query, reloaded: reload.then(|| url.clone()) }
-            }));
-            *entry.active_owned.borrow_mut() = entry.owned_of(split_query(&reg.active_path).0);
+        if reg.inside {
+            record_inside(&entry, &reg.seeded_paths);
+        } else {
+            seed_history(&entry, &reg.seeded_paths, reg.from_launch_url);
         }
         Some(id)
     }
@@ -781,6 +856,15 @@ impl UrlSyncService for WebUrlSync {
         Some(pathname())
     }
 
+    fn current_fragment(&self) -> Option<String> {
+        // As `current_url`: nothing to read while a back of ours is in
+        // flight.
+        if PENDING_BACK.with(|c| c.get()).is_some() {
+            return None;
+        }
+        split(&browser_address()).fragment.map(str::to_string)
+    }
+
     fn before_command(&self, id: u64, cmd: &NavCommand) -> bool {
         if RECONCILING.with(|c| c.get()) {
             // Reconciler echo: history is already correct (the browser
@@ -808,20 +892,27 @@ impl UrlSyncService for WebUrlSync {
                 }
                 let covered = entry.covered();
                 entry.history.borrow_mut().push(covered);
+                let (address, in_fragment) = entry.address_of(url, query, true);
                 *entry.active_owned.borrow_mut() = owned;
                 *entry.active_query.borrow_mut() = query.clone();
-                history_op(HistoryOp::Push(with_staging_fragment(with_query(url, query))));
+                entry.front_in_fragment.set(in_fragment);
+                history_op(HistoryOp::Push(address));
             }
             NavCommand::Replace { url, query, .. } => {
+                let above_root = !entry.history.borrow().is_empty();
+                let (address, in_fragment) = entry.address_of(url, query, above_root);
                 *entry.active_owned.borrow_mut() = entry.owned_of(url);
                 *entry.active_query.borrow_mut() = query.clone();
-                history_op(HistoryOp::Replace(with_staging_fragment(with_query(url, query))));
+                entry.front_in_fragment.set(in_fragment);
+                history_op(HistoryOp::Replace(address));
             }
             NavCommand::Reset { url, query, .. } => {
                 entry.history.borrow_mut().clear();
+                let (address, in_fragment) = entry.address_of(url, query, false);
                 *entry.active_owned.borrow_mut() = entry.owned_of(url);
                 *entry.active_query.borrow_mut() = query.clone();
-                history_op(HistoryOp::Replace(with_staging_fragment(with_query(url, query))));
+                entry.front_in_fragment.set(in_fragment);
+                history_op(HistoryOp::Replace(address));
             }
             NavCommand::Pop => {
                 // The handler commits the pop on the flush; we move the
@@ -838,14 +929,7 @@ impl UrlSyncService for WebUrlSync {
                 // revealed screen's slice, not be written over by it.
                 let revealed = entry.history.borrow_mut().pop();
                 if let Some(h) = revealed {
-                    *entry.active_owned.borrow_mut() = h.owned_url.clone();
-                    *entry.active_query.borrow_mut() = h.query.clone();
-                    history_op(HistoryOp::Back(h.reloaded.map(|url| Landing {
-                        nav: entry.id,
-                        owned: h.owned_url,
-                        query: h.query,
-                        url,
-                    })));
+                    pop_to(&entry, h);
                 }
             }
             NavCommand::Custom(_) => {}
@@ -863,7 +947,75 @@ impl UrlSyncService for WebUrlSync {
     /// didn't record would put every later programmatic pop's
     /// `history.back()` one entry short.
     fn show_fragment(&self, fragment: &str) {
-        history_op(HistoryOp::Replace(pathname() + fragment));
+        let current = current_address();
+        let page = split(&current).page;
+        let adaptive = adaptive_on_show().then(|| screen_in(&current).map(|(screen, _)| screen)).flatten();
+        let anchor = fragment.trim_start_matches('#');
+        history_op(HistoryOp::Replace(nav_address::join(page, adaptive.as_deref(), Some(anchor))));
+    }
+
+    fn default_address(&self, id: u64, path: &str, query: &QueryParams, names_default: bool) {
+        let Some(entry) = entry_by_id(id) else { return };
+        let current = current_address();
+        let screen = with_query(path, query);
+        let shown = screen_in(&current);
+        // A navigator inside the screen has already extended its path.
+        if names_default && shown.as_ref().is_some_and(|(s, _)| s.starts_with(&format!("{path}/"))) {
+            return;
+        }
+        let anchor = shown.filter(|(s, _)| *s == screen).and_then(|(_, a)| a);
+        let (address, in_fragment) = if names_default {
+            (nav_address::join(split(&current).page, Some(&screen), anchor.as_deref()), true)
+        } else {
+            let above_root = !entry.history.borrow().is_empty();
+            entry.address_of(path, query, above_root)
+        };
+        *entry.active_owned.borrow_mut() = entry.owned_of(path);
+        *entry.active_query.borrow_mut() = query.clone();
+        entry.front_in_fragment.set(in_fragment);
+        if address != current {
+            history_op(HistoryOp::Replace(address));
+        }
+    }
+
+    fn opened(&self, id: u64, screens: &[String], fragment: &str, record_only: bool) {
+        let Some(entry) = entry_by_id(id) else { return };
+        let page = split(&current_address()).page.to_string();
+        let anchor = screen_of(fragment).and_then(|s| s.anchor);
+        // A reload's entries are already in the browser.
+        let reload = LOADED_TAGGED.with(|c| c.get());
+        let recorded = record_only || reload;
+        let mut under = page.clone();
+        let mut pushes = Vec::new();
+        for (i, screen) in screens.iter().enumerate() {
+            let (path, query) = split_query(screen);
+            let in_fragment = entry.inside || (entry.in_fragment)(path);
+            let address = if in_fragment {
+                nav_address::join(&page, Some(screen), anchor.filter(|_| i + 1 == screens.len()))
+            } else {
+                screen.clone()
+            };
+            let step = HistoryEntry {
+                address: std::mem::replace(&mut under, address.clone()),
+                below: if recorded { Below::Reloaded } else { Below::Entry },
+                ..entry.covered()
+            };
+            entry.history.borrow_mut().push(step);
+            *entry.active_owned.borrow_mut() = entry.owned_of(path);
+            *entry.active_query.borrow_mut() = query;
+            entry.front_in_fragment.set(in_fragment);
+            pushes.push(address);
+        }
+        if recorded {
+            return;
+        }
+        set_logical(&under);
+        let root_claimed = REGISTRY.with(|r| r.borrow().iter().any(|e| e.tree.len() == 1));
+        if root_claimed {
+            open_entries(&page, &pushes);
+        } else {
+            BOOT_OPENS.with(|o| o.borrow_mut().push((page, pushes)));
+        }
     }
 
     /// The direction of the `popstate` being reconciled ([`walk_between`]).
@@ -880,6 +1032,166 @@ impl UrlSyncService for WebUrlSync {
     }
 }
 
+fn adaptive_on_show() -> bool {
+    REGISTRY.with(|r| r.borrow().iter().any(|e| !e.inside && e.front_in_fragment.get()))
+}
+
+/// The boot entry keeps the page's address, and each screen opened over it
+/// gets an entry of its own.
+fn open_entries(page: &str, screens: &[String]) {
+    history_op(HistoryOp::Replace(page.to_string()));
+    for address in screens {
+        history_op(HistoryOp::Push(address.clone()));
+    }
+}
+
+/// Take the browser back to the step `h`, which the stack is popping to.
+fn pop_to(entry: &NavEntry, h: HistoryEntry) {
+    let leaving = entry.front_in_fragment.replace(h.front_in_fragment);
+    *entry.active_owned.borrow_mut() = h.owned_url.clone();
+    *entry.active_query.borrow_mut() = h.query.clone();
+    // Closing a screen in the fragment leaves the page as it is now: a
+    // navigator under it may have moved since the step was recorded.
+    let address = if leaving && h.below != Below::Reloaded {
+        let current = current_address();
+        let page = split(&current).page;
+        match split(&h.address).fragment {
+            Some(fragment) => format!("{page}#{fragment}"),
+            None => page.to_string(),
+        }
+    } else {
+        h.address
+    };
+    if h.below == Below::Nothing {
+        history_op(HistoryOp::Replace(address));
+        return;
+    }
+    set_logical(&address);
+    let reload = h.below == Below::Reloaded;
+    history_op(HistoryOp::Back((reload || leaving).then(|| Landing {
+        nav: entry.id,
+        owned: h.owned_url,
+        query: h.query,
+        url: address,
+        in_fragment: leaving || h.front_in_fragment,
+        reload,
+    })));
+}
+
+/// The screens a navigator inside an adaptive screen mounted beneath its
+/// first one. The browser has no entry for them: a pop rewrites the current
+/// one, so the address doesn't go on naming the screen that left.
+fn record_inside(entry: &NavEntry, seeded: &[String]) {
+    let Some((_, below)) = seeded.split_last() else { return };
+    entry.history.borrow_mut().extend(below.iter().map(|screen| {
+        let (path, query) = split_query(screen);
+        HistoryEntry {
+            owned_url: entry.owned_of(path),
+            query,
+            address: nav_address::join("", Some(screen), None),
+            front_in_fragment: true,
+            below: Below::Nothing,
+        }
+    }));
+}
+
+/// The browser history a navigator's mount has to make up.
+///
+/// A COLD START has exactly one history entry, so a back-stack a link
+/// synthesized has no browser counterpart. The root claims that entry and
+/// pushes one per screen. A root that remounts MID-session (an auth-signal
+/// refresh rebuilding the shell over a deep URL) resolves the live address
+/// bar and sits under history the browser already holds: `from_launch_url`
+/// is off, and replacing and re-pushing there would split the user's current
+/// entry in two. A nested navigator adds entries only for an adaptive screen
+/// it mounted over its page, since the one the parent owns must stay.
+fn seed_history(entry: &Rc<NavEntry>, seeded: &[String], from_launch_url: bool) {
+    let root = entry.tree.len() == 1;
+    let Some((_, below)) = seeded.split_last().filter(|_| from_launch_url || !root) else {
+        if root {
+            BOOT_OPENS.with(|o| o.borrow_mut().clear());
+        }
+        return;
+    };
+    // Capture the FULL platform address BEFORE any write (so a deeper
+    // nested remainder survives). The fragment survives too: on a cold load
+    // it names an adaptive screen, or the anchor the page opens at.
+    let full = browser_address();
+    // A reload (or a restore of this tab) lands on an entry an earlier
+    // document of this app already tagged; the entries below it are still
+    // in the browser, so none are added.
+    let reload = LOADED_TAGGED.with(|c| c.get());
+    // The page each step shows, and the step's address.
+    let mut page = String::new();
+    let mut steps: Vec<(String, bool)> = Vec::new();
+    for (i, screen) in below.iter().enumerate() {
+        if i > 0 && (entry.in_fragment)(split_query(screen).0) {
+            steps.push((nav_address::join(&page, Some(screen), None), true));
+        } else {
+            page = screen.clone();
+            steps.push((screen.clone(), false));
+        }
+    }
+    let now = split(&full);
+    let top = split_query(now.page).0;
+    // An adaptive screen's own path: it still opens it, and the address
+    // moves the screen into the fragment.
+    let top_in_fragment = !below.is_empty() && (entry.in_fragment)(&entry.active_owned.borrow());
+    let top_address = if top_in_fragment && !top.is_empty() {
+        nav_address::join(&page, Some(now.page), now.fragment)
+    } else {
+        full.clone()
+    };
+    entry.front_in_fragment.set(top_in_fragment);
+    let pushed = if root {
+        match steps.first() {
+            Some((bottom, _)) if !reload => {
+                // Tags: the replace keeps the boot entry's key (or adopts
+                // it), and each push links to the entry below, so a
+                // programmatic pop knows its exact landing.
+                replace_state(bottom);
+                for (address, _) in &steps[1..] {
+                    push_state(address);
+                }
+                push_state(&top_address);
+            }
+            // Plain mount or reload: claim the current history entry
+            // (clears a stray hash and tags the entry; any other state on
+            // it is kept — see `js_write_entry`) WITHOUT rewriting the path
+            // — replacing with our own slice would clobber a nested
+            // navigator's remainder on a cold deep link.
+            _ => replace_state(&top_address),
+        }
+        set_logical(&top_address);
+        !reload
+    } else if top_in_fragment && from_launch_url && !reload && below.len() == 1 {
+        let entries = vec![top_address.clone()];
+        set_logical(&top_address);
+        if REGISTRY.with(|r| r.borrow().iter().any(|e| e.tree.len() == 1)) {
+            open_entries(&page, &entries);
+        } else {
+            BOOT_OPENS.with(|o| o.borrow_mut().push((page.clone(), entries)));
+        }
+        true
+    } else {
+        false
+    };
+    let recorded = match (reload, pushed) {
+        (_, true) => Below::Entry,
+        (true, false) if root => Below::Reloaded,
+        _ => Below::Nothing,
+    };
+    entry.history.borrow_mut().extend(steps.into_iter().zip(below).map(|((address, in_fragment), screen)| {
+        let (path, query) = split_query(screen);
+        HistoryEntry { owned_url: entry.owned_of(path), query, address, front_in_fragment: in_fragment, below: recorded }
+    }));
+    if root {
+        for (page, screens) in BOOT_OPENS.with(|o| std::mem::take(&mut *o.borrow_mut())) {
+            open_entries(&page, &screens);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Popstate reconciliation
 // ---------------------------------------------------------------------------
@@ -888,11 +1200,12 @@ impl UrlSyncService for WebUrlSync {
 /// the navigator(s) whose owned slice changed. Public within the crate
 /// for the browser tests, which drive it directly as well
 /// as through real `history.back()` events.
-pub(crate) fn handle_popstate(new_path: &str) {
+pub(crate) fn handle_popstate(new_address: &str) {
     // Which way the browser went, from the entry it was on to the one it
     // landed on; read before anything below writes history.
     let landed = current_tag();
-    let walk = walk_between(SHOWN_TAG.with(|c| c.replace(landed)), landed);
+    let left = SHOWN_TAG.with(|c| c.replace(landed));
+    let walk = walk_between(left, landed);
     WALK.with(|c| c.set(walk));
     let _walk_reset = WalkReset;
     if let Some(pending) = PENDING_BACK.with(|c| c.take()) {
@@ -932,19 +1245,109 @@ pub(crate) fn handle_popstate(new_path: &str) {
         PENDING_LANDING.with(|c| *c.borrow_mut() = None);
     }
 
-    // The browser hands us path+query; routing runs on the path half and
-    // the query half becomes the restored screen state.
-    let (new_path, new_query) = split_query(new_path);
+    // Routing runs on the path half of the page and of the fragment's
+    // screen; each query half is that screen's restored state.
+    let previous = LOGICAL.with(|a| a.borrow().clone()).unwrap_or_else(|| new_address.to_string());
+    set_logical(new_address);
+    let address = split(new_address);
+    let (page_path, page_query) = split_query(address.page);
+    let screen = address.fragment.and_then(screen_of).map(|s| split_query(&s.screen).0.to_string());
+    let screen_query = address
+        .fragment
+        .and_then(screen_of)
+        .map(|s| split_query(&s.screen).1)
+        .unwrap_or_default();
 
-    let entries: Vec<Rc<NavEntry>> = REGISTRY.with(|r| r.borrow().iter().cloned().collect());
-    let mut dispatched = false;
+    let mut entries: Vec<Rc<NavEntry>> = REGISTRY.with(|r| r.borrow().iter().cloned().collect());
+    entries.sort_by_key(|e| e.tree.len());
+    // The navigator the fragment's screen opens in: the outermost whose
+    // route for it is written there.
+    let opener = screen
+        .as_deref()
+        .and_then(|screen| entries.iter().find(|e| !e.inside && (e.in_fragment)(screen)).cloned());
 
-    for entry in entries {
-        // Not under this navigator's routes at all → not ours.
-        let Some((name, params, _remainder)) = (entry.resolve_entry)(new_path) else {
-            continue;
+    // An untagged entry is a new link (an edited address, a plain `#x`
+    // one), and one whose fragment no route claims is an anchor: it moves
+    // nothing, and leaves an adaptive screen's address in place.
+    let untagged = landed.is_none();
+    if untagged && opener.is_none() {
+        if let Some(anchor) = address.fragment {
+            if adaptive_on_show() {
+                if let Some((screen, _)) = screen_in(&previous) {
+                    replace_state(&nav_address::join(address.page, Some(&screen), Some(anchor)));
+                }
+            }
+            return;
+        }
+    }
+    if untagged && opener.is_some() {
+        // Linked to the entry it covers, so a programmatic pop knows where
+        // it lands.
+        let tag = EntryTag { key: mint_key(), prev: left.map(|t| t.key) };
+        write_entry(None, tag, true);
+    }
+
+    let mut landing = Reconcile { address: new_address, previous: &previous, walk, dispatched: false };
+    // The pages move first, so the adaptive screen opens over its own.
+    for entry in entries.iter().filter(|e| !e.inside && opener.as_ref().map_or(true, |o| o.id != e.id)) {
+        landing.apply(entry, page_path, &page_query, false);
+    }
+    if let (Some(opener), Some(screen)) = (&opener, &screen) {
+        if let Some(page) = opener.page_beneath() {
+            if (opener.resolve_entry)(page_path).is_some() && opener.owned_of(page_path) != page {
+                landing.apply(opener, page_path, &page_query, false);
+            }
+        }
+        landing.apply(opener, screen, &screen_query, true);
+    }
+    for entry in entries.iter().filter(|e| e.inside) {
+        match &screen {
+            Some(screen) if (entry.resolve_entry)(screen).is_some() => {
+                landing.apply(entry, screen, &screen_query, true)
+            }
+            _ => landing.apply(entry, page_path, &page_query, true),
+        }
+    }
+
+    // The staged commands commit on a flush; popstate fires outside
+    // every wrapped author callback, so queue one explicitly.
+    if landing.dispatched {
+        crate::newcore::schedule_flush();
+    }
+}
+
+/// One landing being applied to the navigators.
+struct Reconcile<'a> {
+    /// The address landed on, and the one left.
+    address: &'a str,
+    previous: &'a str,
+    walk: HistoryWalk,
+    dispatched: bool,
+}
+
+impl Reconcile<'_> {
+    /// Bring `entry` to the screen at full path `path`.
+    fn apply(&mut self, entry: &NavEntry, path: &str, query: &QueryParams, in_fragment: bool) {
+        // The default detail is the list's screen as far as history goes:
+        // the stack decides whether it shows, and then says so.
+        let default = entry.default_detail.as_ref().and_then(|d| d());
+        let as_list = default.filter(|d| {
+            if !in_fragment || d.path != path {
+                return false;
+            }
+            let list = entry.owned_of(&d.list);
+            let history = entry.history.borrow();
+            let has_list = *entry.active_owned.borrow() == list || history.iter().any(|h| h.owned_url == list);
+            let has_entry = history.iter().any(|h| h.owned_url == entry.owned_of(path));
+            has_list && !has_entry && (self.walk != HistoryWalk::Forward || d.wide)
+        });
+        let (path, query, in_fragment) = match &as_list {
+            Some(d) => (d.list.as_str(), QueryParams::default(), entry.inside || (entry.in_fragment)(&d.list)),
+            None => (path, query.clone(), in_fragment),
         };
-        let owned = entry.owned_of(new_path);
+        // Not under this navigator's routes at all → not ours.
+        let Some((name, params, _remainder)) = (entry.resolve_entry)(path) else { return };
+        let owned = entry.owned_of(path);
         // Our slice is unchanged AND the state is unchanged → the change
         // belongs to a NESTED navigator; touching our screen would tear its
         // subtree down mid-transition. Skip.
@@ -953,78 +1356,65 @@ pub(crate) fn handle_popstate(new_path: &str) {
         // is a real change to THIS navigator's screen state, and skipping it
         // would leave the screen showing state the address bar disagrees
         // with.
-        if owned == *entry.active_owned.borrow() && new_query == *entry.active_query.borrow() {
-            continue;
-        }
-
-        let relative = owned
-            .strip_prefix(entry.base.as_str())
-            .unwrap_or(&owned)
-            .to_string();
-
-        // Backward: the new owned slice matches an entry in our recorded
-        // history. A stack goes back by POPPING that many entries (the
-        // browser collapses a multi-entry jump into one popstate); a
-        // depth-less swap re-SELECTs the previous route.
-        let match_idx = entry
-            .history
-            .borrow()
-            .iter()
-            .rposition(|h| h.owned_url == owned);
-        if let Some(idx) = match_idx {
-            RECONCILING.with(|c| c.set(true));
-            match entry.kind {
-                NavSyncKind::Swap => (entry.dispatch)(NavCommand::Select {
-                    name,
-                    url: relative,
-                    params,
-                    query: new_query.clone(),
-                }),
-                NavSyncKind::Stack => {
-                    let pops = entry.history.borrow().len() - idx;
-                    for _ in 0..pops {
-                        (entry.dispatch)(NavCommand::Pop);
+        if owned == *entry.active_owned.borrow() && query == *entry.active_query.borrow() {
+            entry.front_in_fragment.set(in_fragment);
+        } else {
+            let relative = owned.strip_prefix(entry.base.as_str()).unwrap_or(&owned).to_string();
+            // Backward: the screen matches a step in our recorded history,
+            // by the whole address if one has it. A stack goes back by
+            // POPPING that many entries (the browser collapses a multi-entry
+            // jump into one popstate); a depth-less swap re-SELECTs the
+            // previous route.
+            let match_idx = {
+                let history = entry.history.borrow();
+                history
+                    .iter()
+                    .rposition(|h| h.owned_url == owned && h.address == self.address)
+                    .or_else(|| history.iter().rposition(|h| h.owned_url == owned))
+            };
+            if let Some(idx) = match_idx {
+                RECONCILING.with(|c| c.set(true));
+                match entry.kind {
+                    NavSyncKind::Swap => (entry.dispatch)(NavCommand::Select {
+                        name,
+                        url: relative,
+                        params,
+                        query: query.clone(),
+                    }),
+                    NavSyncKind::Stack => {
+                        let pops = entry.history.borrow().len() - idx;
+                        for _ in 0..pops {
+                            (entry.dispatch)(NavCommand::Pop);
+                        }
                     }
                 }
+                RECONCILING.with(|c| c.set(false));
+                // Bookkeeping: drop the popped-over entries.
+                entry.history.borrow_mut().truncate(idx);
+            } else {
+                // Forward (or unknown) navigation: the verb matches the
+                // navigator kind (`Select` for swap, `Push` for stacks).
+                let covered = HistoryEntry { address: self.previous.to_string(), ..entry.covered() };
+                let cmd = match entry.kind {
+                    NavSyncKind::Swap => NavCommand::Select { name, url: relative, params, query: query.clone() },
+                    NavSyncKind::Stack => NavCommand::Push { name, url: relative, params, query: query.clone() },
+                };
+                RECONCILING.with(|c| c.set(true));
+                (entry.dispatch)(cmd);
+                RECONCILING.with(|c| c.set(false));
+                entry.history.borrow_mut().push(covered);
             }
-            RECONCILING.with(|c| c.set(false));
-            dispatched = true;
-            // Bookkeeping: drop the popped-over entries.
-            entry.history.borrow_mut().truncate(idx);
+            self.dispatched = true;
             *entry.active_owned.borrow_mut() = owned;
-            *entry.active_query.borrow_mut() = new_query.clone();
-        } else {
-            // Forward (or unknown) navigation: the verb matches the
-            // navigator kind (`Select` for swap, `Push` for stacks).
-            let covered = entry.covered();
-            let cmd = match entry.kind {
-                NavSyncKind::Swap => NavCommand::Select {
-                    name,
-                    url: relative,
-                    params,
-                    query: new_query.clone(),
-                },
-                NavSyncKind::Stack => NavCommand::Push {
-                    name,
-                    url: relative,
-                    params,
-                    query: new_query.clone(),
-                },
-            };
-            RECONCILING.with(|c| c.set(true));
-            (entry.dispatch)(cmd);
-            RECONCILING.with(|c| c.set(false));
-            dispatched = true;
-            entry.history.borrow_mut().push(covered);
-            *entry.active_owned.borrow_mut() = owned;
-            *entry.active_query.borrow_mut() = new_query.clone();
+            *entry.active_query.borrow_mut() = query;
+            entry.front_in_fragment.set(in_fragment);
         }
-    }
-
-    // The staged commands commit on a flush; popstate fires outside
-    // every wrapped author callback, so queue one explicitly.
-    if dispatched {
-        crate::newcore::schedule_flush();
+        // A window too narrow for the default shows the list: say so.
+        if let Some(d) = as_list.filter(|d| !d.wide) {
+            let page = split(self.address).page;
+            let list = in_fragment.then_some(d.list.as_str());
+            history_op(HistoryOp::Replace(nav_address::join(page, list, None)));
+        }
     }
 }
 
@@ -1048,7 +1438,7 @@ pub(crate) fn handle_page_restored() {
         QUEUED_HISTORY_OPS.with(|q| q.borrow_mut().clear());
         PENDING_LANDING.with(|c| *c.borrow_mut() = None);
     }
-    handle_popstate(&pathname());
+    handle_popstate(&browser_address());
 }
 
 // ===========================================================================
@@ -1716,7 +2106,7 @@ mod tests {
             runtime_shared::primitives::navigator::set_initial_path(None);
         };
         boot();
-        assert_eq!(sim.borrow().entries, ["/", "/projects", "/projects/42"], "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().entries, ["/", "/projects", "/projects#projects/42"], "{:?}", sim.borrow().log);
         for _ in 0..3 {
             stop();
             let _mount = setup_mount();
@@ -1745,7 +2135,7 @@ mod tests {
         nav.show(&OTHER, ());
         crate::newcore::flush_sync();
         deliver_self_back(&sim);
-        assert_eq!(sim.borrow().current(), "/other", "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().current(), "/projects#other", "{:?}", sim.borrow().log);
         assert!(text_of(&mount).contains("other-screen"), "{}", text_of(&mount));
         // What the stack recorded as covered is what a pop returns to.
         nav.push(&NOTE, ());
@@ -1753,7 +2143,7 @@ mod tests {
         nav.pop();
         crate::newcore::flush_sync();
         deliver_self_back(&sim);
-        assert_eq!(sim.borrow().current(), "/other", "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().current(), "/projects#other", "{:?}", sim.borrow().log);
         browser_back(&sim);
         assert_eq!(sim.borrow().current(), "/projects", "{:?}", sim.borrow().log);
         assert!(!text_of(&mount).contains("other-screen"), "{}", text_of(&mount));
@@ -1990,6 +2380,14 @@ mod tests {
     }
 
     impl SettingsApp {
+        /// Boot at an address that already has Settings open, and wait for
+        /// the frames it and its own stack open in.
+        async fn restart(default: runtime_vocabulary::prims::DefaultDetail) -> Self {
+            let app = Self::boot(default).await;
+            sleep_ms(50).await;
+            app
+        }
+
         async fn boot(default: runtime_vocabulary::prims::DefaultDetail) -> Self {
             use runtime_shared::Breakpoint;
             use runtime_vocabulary::prims::{Presentation, StackNav};
@@ -2080,15 +2478,15 @@ mod tests {
         let app = SettingsApp::boot(runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ())).await;
         app.open().await;
         assert!(beside_the_categories("general-screen"), "{}", text_of(&body()));
-        assert_eq!(sim.borrow().entries, ["/projects", "/settings"], "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().entries, ["/projects", "/projects#settings/general"], "{:?}", sim.borrow().log);
         app.choose(&NOTIFICATIONS);
-        assert_eq!(sim.borrow().current(), "/settings/notifications");
+        assert_eq!(sim.borrow().current(), "/projects#settings/notifications");
         app.choose(&SECURITY);
-        assert_eq!(sim.borrow().entries, ["/projects", "/settings", "/settings/security"]);
+        assert_eq!(sim.borrow().entries, ["/projects", "/projects#settings/general", "/projects#settings/security"]);
         assert!(beside_the_categories("security-screen"), "{}", text_of(&body()));
 
         browser_back(&sim);
-        assert_eq!(sim.borrow().current(), "/settings");
+        assert_eq!(sim.borrow().current(), "/projects#settings/general");
         assert!(beside_the_categories("general-screen"), "{}", text_of(&body()));
         browser_back(&sim);
         assert_eq!(sim.borrow().current(), "/projects");
@@ -2107,7 +2505,7 @@ mod tests {
         let app = SettingsApp::boot(default()).await;
         app.open().await;
         app.choose(&SECURITY);
-        assert_eq!(sim.borrow().entries, ["/projects", "/settings/security"], "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().entries, ["/projects", "/projects#settings/security"], "{:?}", sim.borrow().log);
         browser_back(&sim);
         assert_eq!(sim.borrow().current(), "/projects");
         assert!(!shows("categories-screen"), "{}", text_of(&body()));
@@ -2118,7 +2516,7 @@ mod tests {
         assert!(shows("security-screen") && !shows("categories-screen"), "pushed: {}", text_of(&body()));
         app.arrow();
         assert!(shows("categories-screen") && !shows("security-screen"), "{}", text_of(&body()));
-        assert_eq!(sim.borrow().entries, ["/projects", "/settings"], "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().entries, ["/projects", "/projects#settings"], "{:?}", sim.borrow().log);
         stop();
     }
 
@@ -2132,9 +2530,161 @@ mod tests {
         let default = runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ()).fold_own_link(true);
         let _app = SettingsApp::boot(default).await;
         assert!(beside_the_categories("general-screen"), "{}", text_of(&body()));
-        assert_eq!(sim.borrow().current(), "/settings", "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().current(), "/projects#settings/general", "{:?}", sim.borrow().log);
         browser_back(&sim);
         assert_eq!(sim.borrow().current(), "/projects");
+        assert!(!shows("categories-screen"), "{}", text_of(&body()));
+        stop();
+    }
+
+    /// T-41 (UC-15, BR-39): Settings over a sorted page, a category, a
+    /// reload, Back twice and Forward twice.
+    #[wasm_bindgen_test]
+    async fn an_adaptive_screen_is_written_over_its_page_through_a_reload() {
+        // Installed before the launch path is seeded, or its own seed wins.
+        crate::url_provider::install_url_provider();
+        const PAGE: &str = "/projects?sort=name";
+        const GENERAL_AT: &str = "/projects?sort=name#settings/general";
+        const SECURITY_AT: &str = "/projects?sort=name#settings/security";
+        let default = || runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ());
+        let (_mount, sim) = setup_sim(PAGE);
+        let app = SettingsApp::boot(default()).await;
+        app.open().await;
+        assert_eq!(sim.borrow().entries, [PAGE, GENERAL_AT], "{:?}", sim.borrow().log);
+        app.choose(&SECURITY);
+        assert_eq!(sim.borrow().entries, [PAGE, GENERAL_AT, SECURITY_AT], "{:?}", sim.borrow().log);
+
+        stop();
+        let _mount = setup_mount();
+        arm_sim_history(&sim);
+        runtime_shared::primitives::navigator::set_initial_path(Some(PAGE.to_string()));
+        let _app = SettingsApp::restart(default()).await;
+        runtime_shared::primitives::navigator::set_initial_path(None);
+        assert!(beside_the_categories("security-screen"), "{}", text_of(&body()));
+        assert_eq!(sim.borrow().entries.len(), 3, "a reload adds none: {:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().current(), SECURITY_AT);
+
+        browser_back(&sim);
+        assert_eq!(sim.borrow().current(), GENERAL_AT);
+        assert!(beside_the_categories("general-screen"), "{}", text_of(&body()));
+        browser_back(&sim);
+        assert_eq!(sim.borrow().current(), PAGE);
+        assert!(!shows("categories-screen") && shows("projects-screen"), "{}", text_of(&body()));
+        browser_forward(&sim);
+        sleep_ms(50).await;
+        assert!(beside_the_categories("general-screen"), "{}", text_of(&body()));
+        browser_forward(&sim);
+        assert!(beside_the_categories("security-screen"), "{}", text_of(&body()));
+        assert_eq!(sim.borrow().current(), SECURITY_AT);
+        assert_eq!(sim.borrow().entries.len(), 3, "{:?}", sim.borrow().log);
+        stop();
+    }
+
+    /// T-41 (BR-39): a tab change under a non-modal surface moves the page
+    /// and keeps the fragment, and closing leaves the new page.
+    #[wasm_bindgen_test]
+    async fn a_page_change_under_a_surface_keeps_the_fragment() {
+        use runtime_shared::Breakpoint;
+        use runtime_vocabulary::prims::Presentation;
+        const CHAT: Route<()> = Route::<()>::new("chat", "");
+        const FILES: Route<()> = Route::<()>::new("files", "/files");
+        const PANEL: Route<()> = Route::<()>::new("panel", "/panel");
+        let (mount, sim) = setup_sim("/");
+        let outer: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let tabs: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let (fill, fill_tabs) = (outer.clone(), tabs.clone());
+        start(move || {
+            let page = |label: &'static str| move |_: ()| runtime_vocabulary::text().content(label).build();
+            let fill_tabs = fill_tabs.clone();
+            let fill = fill.clone();
+            stack_navigator(&ROOT)
+                .screen(ROOT, move |_| {
+                    let fill_tabs = fill_tabs.clone();
+                    runtime_vocabulary::builders::swap_navigator(&CHAT)
+                        .screen(CHAT, page("chat-screen"))
+                        .screen(FILES, page("files-screen"))
+                        .layout(|| navigator_outlet().build())
+                        .on_handle(move |h| *fill_tabs.borrow_mut() = Some(h))
+                        .build()
+                })
+                .screen(PANEL, page("panel-screen"))
+                .present(PANEL, Presentation::adaptive(region()).wide_from(Breakpoint::Xs))
+                .layout(|| {
+                    let stack = runtime_world::inject::<runtime_vocabulary::prims::StackNav>().expect("in layout");
+                    let presented = (stack.presented)();
+                    runtime_vocabulary::view().child(navigator_outlet().build()).child(presented).build()
+                })
+                .on_handle(move |h| *fill.borrow_mut() = Some(h))
+                .build()
+        });
+        sleep_ms(50).await;
+        let outer = outer.borrow().clone().expect("mounted");
+        outer.push(&PANEL, ());
+        crate::newcore::flush_sync();
+        assert_eq!(sim.borrow().current(), "/#panel", "{:?}", sim.borrow().log);
+        tabs.borrow().clone().expect("mounted").select(&FILES, ());
+        crate::newcore::flush_sync();
+        assert_eq!(sim.borrow().current(), "/files#panel", "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().entries.len(), 3, "{:?}", sim.borrow().log);
+
+        outer.pop();
+        crate::newcore::flush_sync();
+        deliver_self_back(&sim);
+        assert_eq!(sim.borrow().current(), "/files", "{:?}", sim.borrow().log);
+        assert!(text_of(&mount).contains("files-screen"), "{}", text_of(&mount));
+        assert!(!text_of(&mount).contains("panel-screen"), "{}", text_of(&mount));
+        stop();
+    }
+
+    /// A category opened by its own path has no entry for the list, so a
+    /// pop to it rewrites the address it leaves.
+    #[wasm_bindgen_test]
+    async fn a_pop_from_a_cold_category_names_what_it_shows() {
+        // Installed before the launch path is seeded, or its own seed wins.
+        crate::url_provider::install_url_provider();
+        let (_mount, sim) = setup_sim("/settings/security");
+        runtime_shared::primitives::navigator::set_initial_path(Some("/settings/security".to_string()));
+        let app = SettingsApp::restart(runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ())).await;
+        runtime_shared::primitives::navigator::set_initial_path(None);
+        assert_eq!(sim.borrow().entries, ["/projects", "/projects#settings/security"], "{:?}", sim.borrow().log);
+        app.inner.borrow().as_ref().expect("settings is open").pop();
+        crate::newcore::flush_sync();
+        let showing = ["categories-screen", "general-screen", "security-screen"].map(shows);
+        assert_eq!(showing, [true, true, false], "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().current(), "/projects#settings/general", "{:?}", sim.borrow().log);
+        stop();
+    }
+
+    /// BR-42 (UC-18): an anchor inside an adaptive screen is joined to it.
+    #[wasm_bindgen_test]
+    async fn an_anchor_inside_an_adaptive_screen_keeps_the_screen_in_the_address() {
+        let (_mount, sim) = setup_sim("/projects");
+        let app = SettingsApp::boot(runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ())).await;
+        app.open().await;
+        assert!(runtime_vocabulary::handlers::navigate("#photo"));
+        crate::newcore::flush_sync();
+        assert_eq!(sim.borrow().current(), "/projects#settings/general;photo", "{:?}", sim.borrow().log);
+        stop();
+    }
+
+    /// BR-38: an adaptive screen's own path opens it, and the address is
+    /// rewritten over the page with the entries BR-23 gives.
+    #[wasm_bindgen_test]
+    async fn an_own_path_is_rewritten_into_the_fragment() {
+        // Installed before the launch path is seeded, or its own seed wins.
+        crate::url_provider::install_url_provider();
+        let (_mount, sim) = setup_sim("/settings");
+        runtime_shared::primitives::navigator::set_initial_path(Some("/settings".to_string()));
+        let _app = SettingsApp::restart(runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ())).await;
+        runtime_shared::primitives::navigator::set_initial_path(None);
+        assert!(beside_the_categories("general-screen"), "{}", text_of(&body()));
+        assert_eq!(
+            sim.borrow().entries,
+            ["/projects", "/projects#settings/general"],
+            "{:?}",
+            sim.borrow().log
+        );
+        browser_back(&sim);
         assert!(!shows("categories-screen"), "{}", text_of(&body()));
         stop();
     }
@@ -2174,7 +2724,7 @@ mod tests {
         assert!(text_of(&mount).contains("first-screen"), "{}", text_of(&mount));
         nav.show(&PROJECT, ());
         crate::newcore::flush_sync();
-        assert_eq!(sim.borrow().entries, ["/", "/projects/42"], "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().entries, ["/", "/projects#projects/42"], "{:?}", sim.borrow().log);
         browser_back(&sim);
         assert_eq!(sim.borrow().current(), "/");
         let text = text_of(&mount);

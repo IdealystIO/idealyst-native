@@ -32,6 +32,7 @@ use crate::prims::{
 mod graphics;
 mod lazy;
 mod media;
+pub mod nav_address;
 pub(crate) mod nav_anchor;
 mod nav_scroll;
 mod navigator;

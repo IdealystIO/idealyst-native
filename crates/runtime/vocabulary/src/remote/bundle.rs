@@ -792,6 +792,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
                 push_when_narrowed: d.push_when_narrowed,
                 back_leaves: d.back_leaves,
                 fold_own_link: d.fold_own_link,
+                in_fragment: d.in_fragment,
             }),
             screen_behavior,
         };
@@ -1254,7 +1255,13 @@ fn wire_presentations(
             // Where the form changes. With one form at every width it
             // doesn't matter which rank is sent.
             let from = BREAKPOINTS.iter().position(|bp| p.presenter_at(Some(*bp)) == wide).unwrap_or(0);
-            WirePresentation { route: route.to_owned(), wide: index(wide), compact: index(compact), from: from as u8 }
+            WirePresentation {
+                route: route.to_owned(),
+                wide: index(wide),
+                compact: index(compact),
+                from: from as u8,
+                in_fragment: p.fragment_setting() != Some(false),
+            }
         })
         .collect();
     let presenters = presenters

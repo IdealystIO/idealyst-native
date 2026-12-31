@@ -161,7 +161,9 @@ pub mod wasm;
 /// - 37: [`Node::StackNavigator`] carries `default_detail`, its
 ///   `WireStackNav` carries `front_path` and `WirePresented` carries
 ///   `keeps_open`.
-pub const CODEC_VERSION: u32 = 37;
+/// - 38: `WirePresentation` carries `in_fragment`, and `WireDefaultDetail` an
+///   optional `in_fragment`.
+pub const CODEC_VERSION: u32 = 38;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -3092,6 +3094,7 @@ pub struct WireDefaultDetail {
     pub push_when_narrowed: bool,
     pub back_leaves: bool,
     pub fold_own_link: bool,
+    pub in_fragment: Option<bool>,
 }
 
 /// A stack's `Presenter`; `build` takes a [`WirePresented`] and replies a
@@ -3111,6 +3114,8 @@ pub struct WirePresentation {
     pub wide: Option<u32>,
     pub compact: Option<u32>,
     pub from: u8,
+    /// `false` keeps the route's own path in the address.
+    pub in_fragment: bool,
 }
 
 /// `Presented` as it crosses to a bundle's presenter: its signals as

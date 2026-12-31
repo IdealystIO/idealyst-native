@@ -1235,3 +1235,61 @@ fn a_remote_default_detail_behaves_like_the_native_one() {
     ];
     assert_eq!(native, wanted, "\n{}", native.join("\n"));
 }
+
+/// What a navigator tells URL sync about its addresses: which paths it
+/// writes in the fragment, and what it writes for its default.
+fn presented_addresses(remote: bool, with_default: bool) -> Vec<String> {
+    use runtime_shared::primitives::navigator::{NavCommand, QueryParams};
+    use runtime_vocabulary::handlers::nav_url_sync::{
+        clear_url_sync_service, install_url_sync_service, CommittedKind, NavSyncRegistration, UrlSyncService,
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct Probe(Rc<RefCell<Vec<String>>>);
+    impl UrlSyncService for Probe {
+        fn register(&self, reg: NavSyncRegistration) -> Option<u64> {
+            for path in ["/items/3", "/notes/1"] {
+                self.0.borrow_mut().push(format!("{path} in fragment: {}", (reg.in_fragment)(path)));
+            }
+            Some(1)
+        }
+        fn before_command(&self, _id: u64, _cmd: &NavCommand) -> bool {
+            false
+        }
+        fn default_address(&self, _id: u64, path: &str, _query: &QueryParams, names_default: bool) {
+            self.0.borrow_mut().push(format!("address {path} names the default: {names_default}"));
+        }
+        fn after_commit(&self, _id: u64, _kind: CommittedKind) {}
+        fn deregister(&self, _id: u64) {}
+    }
+
+    let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+    install_url_sync_service(Rc::new(Probe(heard.clone())));
+    let p = Presented::mount_as(remote, with_default);
+    p.resize(COMPACT);
+    p.resize(WIDE);
+    p.finish();
+    clear_url_sync_service();
+    heard.take()
+}
+
+/// T-43 (DB-7): a bundle's `in_fragment` values cross.
+#[test]
+fn a_remote_stacks_addresses_are_the_native_ones() {
+    for with_default in [false, true] {
+        let native = presented_addresses(false, with_default);
+        assert_eq!(presented_addresses(true, with_default), native, "with default {with_default}");
+        assert_eq!(native[..2], ["/items/3 in fragment: true", "/notes/1 in fragment: false"]);
+        if with_default {
+            assert_eq!(
+                native[2..],
+                [
+                    "address /items/1 names the default: true",
+                    "address / names the default: false",
+                    "address /items/1 names the default: true",
+                ]
+            );
+        }
+    }
+}

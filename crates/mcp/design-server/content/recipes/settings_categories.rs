@@ -22,16 +22,24 @@
 //! the client's first frame.
 //!
 //! `.default_detail(DefaultDetail::new(GENERAL, ()))` is the whole feature.
-//! The default isn't a navigation: it adds nothing to the depth, the URL or
-//! the browser history, and narrowing the window leaves the bare list. Three
-//! opt-ins change that:
+//! The default isn't a navigation: it adds nothing to the depth or the
+//! browser history, and narrowing the window leaves the bare list.
+//!
+//! Settings and its categories are presented, so they are written in the
+//! address over the page beneath: `/#settings/notifications`, and
+//! `/#settings/general` while the default shows. A reload or a shared link
+//! brings that back. `/settings` and `/settings/notifications` still open
+//! them.
+//!
+//! Three opt-ins change what the history holds:
 //!
 //! - `push_when_narrowed(true)`: narrowing keeps the showing category as a
 //!   pushed screen.
 //! - `back_leaves(true)`: Back from a chosen category leaves Settings in one
 //!   step.
 //! - `fold_own_link(true)`: on a wide window a link to `/settings/general`
-//!   shows the default at `/settings`.
+//!   becomes the default rather than an entry. A default the address names,
+//!   as here, does that without it.
 //!
 //! What the app does:
 //! - Marks the open row from `front_path`. `active_path` stays `/settings`

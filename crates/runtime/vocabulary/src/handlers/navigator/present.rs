@@ -95,6 +95,9 @@ pub(in super::super) struct DefaultSpec {
     push_when_narrowed: bool,
     back_leaves: bool,
     fold_own_link: bool,
+    /// The address names the default while it shows (`nav_address`), so an
+    /// entry for its path over the list becomes it, `fold_own_link` or not.
+    written: bool,
 }
 
 impl DefaultSpec {
@@ -104,11 +107,18 @@ impl DefaultSpec {
         presentations: &HashMap<&'static str, Presentation>,
         base: &str,
         initial: &str,
+        fragment_routes: &HashSet<&'static str>,
+        inside: bool,
     ) -> Self {
         let (url, query) = split_query(&default.url);
         let path = join_path(base, url);
         let presented = presentations.keys().copied().collect();
-        let list = parents_of(screens, &presented, base, &path).pop().map_or_else(|| initial.to_string(), |(_, _, p)| p);
+        let (list_route, list) = parents_of(screens, &presented, base, &path)
+            .pop()
+            .map_or_else(|| (None, initial.to_string()), |(route, _, p)| (Some(route), p));
+        let list_in_fragment = inside
+            || (list_route.is_some_and(|r| fragment_routes.contains(r)) && url_key(&list) != url_key(initial));
+        let capable = inside || fragment_routes.contains(default.route);
         Self {
             route: default.route,
             list: url_key(&list),
@@ -117,6 +127,7 @@ impl DefaultSpec {
             push_when_narrowed: default.push_when_narrowed,
             back_leaves: default.back_leaves,
             fold_own_link: default.fold_own_link,
+            written: capable && default.in_fragment.unwrap_or(list_in_fragment),
         }
     }
 
@@ -427,6 +438,11 @@ pub(super) struct Presenting<H: NavCaps + 'static> {
     focus_in_move: RefCell<Option<(Mounted, Box<dyn Any>)>>,
     default: Option<DefaultSpec>,
     parked: RefCell<Option<Parked<H::Node>>>,
+    /// The adaptive screens of the address's fragment, until the width is
+    /// known, with the stack's depth when they were read.
+    opening: RefCell<Option<(usize, Opening)>>,
+    /// The list's seat while the address names the default over it.
+    named: Cell<Option<u64>>,
     wiring: OnceCell<Wiring<H>>,
     #[cfg(feature = "robot")]
     robot_at_root: crate::robot::CapturedParent,
@@ -485,13 +501,14 @@ impl<H: NavCaps + 'static> Presenting<H> {
         behavior_of: Option<Rc<dyn Fn(&dyn Any) -> ScreenBehavior>>,
         header_of: Option<Rc<dyn Fn(&dyn Any) -> StackHeaderState>>,
         default: Option<DefaultSpec>,
+        width_known: bool,
     ) -> Option<Self> {
         if presentations.is_empty() {
             return None;
         }
         let web = matches!(runtime_shared::platform(), runtime_shared::Platform::Web);
-        let ready = signal(!web);
-        if web {
+        let ready = signal(!web || width_known);
+        if web && !width_known {
             let frame = runtime_shared::scheduling::after_animation_frame(move || {
                 if ready.is_alive() {
                     ready.set(true);
@@ -519,10 +536,23 @@ impl<H: NavCaps + 'static> Presenting<H> {
             focus_in_move: RefCell::new(None),
             default,
             parked: RefCell::new(None),
+            opening: RefCell::new(None),
+            named: Cell::new(None),
             wiring: OnceCell::new(),
             #[cfg(feature = "robot")]
             robot_at_root: crate::robot::capture_parent(),
         })
+    }
+
+    /// Whether the screens are laid out for a width, so presented ones can
+    /// be told from pushed ones.
+    pub(super) fn width_known(&self) -> bool {
+        self.at.get().is_some()
+    }
+
+    /// Whether the address names the default detail while it shows.
+    pub(super) fn default_written(&self) -> bool {
+        self.default.as_ref().is_some_and(|d| d.written)
     }
 
     /// The breakpoint to lay out for. Tracked.
@@ -1198,6 +1228,12 @@ impl<H: NavCaps + 'static> StackShared<H> {
             p.at.set(breakpoint);
             return;
         }
+        let opening = breakpoint.and_then(|_| p.opening.borrow_mut().take());
+        // One the app has navigated away from in the meantime is dropped.
+        if let Some((_, opening)) = opening.filter(|(depth, _)| *depth == self.stack.borrow().len()) {
+            self.open_deferred(opening, breakpoint);
+            return;
+        }
         let (old, before) = (self.current_plan(), self.before());
         self.keep_offsets();
         p.at.set(breakpoint);
@@ -1219,6 +1255,91 @@ impl<H: NavCaps + 'static> StackShared<H> {
             }
             self.settle(before, change);
         }
+        if p.default.is_some() {
+            self.sync_default_address(&self.wiring().sync);
+        }
+    }
+
+    /// Hold `opening` for the first breakpoint.
+    pub(super) fn defer_opening(&self, opening: Opening) {
+        if let Some(p) = &self.presenting {
+            *p.opening.borrow_mut() = Some((self.stack.borrow().len(), opening));
+        }
+    }
+
+    /// Put the fragment's screens over the page, at rest, now that the width
+    /// is known.
+    fn open_deferred(&self, opening: Opening, breakpoint: Option<Breakpoint>) {
+        let p = self.presenting();
+        // For the navigators those screens mount.
+        let _link = inbound::LinkPathGuard::set(Rc::from(format!("#{}", opening.fragment)));
+        let before = self.before();
+        self.keep_offsets();
+        p.at.set(breakpoint);
+        let mut change = Change::none();
+        self.take_default_off();
+        let under = self.stack.borrow().len();
+        self.push_cold(&opening);
+        if self.retention.get() != StackRetention::Rebuild {
+            (under..under + opening.over.len()).for_each(|at| self.materialize(at));
+        }
+        let folded = self.sync_default(&mut change).is_some();
+        self.sync_mirrors();
+        self.settle(before, change);
+        let mut paths = opening.paths();
+        let sync = &self.wiring().sync;
+        // A default the address names isn't a history entry of its own.
+        if folded && p.default_written() {
+            paths.pop();
+        }
+        sync.opened(&paths, &opening.fragment, opening.record_only);
+        if folded && !p.default_written() {
+            self.tell_folded(!opening.record_only);
+        }
+        self.sync_default_address(sync);
+        self.publish_depth();
+        self.sync_chrome();
+    }
+
+    /// Tell URL sync when the default starts or stops being what the address
+    /// names. The address changes in place.
+    pub(super) fn sync_default_address(&self, sync: &SyncSlot) {
+        let Some(p) = &self.presenting else { return };
+        let Some(d) = p.default.as_ref().filter(|d| d.written) else { return };
+        let stack = self.stack.borrow();
+        let showing = match stack.as_slice() {
+            [.., list, top] if top.default => seat_id(list).map(|id| (id, with_query(&top.path, &top.query))),
+            _ => None,
+        };
+        let told = match showing {
+            Some((list, address)) => {
+                p.named.set(Some(list));
+                Some((address, true))
+            }
+            None => {
+                let named = p.named.take();
+                stack
+                    .last()
+                    .filter(|top| named.is_some() && seat_id(top) == named && d.is_list(&top.path))
+                    .map(|top| (with_query(&top.path, &top.query), false))
+            }
+        };
+        drop(stack);
+        if let Some((address, names_default)) = told {
+            let (path, query) = split_query(&address);
+            sync.default_address(path, &query, names_default);
+        }
+    }
+
+    /// What URL sync asks when it has to know which path is the default's and
+    /// which the list's.
+    pub(super) fn default_in_address(&self) -> Option<url_sync::DefaultAddress> {
+        let d = self.presenting.as_ref()?.default.as_ref().filter(|d| d.written)?;
+        Some(url_sync::DefaultAddress {
+            path: d.path.clone(),
+            list: d.list.clone(),
+            wide: self.default_presenter().is_some(),
+        })
     }
 
     /// Where things are, read before the stack or the breakpoint changes.
@@ -1329,6 +1450,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
             self.sync_mirrors();
         }
         self.settle(before, change);
+        if self.presenting().default.is_some() {
+            self.sync_default_address(&self.wiring().sync);
+        }
     }
 
     // --- The default detail ---
@@ -1395,6 +1519,17 @@ impl<H: NavCaps + 'static> StackShared<H> {
 
     /// `push_when_narrowed`: the showing default becomes an entry.
     fn keep_default_as_entry(&self) {
+        // The entry that named the default goes back to the list's address
+        // first, or Back would land on one that names the default.
+        if self.presenting().named.take().is_some() {
+            let list = {
+                let stack = self.stack.borrow();
+                stack.iter().rev().nth(1).map(|e| (e.path.clone(), e.query.clone()))
+            };
+            if let Some((path, query)) = list {
+                self.wiring().sync.default_address(&path, &query, false);
+            }
+        }
         let pushed = {
             let mut stack = self.stack.borrow_mut();
             let Some(top) = stack.last_mut().filter(|e| e.default) else { return };
@@ -1419,7 +1554,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
         let d = p.default.as_ref()?;
         let wide = self.default_presenter().is_some();
         let mut folded = None;
-        if d.fold_own_link && wide {
+        if (d.fold_own_link || d.written) && wide {
             let over_list = matches!(
                 self.stack.borrow().as_slice(),
                 [.., below, top] if d.is_list(&below.path) && d.is_path(&top.path)

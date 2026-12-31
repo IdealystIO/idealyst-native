@@ -488,3 +488,83 @@ fn anchor_href_appends_an_encoded_fragment() {
     assert_eq!(runtime_vocabulary::handlers::anchor_href("/about", "team"), "/about#team");
     assert_eq!(runtime_vocabulary::handlers::anchor_href("/", "a team"), "/#a%20team");
 }
+
+// ---------------------------------------------------------------------------
+// Adaptive screens share the fragment with anchors (BR-42, T-39 of
+// docs/specs/4302-adaptive-presentation.md)
+// ---------------------------------------------------------------------------
+
+const PROFILE: Route<()> = Route::new("profile", "/settings/profile");
+
+/// Home (with a `team` section) and a presented profile screen with a
+/// `photo` section, each in its own scroller.
+fn mount_adaptive(h: &Harness, depth: Rc<std::cell::Cell<usize>>) -> Realized<u32> {
+    use runtime_vocabulary::builders::view;
+    use runtime_vocabulary::prims::{Presentation, Presenter, StackNav};
+    let section = |name: &'static str| {
+        move |_: ()| {
+            ui! {
+                scroll_view(scroll_padding_top = HEADER) {
+                    view(anchor = name, scroll_margin_top = MARGIN) { text { "section" } }
+                }
+            }
+        }
+    };
+    let presenter = Presenter::new(|p| view().child(p.outlet()).build()).modal(false);
+    let el = stack_navigator(&HOME)
+        .screen(HOME, section("team"))
+        .screen(PROFILE, section("photo"))
+        .present(PROFILE, Presentation::adaptive(presenter))
+        .layout(move || {
+            let stack = runtime_world::inject::<StackNav>().expect("around the layout");
+            let presented = (stack.presented)();
+            let depth = depth.clone();
+            let _count = runtime_world::effect(move || depth.set(stack.depth.get()));
+            view().child(navigator_outlet()).child(presented).build()
+        })
+        .build();
+    h.mount(el)
+}
+
+/// The depth, and where the anchor `name` scrolled its own scroller, after a
+/// cold launch at `fragment`.
+fn launched_at(fragment: &str, name: &str) -> (usize, Option<(f32, f32)>) {
+    let h = Harness::new();
+    h.shared.splice.set(true);
+    runtime_shared::inbound_link::launch(&format!("https://example.com/#{fragment}"));
+    let depth: Rc<std::cell::Cell<usize>> = Rc::default();
+    let _r = mount_adaptive(&h, depth.clone());
+    h.flush();
+    let log = h.take_log();
+    let scrolled = anchors_named(&log, name).first().map(|&anchor| {
+        // Each screen has one scroller, mounted just before its section.
+        let scroller = scroll_views(&h).into_iter().filter(|&n| n < anchor).max().expect("a scroller");
+        place(&h, scroller, anchor, 0.0);
+        h.run_layout_pass();
+        offset(&h, scroller)
+    });
+    (depth.get(), scrolled)
+}
+
+#[test]
+fn an_anchor_still_scrolls_beside_an_adaptive_route() {
+    assert_eq!(launched_at("team", "team"), (1, Some((0.0, TARGET))));
+}
+
+#[test]
+fn an_unclaimed_fragment_opens_nothing_and_scrolls_nothing() {
+    assert_eq!(launched_at("settings", "team"), (1, Some((0.0, 0.0))));
+}
+
+#[test]
+fn an_adaptive_screen_and_its_anchor_open_together() {
+    assert_eq!(launched_at("settings/profile;photo", "photo"), (2, Some((0.0, TARGET))));
+}
+
+/// A claimed fragment is a screen: a section that happens to carry its name
+/// isn't scrolled to.
+#[test]
+fn a_claimed_fragment_is_not_an_anchor() {
+    assert_eq!(launched_at("settings/profile", "settings/profile").0, 2);
+    assert_eq!(launched_at("settings/profile", "team"), (2, Some((0.0, 0.0))));
+}

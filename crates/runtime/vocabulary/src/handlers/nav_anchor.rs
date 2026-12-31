@@ -121,6 +121,26 @@ fn read_launch(state: &mut State) {
     }
 }
 
+/// A navigator opened the adaptive screen `fragment` (as written) names, so
+/// only what follows its `;` is an anchor (`nav_address`). Leaves an anchor
+/// armed by a later navigation alone.
+pub(crate) fn claim_fragment(fragment: &str, anchor: Option<&str>) {
+    let whole = percent_decode(fragment);
+    let armed = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        read_launch(&mut s);
+        let ours = s.armed.as_deref() == Some(whole.as_str()) || (s.armed.is_none() && s.dispatches == 0);
+        if ours {
+            s.armed = anchor.map(|a| Rc::from(percent_decode(a)));
+        }
+        s.armed.clone()
+    });
+    let live = STATE.with(|s| s.borrow().anchors.iter().any(|a| Some(&a.name) == armed.as_ref()));
+    if live {
+        schedule();
+    }
+}
+
 /// Split `url` into the part that routes and its fragment, percent-decoded
 /// (as a browser matches `#a%20b` against `id="a b"`). An empty fragment
 /// (`/about#`) names no anchor.

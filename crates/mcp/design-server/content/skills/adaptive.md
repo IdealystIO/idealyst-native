@@ -107,8 +107,9 @@ stack route with a **presentation**:
 
 **A list that should open on one of its details** (settings categories, a
 preferences window) adds `.default_detail(DefaultDetail::new(GENERAL, ()))`.
-Wide, the default shows beside the list with no entry of its own in the URL
-or history; narrow, the list is bare. Mark the open row from `front_path`.
+Wide, the default shows beside the list with no history entry of its own;
+narrow, the list is bare. In a settings modal the address names it while it
+shows (`/#settings/general`). Mark the open row from `front_path`.
 `get_design_recipe("settings_categories")` is the complete wiring. Don't
 `show` the first item from an effect to fake it: that adds an entry and
 pushes on a phone.

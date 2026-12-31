@@ -1843,6 +1843,30 @@ decides, never the platform. The stack's root is always drawn as pushed.
 - On web the detail is a page of its own until the first animation frame.
   Then it is presented, with the same screen.
 
+**Its address.** A presented route's screen is written in the URL's
+fragment, over the page it opened on: `/files?sort=name#settings/profile`.
+The fragment is the screen's full path without the leading slash, then its
+query; the page's path and query stay in front. `active_path`, `query`,
+`screen_state` and the navigator commands keep a screen's own path, so
+nothing in an app reads the fragment.
+
+- The form is the same at every width, and names the front presented screen.
+  A navigator inside it extends its path. A route with no presentation that
+  is pushed from one is a page: its own path, no fragment.
+- An address with a fragment puts its screen over the page the path names,
+  in place of the parent a link brings (below), at every width: a cold or
+  warm link, a reload, `navigate`, on every platform. The server renders the
+  page alone and the screen opens in the client's first frame, at rest.
+- The screen's own path still opens it over its parent, and the address is
+  rewritten. A route link's `href` stays the own path.
+- Back and Forward open and close it. A tab changing beneath a screen that
+  stays up changes the path and keeps the fragment.
+- `Presentation::in_fragment(false)` keeps the own path in the address. A
+  route whose full path begins with a parameter (`/:slug`) is always written
+  that way, and `in_fragment(true)` on one panics in debug.
+- The robot snapshot's `href` is the address, on platforms with no address
+  bar too.
+
 **A default detail.** `.default_detail(DefaultDetail::new(GENERAL, ()))`
 shows one presented route on a wide window when nothing else is over the
 stack's first screen, as a settings window opens on its first category.
@@ -1863,7 +1887,7 @@ in debug and drops the default. The default shows only at widths where its
 route has such a presenter: it is never drawn as a modal surface or a push.
 
 - **It isn't a navigation.** `depth`, `active_route`, `active_path`,
-  `query`, `can_go_back`, the URL and the browser history say the list.
+  `query`, `can_go_back` and the browser history say the list.
   `StackNav::front_path` (and `ScreenNav::active_query` in the screens) say
   the screen in front, so a list marks its open row with it. The robot
   snapshot's `visible` includes it.
@@ -1881,6 +1905,13 @@ route has such a presenter: it is never drawn as a modal surface or a push.
   until the list leaves the stack, so typed text survives widening again.
 - **On the server** the list renders bare. The default is there from the
   client's first animation frame.
+
+**Its address.** Where the list is itself in the fragment, the default is
+written there while it shows (`/chat#settings/profile`), and the address
+changes in place, with no history entry, as it shows or hides. A link to
+that address is the default on a wide window and an entry on a compact one,
+`fold_own_link` or not. Where the list is a page, the address stays the
+list's. `DefaultDetail::in_fragment(on)` chooses either way.
 
 Three options on `DefaultDetail` change what the history holds, each off by
 default:
@@ -1925,6 +1956,11 @@ at the scroller's top:
 - **First load and deep links.** The launch URL's fragment (a cold start,
   or the page's own URL on web) and a warm deep link's fragment scroll to
   the anchor once its screen has mounted and laid out.
+- **Beside presented screens.** A fragment that is the path of a presented
+  route opens that screen instead ([Presented screens](#navigation--swap--stack--the-outlet)),
+  and `;` joins an anchor to it: `#settings/profile;photo` opens Profile and
+  scrolls to `photo`. An anchor followed inside such a screen keeps the
+  screen in the address. An app with no presentations sees no change.
 
 **The offset.** Two props move where the anchor stops, with CSS's
 meaning, and they add up: `scroll_view(scroll_padding_top = px)` is the

@@ -11,6 +11,28 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A presented screen is written in the URL's fragment, over its page**
+  (`runtime-vocabulary` major, `backend-web` minor; #4347, #4356).
+  - `/settings/profile` opened over Files is now
+    `/files?sort=name#settings/profile`, so a reload or a shared link brings
+    back both. A screen's own path still opens it and is rewritten. Keep a
+    route in the path with `Presentation::in_fragment(false)`, for a page a
+    server must render; a route beginning with a parameter (`/:slug`) always
+    stays there.
+  - A default detail whose list is presented is named in the address while it
+    shows (`/chat#settings/profile`); `DefaultDetail::in_fragment` chooses
+    otherwise.
+  - `active_path`, `query`, `screen_state` and navigator commands are
+    unchanged. A fragment no presented route claims is still an anchor, and
+    `#settings/profile;photo` opens and scrolls.
+  - On web a cold load keeps the launch URL's query for the first screen.
+  - Breaking for code that implements URL sync or builds these structs:
+    `NavSyncRegistration` gains `tree`, `inside`, `in_fragment` and
+    `default_detail`, `UrlSyncService` gains `current_fragment`,
+    `default_address` and `opened` (all defaulted), and the robot's
+    `NavSnapshotData` gains `href`.
+  - Remote bundles carry the two options (`CODEC_VERSION` 38): rebuild them.
+  - New: `handlers::nav_address`. See [Presented screens](docs/primitives.md).
 - **Keyed lists move only the rows that are out of order, and check their
   keys before touching the screen** (`runtime-scene` minor,
   `runtime-vocabulary` and `backend-ios-mobile` patch; #4256).

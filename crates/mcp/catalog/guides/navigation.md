@@ -117,7 +117,27 @@ Wide starts at `Breakpoint::Lg`; `.wide_from(breakpoint)` moves it.
 
 **An author's own surface** is `Presenter::new(|p: Presented| ..)`, placing `p.outlet()` once; `.modal(false)` for one the page stays live beside, `.exit_ms(n)` for an exit animation. `docs/primitives.md`, "Presented screens", is the full contract. The `list_detail` design recipe is the complete wiring.
 
-**A default detail.** `.default_detail(DefaultDetail::new(GENERAL, ()))` (from `stack_navigator`) shows a presented route on a wide window while nothing else is over the stack's first screen, as a settings window opens on its first category. It adds nothing to `depth`, `active_path`, the URL or the history: mark the list's open row with `front_path`. Narrowing shows the bare list and keeps the screen mounted. Escape and Back on it go to whatever is outside the stack, and its surface draws no close button (`Presented::keeps_open`). The route needs a presentation whose presenter is `.modal(false)`, such as `present::inline`. `push_when_narrowed`, `back_leaves` and `fold_own_link` change what the history holds. The `settings_categories` design recipe is the complete wiring.
+**The address.** A screen with a presentation is written in the URL's fragment, over the page it was opened on: `/files?sort=name#settings/profile`. A reload or a shared link brings both back. See [Addresses of presented screens](#addresses-of-presented-screens).
+
+**A default detail.** `.default_detail(DefaultDetail::new(GENERAL, ()))` (from `stack_navigator`) shows a presented route on a wide window while nothing else is over the stack's first screen, as a settings window opens on its first category. It adds nothing to `depth`, `active_path` or the history: mark the list's open row with `front_path`. Narrowing shows the bare list and keeps the screen mounted. Escape and Back on it go to whatever is outside the stack, and its surface draws no close button (`Presented::keeps_open`). The route needs a presentation whose presenter is `.modal(false)`, such as `present::inline`. `push_when_narrowed`, `back_leaves` and `fold_own_link` change what the history holds. Where its list is itself a presented screen, the address names the default while it shows (`/chat#settings/profile`). The `settings_categories` design recipe is the complete wiring.
+
+## Addresses of presented screens
+
+| On screen | Address |
+| --- | --- |
+| Settings over Chat, Profile picked | `/chat#settings/profile` |
+| The same over Files, sorted by name | `/files?sort=name#settings/profile` |
+| Project 42 over the project list | `/projects#projects/42` |
+| Project 42, its route opted out | `/projects/42` |
+
+The fragment holds the screen's own full path without the leading slash, then its query. The path and query in front of `#` stay the page's. `active_path`, `query`, `screen_state` and every navigator command still take and give a screen's own path: nothing in an app reads the fragment.
+
+- The form is the same at every width. With several presented screens open the fragment names the front one.
+- A link, a reload, `navigate` or a deep link with a fragment opens the screen over that page. On the web the server renders the page alone, since it never receives the fragment, and the screen opens in the first frame.
+- The screen's own path (`/projects/42`, what a route link's `href` says) still opens it, and the address is rewritten.
+- `Presentation::in_fragment(false)` keeps a route's own path in the address, for a page you want a server to render and a crawler to index. A route whose path begins with a parameter (`/:slug`) always does, and `in_fragment(true)` on one panics in debug.
+- `DefaultDetail::in_fragment(on)` says whether the default is named while it shows. Unset, it is when its list is in the fragment.
+- A fragment that names no presented route is an anchor, as ever. Both at once is `#settings/profile;photo`: open Profile, then scroll to `photo`. A `;` inside the screen's path or query is written `%3B`.
 
 ## Passing state to a screen
 
@@ -308,7 +328,7 @@ The surface is the nearest `scroll_view` around the outlet. That's the usual sha
 
 You don't need a `Ref<ScrollViewHandle>` and an `on_defer(active_route, …)` that calls `scroll_to_top()`; drop that if you have one.
 
-On web the framework sets `history.scrollRestoration = "manual"` so the browser doesn't also restore the document's scroll. A link's `#fragment` doesn't scroll to an anchor: the navigator drops the fragment, and a navigation to `/page#section` lands at the top of `/page`.
+On web the framework sets `history.scrollRestoration = "manual"` so the browser doesn't also restore the document's scroll. A `#section` fragment then scrolls to the `view(anchor = "section")` of the screen it lands on (see "In-page anchors" in `docs/primitives.md`).
 
 Turn it off for a navigator whose screens keep their own position on purpose, such as a chat view pinned to its newest message or a feed:
 

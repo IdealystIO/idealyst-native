@@ -675,11 +675,24 @@ pub struct StackNavigatorPrim {
 /// "Wide" is a window at or above the threshold in the app's breakpoint
 /// table. The platform has no say. The stack's root is drawn as a pushed
 /// screen whatever its route says.
+///
+/// # Its address
+///
+/// A screen above the root whose route has a presenter at some width is
+/// written in the address's fragment, so the page it is open over stays in
+/// front: `/chat#settings/profile`. The form is the same at every width,
+/// pushed or in a surface. Its own path (`/settings/profile`) still opens
+/// it, over its parent, and the address is rewritten. [`in_fragment`] turns
+/// this off for a route.
+///
+/// [`in_fragment`]: Self::in_fragment
 #[derive(Clone)]
 pub struct Presentation {
     wide: Option<Presenter>,
     compact: Option<Presenter>,
     from: Breakpoint,
+    /// `None`: not set, so in the fragment where it can be.
+    in_fragment: Option<bool>,
 }
 
 impl Default for Presentation {
@@ -691,17 +704,17 @@ impl Default for Presentation {
 impl Presentation {
     /// Pushed at every width.
     pub fn push() -> Self {
-        Self { wide: None, compact: None, from: Breakpoint::Lg }
+        Self { wide: None, compact: None, from: Breakpoint::Lg, in_fragment: None }
     }
 
     /// Drawn by `presenter` at every width.
     pub fn over(presenter: Presenter) -> Self {
-        Self { wide: Some(presenter.clone()), compact: Some(presenter), from: Breakpoint::Lg }
+        Self { wide: Some(presenter.clone()), compact: Some(presenter), from: Breakpoint::Lg, in_fragment: None }
     }
 
     /// Drawn by `presenter` on a wide window and pushed on a compact one.
     pub fn adaptive(presenter: Presenter) -> Self {
-        Self { wide: Some(presenter), compact: None, from: Breakpoint::Lg }
+        Self { wide: Some(presenter), compact: None, from: Breakpoint::Lg, in_fragment: None }
     }
 
     /// Drawn by `presenter` on a compact window (a sheet, say).
@@ -715,6 +728,30 @@ impl Presentation {
     pub fn wide_from(mut self, from: Breakpoint) -> Self {
         self.from = from;
         self
+    }
+
+    /// Whether the screen's address goes in the fragment, over the page it
+    /// is open on (default `true`). `false` writes its own path in the
+    /// page's place, so a server renders it and a link preview sees it:
+    /// `/projects/42` rather than `/projects#projects/42`.
+    ///
+    /// No effect on [`push`](Self::push). A route whose full path begins
+    /// with a parameter (`/:slug`) is always written as its path, since in
+    /// the fragment it would match any anchor; `in_fragment(true)` on one
+    /// panics in debug builds.
+    pub fn in_fragment(mut self, on: bool) -> Self {
+        self.in_fragment = Some(on);
+        self
+    }
+
+    /// What [`in_fragment`](Self::in_fragment) was set to.
+    pub(crate) fn fragment_setting(&self) -> Option<bool> {
+        self.in_fragment
+    }
+
+    /// Whether this presents at any width.
+    pub(crate) fn presents(&self) -> bool {
+        self.wide.is_some() || self.compact.is_some()
     }
 
     /// The presenter at `breakpoint`, or `None` for a push. No breakpoint
@@ -740,13 +777,17 @@ impl Presentation {
 /// over it closes, with no width check in the app.
 ///
 /// It is **not an entry** of the stack. Showing or hiding it changes
-/// neither the stack, its depth, the URL nor the browser history. While it
+/// neither the stack, its depth nor the browser history. The URL stays the
+/// list's too, unless the default is written in the address
+/// ([`in_fragment`](Self::in_fragment)), which is then changed in place.
+/// While it
 /// shows it is the front screen (keys, nested navigators, the back lock),
 /// and it has nothing to pop: Escape and Back go to whatever is outside the
 /// stack. Its screen stays mounted while the window is narrow, so text in
 /// it survives, and a push of its own path takes that same screen.
 ///
-/// The three options are independent and off unless set.
+/// `push_when_narrowed`, `back_leaves` and `fold_own_link` are independent
+/// and off unless set.
 ///
 /// ```ignore
 /// .present(CATEGORY, Presentation::adaptive(present::inline(Edge::Trailing)))
@@ -760,6 +801,8 @@ pub struct DefaultDetail {
     pub(crate) push_when_narrowed: bool,
     pub(crate) back_leaves: bool,
     pub(crate) fold_own_link: bool,
+    /// `None`: as the list is.
+    pub(crate) in_fragment: Option<bool>,
 }
 
 impl DefaultDetail {
@@ -772,7 +815,23 @@ impl DefaultDetail {
             push_when_narrowed: false,
             back_leaves: false,
             fold_own_link: false,
+            in_fragment: None,
         }
+    }
+
+    /// Whether the address names the default while it shows. Unset, it
+    /// follows the list: on when the list's screen is itself in the fragment
+    /// (`/chat#settings/profile`), off when the list is a page, whose
+    /// address it then keeps. `true` over a page writes
+    /// `/projects#projects/1`; a route that can't be in the fragment (see
+    /// [`Presentation::in_fragment`]) keeps the list's address.
+    ///
+    /// Where it is on, the default's address is that of an entry for its
+    /// path, so on a wide window such an entry over the list becomes the
+    /// default whatever [`fold_own_link`](Self::fold_own_link) says.
+    pub fn in_fragment(mut self, on: bool) -> Self {
+        self.in_fragment = Some(on);
+        self
     }
 
     /// Narrowing the window with the default showing makes it an ordinary

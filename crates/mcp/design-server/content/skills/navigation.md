@@ -61,6 +61,10 @@ House rules:
   switch by route *name* and can't fill path segments.
 - Deep links (`[package.metadata.idealyst.app.links]`) route automatically;
   if the URL scheme is sound, links need no extra code.
+- A presented screen is written over its page (`/projects#projects/42`), so
+  a shared link keeps both. A server never sees that part: a page that must
+  render on the server or be indexed takes
+  `Presentation::in_fragment(false)`.
 
 ## Back behavior
 

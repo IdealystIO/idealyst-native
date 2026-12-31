@@ -97,6 +97,14 @@ enter fade's first frame. Its portal root is placed as the browser's is
 `data-ssr-portal`), so it covers the page instead of sitting in document
 flow. Tests: `crates/backend/ssr/tests/open_overlay.rs`.
 
+## Presented screens and the fragment
+
+A server never receives a URL's fragment, so for `/files#settings` it renders
+`/files` alone. The client adopts that page and opens the presented screen in
+its first animation frame, without the page being rebuilt. A screen's own
+path renders it as a page, as before; keep a route in the path with
+`Presentation::in_fragment(false)` when its server render is the point.
+
 ## `on_mount` runs on the client only
 
 A view's `on_mount` means "realized on a live host", as React's
