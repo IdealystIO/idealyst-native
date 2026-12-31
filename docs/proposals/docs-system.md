@@ -1,6 +1,8 @@
 # Proposal: docs as declarative components
 
-> **Status: proposal** (2026-12-31). Nothing here is built. It replaces §5.2
+> **Status: accepted** (2026-12-31); the spec is
+> [4358](../specs/4358-docs-system.md), which wins where they differ. Nothing
+> here is built. It replaces §5.2
 > of [website-redesign.md](website-redesign.md) (how docs.idealyst.io is
 > generated); that proposal's site map is still a useful reference.
 
@@ -23,7 +25,7 @@ compiling. One source then serves three readers:
 
 | Reader | How it reads the page | Compile |
 |---|---|---|
-| A person on the site | the compiled page, one lazy chunk each | release build |
+| A person on the site | the compiled page, its heavy examples in lazy chunks | release build |
 | The person writing it | `design-live` draws it from source on save | none for prose and layout |
 | An agent, through the MCP | the page's definition, written out as markdown | none |
 
@@ -137,8 +139,9 @@ running inside an interpreted page.
 
 ## 5 Risks for the pilot to answer
 
-1. **Download size.** Every example of every SDK is in one web app. Pages and
-   examples need to be lazy chunks. Of the 14 client SDKs that register a
+1. **Download size.** Every example of every SDK is in one web app. Examples
+   need to be lazy chunks; page text stays eager, because static export
+   doesn't render lazy components. Of the 14 client SDKs that register a
    scene handler, 10 can register from a chunk; `pull-refresh`, `rich-text`,
    `screen-recorder` and `toolbar` cannot yet.
 2. **Interpreting on the released site.** On web, native components are found
