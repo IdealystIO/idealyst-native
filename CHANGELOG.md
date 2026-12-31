@@ -25,12 +25,16 @@ releases.
     body can't count its children. Its props and `ui!` calls are unchanged.
 
 - **A native node keeps working inside a design** (`runtime-vocabulary` major,
-  `runtime-macros-expand` minor, `design-live` minor; spec 3868 WP-X6a,
+  `runtime-macros-expand` major, `design-live` major; spec 3868 WP-X6a,
   #4372). A hand-written component's event now passes its values to the
   definition's actions, where every value was dropped. A bound `Reactive`,
   `LiveValue` or signal prop is written into the component instead of
   rebuilding it, so its own state survives; a `#[prop(static)]` one still
   rebuilds. See [live designs](docs/design-live.md#native-components-in-a-design).
+  - A save that adds or removes a node beside a hand-written component no
+    longer rebuilds that component, so it keeps its state. (One added above it
+    in a Rust body still does.) A node added at the root of a drawn definition
+    now shows, where it stayed away until the design was opened again.
   - Breaking, for code that calls the preview API (`design-live` or
     `previews` builds): `previews::HandlerResolver` is now
     `Fn(&str, Option<&[Control]>) -> Option<HandlerFn>`, told what the callback

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use design_model::v3::{Action, Expr, Node, NodeKind, PropType, StyleBinding};
+use design_model::v3::{Action, Definition, Expr, Node, NodeKind, PropType, StyleBinding};
 use runtime_core::{fragment, Element, ReadSignal};
 use runtime_vocabulary::robot::with_test_id;
 use serde_json::{json, Value as Json};
@@ -104,7 +104,7 @@ pub(crate) fn live_root(cx: &Rc<Cx>, given: ReadSignal<BTreeMap<String, V>>) -> 
                 })
                 .collect();
             let scope = root_scope(&build_cx, &def, path, props, true);
-            one(body(&build_cx, &scope, &def.def.body))
+            live_list(&build_cx, &scope, |def| Some(&def.body))
         },
     )
 }
@@ -186,26 +186,31 @@ pub(crate) fn body(cx: &Rc<Cx>, scope: &Scope, list: &[Node]) -> Vec<Element> {
 }
 
 /// A primitive's or component's children: in a live drawing's own
-/// definition, a region keyed by the children's ids (each child patches
-/// itself), so a revision that only edits a child doesn't rebuild its
-/// siblings.
+/// definition, a [`live_list`].
 pub(crate) fn children(cx: &Rc<Cx>, scope: &Scope, n: &Node) -> Vec<Element> {
     if !scope.patch {
         return n.children.iter().map(|c| node(cx, scope, c)).collect();
     }
+    let id = n.id.clone();
+    vec![live_list(cx, scope, move |def| def.find(&id).map(|n| &n.children))]
+}
+
+/// A list of the drawn definition's nodes, which `find` finds in each
+/// revision: one row per node, keyed by its id. Each patches itself, so a
+/// revision that adds, removes or moves one keeps the others and their state,
+/// where the host can splice a list. Elsewhere it builds the list again, so
+/// the ids are a memo: a revision that leaves them alone builds nothing here.
+fn live_list(cx: &Rc<Cx>, scope: &Scope, find: impl Fn(&Definition) -> Option<&Vec<Node>> + 'static) -> Element {
     let revision = cx.revision.expect("a live drawing");
-    let (key_cx, build_cx) = (cx.clone(), cx.clone());
-    let (path, id) = (scope.path.clone(), n.id.clone());
-    let scope = scope.clone();
-    vec![runtime_scene::dyn_keyed(
-        move || {
-            revision.get();
-            key_cx.def(&path).and_then(|d| d.def.find(&id).map(|n| n.children.iter().map(|c| c.id.clone()).collect::<Vec<_>>()))
-        },
-        move |kids: &Option<Vec<String>>| {
-            fragment(kids.iter().flatten().map(|kid| live_node(&build_cx, &scope, kid)).collect())
-        },
-    )]
+    let (list_cx, path) = (cx.clone(), scope.path.clone());
+    let (build_cx, scope) = (cx.clone(), scope.clone());
+    let ids = runtime_core::memo(move || {
+        revision.get();
+        let def = list_cx.def(&path);
+        let nodes = def.as_ref().and_then(|d| find(&d.def));
+        nodes.into_iter().flatten().map(|n| n.id.clone()).collect::<Vec<String>>()
+    });
+    runtime_scene::keyed(move || ids.get(), String::clone, move |id| live_node(&build_cx, &scope, &id))
 }
 
 /// `nodes` as a slot fill, built in the caller's `scope` each time the

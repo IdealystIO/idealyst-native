@@ -182,6 +182,7 @@ fn wrapper(name: &str, props: Json, node_props: Json) -> Revision {
 
 struct Mounted {
     h: Harness,
+    revision: Signal<Revision>,
     props: Signal<BTreeMap<String, V>>,
     _realized: Realized<host_mock::Node>,
 }
@@ -189,16 +190,18 @@ struct Mounted {
 fn mount(rev: Revision, props: BTreeMap<String, V>, host: Host) -> Mounted {
     host_mock::pump::install_scheduler();
     let h = Harness::new();
+    // As in the studio's frames: the web backend's lists, inside the page.
+    h.shared.splice.set(true);
     let m = manifest();
-    let (element, props) = h.world.enter(|| {
+    let (element, revision, props) = h.world.enter(|| {
         let _ = theme::install(LiveTheme::new(rev.theme.as_ref().unwrap(), &m).unwrap());
         let (revision, props) = (signal(rev), signal(props));
         let (r, p) = (revision.read_only(), props.read_only());
-        (ui! { DefinitionView(revision = r, manifest = m, props = p, host = host) }, props)
+        (ui! { view { DefinitionView(revision = r, manifest = m, props = p, host = host) } }, revision, props)
     });
     let realized = h.mount(element);
     h.flush();
-    Mounted { h, props, _realized: realized }
+    Mounted { h, revision, props, _realized: realized }
 }
 
 impl Mounted {
@@ -213,6 +216,30 @@ impl Mounted {
 
     fn press(&self, label: &str) {
         self.h.world.enter(|| self.h.press_labelled(label));
+        self.h.flush();
+    }
+
+    /// The next save of the wrapper, whose body is `body` with each `"it"` its
+    /// native node.
+    fn save(&self, body: Json) {
+        fn place(nodes: &mut Json, it: &Json) {
+            for node in nodes.as_array_mut().into_iter().flatten() {
+                if node == "it" {
+                    *node = it.clone();
+                }
+                if let Some(children) = node.get_mut("children") {
+                    place(children, it);
+                }
+            }
+        }
+        let mut next = self.h.world.enter(|| self.revision.with_untracked(Revision::clone));
+        let def = next.definitions.get_mut("app::Wrap").unwrap();
+        let mut json = serde_json::to_value(&*def).unwrap();
+        let it = serde_json::to_value(def.find("it").expect("the native node")).unwrap();
+        json["body"] = body;
+        place(&mut json["body"], &it);
+        *def = Definition::load(&json.to_string()).unwrap();
+        self.h.world.enter(|| self.revision.set(next));
         self.h.flush();
     }
 
@@ -343,6 +370,33 @@ fn counting(initial: &[(&str, V)]) -> Mounted {
 
 fn builds() -> usize {
     COUNTERS.with(Cell::get)
+}
+
+both_targets! {
+    /// UC-2: a node added beside a component rebuilt it, so its own state was
+    /// lost; one added at the root of the body wasn't drawn at all.
+    fn regression_a_node_added_beside_a_component_keeps_its_state() {
+        let m = counting(&[("label", text_v("a"))]);
+        let text = |id: &str| json!({"id": id, "c": "text", "props": {"content": {"text": id}}});
+        m.press("bump");
+        m.save(json!([text("above"), "it", text("below")]));
+        for want in ["count=1", "above", "below"] {
+            m.has(want);
+        }
+        assert_eq!(builds(), 1);
+
+        // Inside a node, too. Moving into it is a new place for the component.
+        m.save(json!([{"id": "box", "c": "view", "children": ["it"]}]));
+        m.press("bump");
+        m.save(json!([{"id": "box", "c": "view", "children": [text("first"), "it", text("last")]}]));
+        for want in ["count=1", "first", "last"] {
+            m.has(want);
+        }
+        m.save(json!([{"id": "box", "c": "view", "children": ["it", text("first")]}]));
+        m.has("count=1");
+        assert!(!m.text().contains("last"), "{}", m.text());
+        assert_eq!(builds(), 2);
+    }
 }
 
 both_targets! {

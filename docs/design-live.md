@@ -54,6 +54,10 @@ ui! { DefinitionView(revision = revision.read_only(), manifest = manifest, props
 A root prop change updates in place. A new revision rebuilds only the
 drawn definition's nodes whose own content changed, plus the instances
 of any definition that changed directly or through a component it uses.
+Nodes are matched by id, so one added or removed beside a hand-written
+component leaves that component and its state alone. A Rust definition's
+ids count the nodes from the top of its body, so a node added above the
+component does rebuild it.
 A revision that fails `design_model::v3::check` shows its problems
 (`test_id = "design-live-problems"`) and builds nothing. In a live
 drawing each instance's first element has its node id as its `test_id`,
