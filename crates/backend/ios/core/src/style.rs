@@ -10,6 +10,7 @@ use crate::style_diff::{icon_scale, ICON_NATURAL};
 use std::rc::Rc;
 use block2::ConcreteBlock;
 use crate::phase_record;
+use crate::uiview_animation::Timing;
 
 // Typed CoreGraphics pointer newtypes. Defined in `backend-apple-core` (NOT
 // here) so their encoding guards run on the HOST: this module is
@@ -82,33 +83,66 @@ pub fn easing_to_options(easing: &runtime_shared::Easing) -> u64 {
     crate::uiview_animation::animation_options(*easing)
 }
 
-/// Run property changes inside a UIView animation block. The view stays
+/// Run property changes inside a UIView animation, on `transition`'s own
+/// curve. `changes` has run by the time this returns: the model values are
+/// the final ones and the compositor draws the way there. The view stays
 /// touchable while it animates — see [`crate::uiview_animation`].
 pub fn animate(transition: &runtime_shared::Transition, changes: Rc<dyn Fn()>) {
     let duration = transition.duration_ms as CGFloat / 1000.0;
-    let options = crate::uiview_animation::animation_options(transition.easing);
+    let in_block = changes.clone();
     let block = ConcreteBlock::new(move || {
         // `changes` is author/style-supplied work that runs synchronously
-        // inside `+[UIView animateWithDuration:…animations:]` — an ObjC
+        // inside UIKit's animation call — an ObjC
         // frame. A panic propagating out of this block is UB on the FFI
         // boundary. catch_unwind + abort (crash-loud, mirroring
         // `render_loop.rs`) so the panic surfaces at its real site
         // instead of corrupting the UIKit animation machinery.
         backend_apple_core::crash::abort_on_panic("UIView animation block", || {
-            changes();
+            in_block();
         });
     });
     let block = block.copy();
-    let nil: *const NSObject = std::ptr::null();
-    unsafe {
-        let _: () = msg_send![
-            objc2::class!(UIView),
-            animateWithDuration: duration,
-            delay: 0.0 as CGFloat,
-            options: options,
-            animations: &*block,
-            completion: nil
-        ];
+    match crate::uiview_animation::timing(transition) {
+        Timing::Options(options) => {
+            let nil: *const NSObject = std::ptr::null();
+            unsafe {
+                let _: () = msg_send![
+                    objc2::class!(UIView),
+                    animateWithDuration: duration,
+                    delay: 0.0 as CGFloat,
+                    options: options,
+                    animations: &*block,
+                    completion: nil
+                ];
+            }
+        }
+        Timing::ControlPoints([x1, y1, x2, y2]) => {
+            // Inside `performWithoutAnimation:` the block form snaps, and
+            // that must hold for this one too.
+            let enabled: bool = unsafe { msg_send![objc2::class!(UIView), areAnimationsEnabled] };
+            if !enabled {
+                changes();
+                return;
+            }
+            let p1 = CGPoint::new(x1 as CGFloat, y1 as CGFloat);
+            let p2 = CGPoint::new(x2 as CGFloat, y2 as CGFloat);
+            unsafe {
+                let curve: Retained<NSObject> = msg_send_id![
+                    msg_send_id![objc2::class!(UICubicTimingParameters), alloc],
+                    initWithControlPoint1: p1,
+                    controlPoint2: p2
+                ];
+                // UIKit keeps a running animator alive until it finishes.
+                let animator: Retained<NSObject> = msg_send_id![
+                    msg_send_id![objc2::class!(UIViewPropertyAnimator), alloc],
+                    initWithDuration: duration,
+                    timingParameters: &*curve
+                ];
+                let _: () = msg_send![&animator, setUserInteractionEnabled: true];
+                let _: () = msg_send![&animator, addAnimations: &*block];
+                let _: () = msg_send![&animator, startAnimation];
+            }
+        }
     }
 }
 

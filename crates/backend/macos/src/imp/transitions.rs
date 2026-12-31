@@ -28,6 +28,7 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2_app_kit::{NSColor, NSView};
+use runtime_shared::animation::apply_easing;
 use runtime_shared::scheduling::RafLoop;
 use runtime_shared::{Easing, Transition};
 
@@ -174,26 +175,18 @@ fn color_changed(a: [f32; 4], b: [f32; 4]) -> bool {
     (0..4).any(|i| (a[i] - b[i]).abs() > 0.004)
 }
 
-fn value_at(t: &Active, now: u64) -> [f32; 4] {
-    let elapsed = now.saturating_sub(t.start_ms);
-    let p = if t.duration_ms == 0 {
-        1.0
-    } else {
-        (elapsed as f32 / t.duration_ms as f32).clamp(0.0, 1.0)
-    };
-    let e = ease(t.easing, p);
-    lerp(t.from, t.to, e)
+/// How far along its own curve a tween is at `now`, 0 to 1. The colour and
+/// presence tweens both read it here.
+pub(crate) fn eased_progress(start_ms: u64, duration_ms: u32, easing: Easing, now: u64) -> f32 {
+    if duration_ms == 0 {
+        return 1.0;
+    }
+    let elapsed = now.saturating_sub(start_ms);
+    apply_easing(elapsed as f32 / duration_ms as f32, easing)
 }
 
-fn ease(easing: Easing, p: f32) -> f32 {
-    // Approximations are fine for color fades — the exact bezier isn't
-    // perceptible. CubicBezier falls back to smoothstep.
-    match easing {
-        Easing::Linear => p,
-        Easing::EaseIn => p * p,
-        Easing::EaseOut => p * (2.0 - p),
-        Easing::Ease | Easing::EaseInOut | Easing::CubicBezier(..) => p * p * (3.0 - 2.0 * p),
-    }
+fn value_at(t: &Active, now: u64) -> [f32; 4] {
+    lerp(t.from, t.to, eased_progress(t.start_ms, t.duration_ms, t.easing, now))
 }
 
 /// Interpolate two colors in PREMULTIPLIED-alpha space, then un-premultiply.

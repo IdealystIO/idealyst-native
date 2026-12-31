@@ -359,8 +359,9 @@ pub(crate) fn animate_icon_stroke(
     let _: () = unsafe { msg_send![&anim, setDuration: duration] };
 
     // Timing function.
-    let timing = easing_to_timing_function(easing);
-    let _: () = unsafe { msg_send![&anim, setTimingFunction: &*timing] };
+    if let Some(timing) = backend_apple_core::ca_timing::timing_function(easing) {
+        let _: () = unsafe { msg_send![&anim, setTimingFunction: &*timing] };
+    }
 
     if infinite {
         let _: () = unsafe { msg_send![&anim, setRepeatCount: f32::INFINITY] };
@@ -405,22 +406,6 @@ fn shape_layer_of(view: &UIView) -> Option<Retained<NSObject>> {
             let name: *mut NSString = unsafe { msg_send![sub, name] };
             !name.is_null() && unsafe { &*name }.to_string() == "idealyst_icon"
         })
-}
-
-fn easing_to_timing_function(easing: runtime_shared::Easing) -> Retained<NSObject> {
-    let name = match easing {
-        runtime_shared::Easing::Linear => "linear",
-        runtime_shared::Easing::Ease => "default",
-        runtime_shared::Easing::EaseIn => "easeIn",
-        runtime_shared::Easing::EaseOut => "easeOut",
-        runtime_shared::Easing::EaseInOut => "easeInEaseOut",
-        runtime_shared::Easing::CubicBezier(_, _, _, _) => "default",
-    };
-    let ns_name = NSString::from_str(name);
-    unsafe {
-        let cls = objc2::class!(CAMediaTimingFunction);
-        msg_send_id![cls, functionWithName: &*ns_name]
-    }
 }
 
 // ==========================================================================

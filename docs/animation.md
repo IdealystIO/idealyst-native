@@ -315,6 +315,24 @@ is the canonical UI-grade Newton-Raphson approximation, hoisted
 out of the wgpu renderer so every backend and the style system
 agree on what `Easing::Ease` actually looks like.
 
+A style's `transitions { transform: 350ms cubic_bezier(0.32, 0.72, 0.0, 1.0) }`,
+a `presence` enter or exit and an icon's stroke play through the platform's
+own animator. `CubicBezier` and `Ease` keep their exact control points on
+every one of them:
+
+| Backend | Played by |
+| --- | --- |
+| Web / SSR | CSS `cubic-bezier(…)` |
+| iOS | `UIViewPropertyAnimator` on `UICubicTimingParameters`; the box shadow and the icon stroke on a `CAMediaTimingFunction` |
+| macOS | `CAMediaTimingFunction` for the transform and the box shadow; `apply_easing` for colours and `presence` |
+| Android | `PathInterpolator` |
+| GPU (wgpu) | `apply_easing` |
+
+The other named curves use the platform's own: UIKit's on iOS (the same
+control points as CSS) and `AccelerateInterpolator` and its siblings on
+Android, which are close to the CSS curves but not equal. Where a curve has
+to match everywhere, state it as a `cubic_bezier`.
+
 Springs and decays are physics-driven and don't go through `Curve`.
 
 ---

@@ -8530,6 +8530,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`Easing::CubicBezier` plays its own curve on every backend**
+  (`backend-ios-core` and `backend-apple-core` minor; `backend-ios-mobile`,
+  `backend-macos` and `backend-web` patch; #4365). iOS played it as
+  ease-in-out for every stylesheet and `presence` transition. So did the box
+  shadow on iOS and macOS, macOS transforms, colours and `presence`. Web
+  played it as `ease` for `presence` and an icon's stroke. `Ease` had the same
+  problem on iOS and in macOS's colour and `presence` tweens, and now has its
+  CSS curve there. macOS's `EaseIn`, `EaseOut` and `EaseInOut` colour and
+  `presence` tweens follow the CSS curves too, where they were close to them.
+  - New: `backend_ios_core::uiview_animation::{timing, Timing}` and
+    `backend_apple_core::ca_timing::timing_function`, which replaces the
+    deprecated `ca_timing_name`. See [`docs/animation.md`](docs/animation.md).
 - **A `println!` in an app no longer freezes `idealyst dev --runtime-server`**
   (`dev-server`; #4268). The sidecar sent its frames to the host over
   stdout, and the app's own prints went into the same pipe. The host read

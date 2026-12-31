@@ -246,41 +246,21 @@ fn matrix_eq(a: &CGAffineTransform, b: &CGAffineTransform) -> bool {
     a.a == b.a && a.b == b.b && a.c == b.c && a.d == b.d && a.tx == b.tx && a.ty == b.ty
 }
 
-/// Set `view.transform = matrix` inside a `UIView
-/// animateWithDuration:delay:options:animations:completion:` block —
-/// UIKit's implicit animation drives the interpolation (including
-/// retargeting mid-flight when the drawer reverses direction, which
-/// `BeginFromCurrentState` semantics cover by default on the
-/// block-based API). Easing maps per
-/// [`crate::transform_transition_policy::easing_to_uiview_options`].
+/// Set `view.transform = matrix` over `transition`: UIKit draws the way
+/// there, from wherever the view is on screen, so a drawer that turns back
+/// mid-slide carries on from where it is.
 fn animate_set_transform(
     view: &UIView,
     matrix: CGAffineTransform,
     transition: &runtime_shared::Transition,
 ) {
-    use block2::StackBlock;
-    // Retain the view into the animations block — UIKit may invoke it
-    // after this frame returns.
-    let view_for_block: Retained<UIView> =
-        unsafe { Retained::retain(view as *const UIView as *mut UIView) }
-            .expect("non-null UIView");
-    let animations = StackBlock::new(move || {
-        let _: () = unsafe { msg_send![&*view_for_block, setTransform: matrix] };
-    })
-    .copy();
-    let duration = transition.duration_ms as f64 / 1000.0;
-    let options: usize =
-        crate::transform_transition_policy::easing_to_uiview_options(transition.easing);
-    let _: () = unsafe {
-        msg_send![
-            UIView::class(),
-            animateWithDuration: duration,
-            delay: 0.0f64,
-            options: options,
-            animations: &*animations,
-            completion: Option::<&block2::Block<dyn Fn(objc2::runtime::Bool)>>::None
-        ]
-    };
+    let view = view.retain();
+    backend_ios_core::style::animate(
+        transition,
+        std::rc::Rc::new(move || {
+            let _: () = unsafe { msg_send![&*view, setTransform: matrix] };
+        }),
+    );
 }
 
 impl IosBackend {
@@ -686,8 +666,7 @@ impl IosBackend {
     ///
     /// `transition`:
     /// - `Some((ms, easing))` → wrap the alpha+transform writes in
-    ///   `UIView animateWithDuration:delay:options:animations:completion:`
-    ///   so UIKit interpolates from the current value over `ms`.
+    ///   `backend_ios_core::style::animate` so UIKit interpolates from the current value over `ms`.
     /// - `None` → write the values directly (instant snap), matching
     ///   the pre-paint enter setup and the snap path on web.
     pub(crate) fn impl_apply_presence(
@@ -726,25 +705,10 @@ impl IosBackend {
         match transition {
             None => apply(),
             Some((duration_ms, easing)) => {
-                let duration = (duration_ms as f64) / 1000.0;
-                // Shared mask: keeps the view touchable while it fades
-                // (see `backend_ios_core::uiview_animation`).
-                let options = backend_ios_core::uiview_animation::animation_options(easing);
-                let anim_block = block2::StackBlock::new(move || apply());
-                let cls = objc2::class!(UIView);
-                // animateWithDuration:delay:options:animations:completion:
-                // completion is nullable — pass a null block ptr.
-                let null_completion: *const NSObject = std::ptr::null();
-                let _: () = unsafe {
-                    msg_send![
-                        cls,
-                        animateWithDuration: duration as CGFloat,
-                        delay: 0.0 as CGFloat,
-                        options: options,
-                        animations: &*anim_block,
-                        completion: null_completion
-                    ]
-                };
+                backend_ios_core::style::animate(
+                    &runtime_shared::Transition::new(duration_ms, easing),
+                    std::rc::Rc::new(apply),
+                );
             }
         }
     }

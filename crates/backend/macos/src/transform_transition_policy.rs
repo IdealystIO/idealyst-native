@@ -5,7 +5,7 @@
 //! any platform — same pattern as this crate's `portal_policy` /
 //! `layout_policy`. The AppKit half (`CABasicAnimation` on the
 //! layer) lives in `imp/animated.rs` and consumes this; the easing →
-//! timing-function name is `backend_apple_core::ca_timing`, shared with
+//! timing function is `backend_apple_core::ca_timing`, shared with
 //! the box-shadow transition.
 //!
 //! Why this exists: web animates `transform` changes via CSS

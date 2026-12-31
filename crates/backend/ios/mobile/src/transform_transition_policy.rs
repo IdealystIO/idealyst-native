@@ -1,11 +1,11 @@
-//! Pure decision + mapping logic for animating STATIC `transform:`
+//! Pure decision logic for animating STATIC `transform:`
 //! style changes (`transitions { transform: … }` /
 //! `transform_transition`) on iOS.
 //!
 //! Un-gated (compiles on any host) so the regression tests run from
 //! any platform — same pattern as `backend-macos`'s `portal_policy` /
-//! `layout_policy`. The UIKit half (`UIView animateWithDuration:…`)
-//! lives in `imp/animated.rs` and consumes these.
+//! `layout_policy`. The UIKit half lives in `imp/animated.rs` and
+//! consumes this; the curve is `backend_ios_core::uiview_animation`.
 //!
 //! Why this exists: web animates `transform` changes via CSS
 //! `transition` (the `ttr` emission), but the iOS backend snapped
@@ -15,22 +15,6 @@
 //! wraps the same style change in a UIView animation block.
 
 #![cfg_attr(not(target_os = "ios"), allow(dead_code))]
-
-use runtime_shared::Easing;
-
-/// `UIViewAnimationOptionAllowUserInteraction` — kept ON so the scrim /
-/// content stay tappable during a 200-300ms slide, matching CSS
-/// transitions (which never block hit testing). The one mask every iOS
-/// UIView animation uses lives in `backend_ios_core::uiview_animation`.
-pub(crate) const UIVIEW_ALLOW_USER_INTERACTION: usize =
-    backend_ios_core::uiview_animation::ALLOW_USER_INTERACTION as usize;
-
-/// The `UIViewAnimationOptions` mask for a transform transition: the
-/// shared mapping (`backend_ios_core::uiview_animation`), as the `usize`
-/// this call site's `msg_send!` takes.
-pub(crate) fn easing_to_uiview_options(easing: Easing) -> usize {
-    backend_ios_core::uiview_animation::animation_options(easing) as usize
-}
 
 /// Should this static-transform apply animate rather than snap?
 ///
@@ -71,15 +55,5 @@ mod tests {
         // Identical re-apply (e.g. theme toggle re-fires the sheet):
         // no animation restart.
         assert!(!should_animate_static_transform(true, true, false));
-    }
-
-    #[test]
-    fn easing_maps_to_uikit_curve_bits() {
-        // Curve bits per UIViewAnimationOptions; AllowUserInteraction
-        // always present so the slide never blocks taps.
-        assert_eq!(easing_to_uiview_options(Easing::EaseInOut), UIVIEW_ALLOW_USER_INTERACTION);
-        assert_eq!(easing_to_uiview_options(Easing::EaseIn), (1 << 16) | UIVIEW_ALLOW_USER_INTERACTION);
-        assert_eq!(easing_to_uiview_options(Easing::EaseOut), (2 << 16) | UIVIEW_ALLOW_USER_INTERACTION);
-        assert_eq!(easing_to_uiview_options(Easing::Linear), (3 << 16) | UIVIEW_ALLOW_USER_INTERACTION);
     }
 }

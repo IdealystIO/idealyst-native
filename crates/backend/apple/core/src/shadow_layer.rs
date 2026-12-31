@@ -283,9 +283,7 @@ fn add_tween(layer: &NSObject, key_path: &str, from: &NSObject, t: &Transition) 
     let anim: Option<Retained<NSObject>> =
         unsafe { msg_send_id![class!(CABasicAnimation), animationWithKeyPath: &*kp] };
     let Some(anim) = anim else { return };
-    let name = NSString::from_str(crate::ca_timing::ca_timing_name(t.easing));
-    let timing: Option<Retained<NSObject>> =
-        unsafe { msg_send_id![class!(CAMediaTimingFunction), functionWithName: &*name] };
+    let timing = crate::ca_timing::timing_function(t.easing);
     let key = NSString::from_str(&format!("idealyst-shadow-{key_path}"));
     unsafe {
         let _: () = msg_send![&anim, setFromValue: from];

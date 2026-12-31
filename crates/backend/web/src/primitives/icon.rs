@@ -203,7 +203,7 @@ pub(crate) fn animate_stroke(
                 let _ = el.set_attribute("stroke-dashoffset", &from_str);
                 let _ = el.set_attribute("style", &format!(
                     "transition: stroke-dashoffset {}ms {}; stroke-dashoffset: {};",
-                    duration_ms, easing_to_css(easing), to_str,
+                    duration_ms, css::easing_css(easing), to_str,
                 ));
                 // For true infinite, we'd need a transitionend listener.
                 // Acceptable approximation: CSS animation property with
@@ -218,7 +218,7 @@ pub(crate) fn animate_stroke(
                 let _ = el.get_bounding_client_rect();
                 let transition = format!(
                     "stroke-dashoffset {}ms {}",
-                    duration_ms, easing_to_css(easing),
+                    duration_ms, css::easing_css(easing),
                 );
                 let _ = el.set_attribute("style", &format!("transition:{}", transition));
                 let _ = el.set_attribute("stroke-dashoffset", &to_str);
@@ -228,6 +228,3 @@ pub(crate) fn animate_stroke(
     }
 }
 
-fn easing_to_css(easing: Easing) -> &'static str {
-    crate::style::easing_to_css(easing)
-}

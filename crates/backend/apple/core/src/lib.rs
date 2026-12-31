@@ -175,9 +175,8 @@ pub mod corner_radius;
 /// (Rule #7).
 pub mod shadow;
 
-/// The `CAMediaTimingFunction` name for a stylesheet `Easing`, shared by every
-/// explicit `CABasicAnimation` the Apple backends attach. Cross-target and
-/// host-tested.
+/// The `CAMediaTimingFunction` for a stylesheet `Easing`, shared by every
+/// explicit `CABasicAnimation` the Apple backends attach.
 pub mod ca_timing;
 
 /// Suppresses CoreAnimation's implicit actions on layers the backend creates

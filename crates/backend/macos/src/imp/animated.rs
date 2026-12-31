@@ -435,13 +435,7 @@ fn animate_layer_transform(
     // (the final matrix `rebuild_transform` just set).
     let duration = transition.duration_ms as f64 / 1000.0;
     let _: () = unsafe { msg_send![&anim, setDuration: duration] };
-    let name = NSString::from_str(
-        backend_apple_core::ca_timing::ca_timing_name(transition.easing),
-    );
-    let tf: Option<Retained<NSObject>> = unsafe {
-        msg_send_id![objc2::class!(CAMediaTimingFunction), functionWithName: &*name]
-    };
-    if let Some(tf) = tf {
+    if let Some(tf) = backend_apple_core::ca_timing::timing_function(transition.easing) {
         let _: () = unsafe { msg_send![&anim, setTimingFunction: &*tf] };
     }
     let key = NSString::from_str(TRANSITION_KEY);

@@ -17,29 +17,11 @@
 
 use crate::phase_timer::PhaseTimer;
 use crate::{DynamicPtrEntry, DynamicRule, DynamicSlot, PregenEntry, WebBackend};
-use runtime_shared::{Easing, StyleRules};
+use runtime_shared::StyleRules;
 // CSS conversion lives in the shared, platform-neutral `css` crate so
 // the web backend and the SSR backend emit byte-identical declarations.
 use css::{hash_class_name, rules_to_css};
 use web_glue::JsCast;
-
-/// Map a framework [`Easing`] to its CSS `transition-timing-function`
-/// keyword. Shared by the transition, presence, and icon-animation
-/// paths so they can't drift.
-///
-/// `CubicBezier` has no `&'static str` form yet — it falls back to the
-/// nearest stock keyword. (When custom cubic-beziers are needed, return
-/// a `String` here and have callers own it.)
-pub(crate) fn easing_to_css(e: Easing) -> &'static str {
-    match e {
-        Easing::Linear => "linear",
-        Easing::Ease => "ease",
-        Easing::EaseIn => "ease-in",
-        Easing::EaseOut => "ease-out",
-        Easing::EaseInOut => "ease-in-out",
-        Easing::CubicBezier(_, _, _, _) => "ease",
-    }
-}
 
 /// An always-parseable, inert rule used to backfill a CSSOM slot when the
 /// real rule is rejected by the engine (see [`insert_rule_or_placeholder`]).

@@ -248,5 +248,5 @@ Key enums (defaults marked):
 - `UserSelect`: **Auto**, None, Text, All.
 - `PointerEvents`: **Auto**, None.
 - `BorderStyle`: **Solid**, Dashed, Dotted. Draws nothing until a side has a width. Dash and dot lengths scale with the border width (a dash is 3× the width, a dot is one width round) and are the same on every backend.
-- `Easing` (transitions): Linear, **Ease**, EaseIn, EaseOut, EaseInOut, CubicBezier(x1, y1, x2, y2).
+- `Easing` (transitions): Linear, **Ease**, EaseIn, EaseOut, EaseInOut, CubicBezier(x1, y1, x2, y2). In a `transitions` block the last is `transform: 350ms cubic_bezier(0.32, 0.72, 0.0, 1.0)`; every backend that animates the property plays those exact points. That one is close to an iOS screen push.
 - `Transform`: TranslateX(Length), TranslateY(Length), Scale(f32), ScaleXY { x, y }, Rotate(f32 deg), SkewX(f32), SkewY(f32).

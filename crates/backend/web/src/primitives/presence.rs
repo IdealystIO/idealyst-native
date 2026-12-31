@@ -56,7 +56,7 @@ pub(crate) fn apply(
             format!(
                 "opacity {ms}ms {ease}, transform {ms}ms {ease}",
                 ms = duration_ms,
-                ease = easing_css(easing),
+                ease = css::easing_css(easing),
             )
         }
         None => String::new(),
@@ -108,6 +108,3 @@ pub(crate) fn apply(
     }
 }
 
-fn easing_css(e: Easing) -> &'static str {
-    crate::style::easing_to_css(e)
-}

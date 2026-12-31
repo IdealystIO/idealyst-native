@@ -34,6 +34,7 @@ use runtime_shared::scheduling::RafLoop;
 use runtime_shared::{Easing, PresenceState};
 
 use crate::imp::animated;
+use crate::imp::transitions::eased_progress;
 
 /// The resolved (identity-filled) presence values for a node. A missing
 /// [`PresenceState`] field resolves to its resting identity (opacity 1,
@@ -155,26 +156,7 @@ fn retain(view: &NSView) -> Retained<NSView> {
 }
 
 fn value_at(t: &Active, now: u64) -> Vals {
-    let elapsed = now.saturating_sub(t.start_ms);
-    let p = if t.duration_ms == 0 {
-        1.0
-    } else {
-        (elapsed as f32 / t.duration_ms as f32).clamp(0.0, 1.0)
-    };
-    let e = ease(t.easing, p);
-    lerp(t.from, t.to, e)
-}
-
-fn ease(easing: Easing, p: f32) -> f32 {
-    // Approximations are fine for the short presence fades/slides — the exact
-    // bezier isn't perceptible. CubicBezier falls back to smoothstep. Matches
-    // the color-transition engine's `ease`.
-    match easing {
-        Easing::Linear => p,
-        Easing::EaseIn => p * p,
-        Easing::EaseOut => p * (2.0 - p),
-        Easing::Ease | Easing::EaseInOut | Easing::CubicBezier(..) => p * p * (3.0 - 2.0 * p),
-    }
+    lerp(t.from, t.to, eased_progress(t.start_ms, t.duration_ms, t.easing, now))
 }
 
 fn lerp(a: Vals, b: Vals, t: f32) -> Vals {
@@ -301,10 +283,22 @@ mod tests {
     }
 
     #[test]
-    fn ease_endpoints() {
+    fn a_tween_starts_at_nothing_and_ends_whole() {
         for e in [Easing::Linear, Easing::EaseIn, Easing::EaseOut, Easing::EaseInOut] {
-            assert!((ease(e, 0.0)).abs() < 1e-6, "{e:?} at 0");
-            assert!((ease(e, 1.0) - 1.0).abs() < 1e-6, "{e:?} at 1");
+            assert!(eased_progress(1000, 200, e, 1000).abs() < 1e-6, "{e:?} at 0");
+            assert!((eased_progress(1000, 200, e, 1200) - 1.0).abs() < 1e-6, "{e:?} at the end");
+            assert!((eased_progress(1000, 200, e, 5000) - 1.0).abs() < 1e-6, "{e:?} after it");
         }
+        assert_eq!(eased_progress(1000, 0, Easing::EaseOut, 1000), 1.0);
+    }
+
+    /// Regression (LumiTask #4365): a `CubicBezier` played as smoothstep,
+    /// which is a sixth of the way at a quarter of the time. This one is
+    /// three quarters there.
+    #[test]
+    fn regression_a_cubic_bezier_tween_plays_its_own_curve() {
+        let steep = Easing::CubicBezier(0.32, 0.72, 0.0, 1.0);
+        let quarter = eased_progress(0, 400, steep, 100);
+        assert!((0.75..0.8).contains(&quarter), "{quarter}");
     }
 }
