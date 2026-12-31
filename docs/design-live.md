@@ -28,7 +28,8 @@ ui! { DefinitionView(revision = revision.read_only(), manifest = manifest, props
   bound to an expression gets one memo; a literal or default gets no
   signal. Slots and `children` build in the caller's scope.
 - **Native components** (`"native": true`) build through their compiled
-  preview. A host that doesn't link one draws the [native node
+  preview, and [their events and bound props work](#native-components-in-a-design).
+  A host that doesn't link one draws the [native node
   box](#the-native-node-box) in its place.
 - **Expressions** compile once per revision. A template rewrites its
   text, an `if` swaps through `when`, a `match` through `switch`, and a
@@ -86,6 +87,40 @@ test host, in a release build with no instrumentation:
 
 A fresh revision's first screen, compile included, takes 1.2 ms. Rerun
 with `cargo test -p design-live --release --test mount_bench -- --ignored --nocapture`.
+
+## Native components in a design
+
+A hand-written component placed with `"native": true` keeps working inside the
+definition around it.
+
+**Events carry their values.** When the component calls a callback prop or
+emits an `Event<T>`, the actions on that prop get the values: `{"arg": 0}`
+reads the first, and `{"emit": "on_change"}` with no `args` passes them all on.
+
+| The component's prop | The actions get |
+|---|---|
+| `Event<String>`, `Rc<dyn Fn(f32)>` and other types with a control | one value |
+| `Event<(f32, f32)>`, `Rc<dyn Fn(String, bool)>` | one value per element |
+| `Event<()>`, `Rc<dyn Fn()>` | nothing |
+| a `component_styles!` or `stylesheet!` choice | its key |
+
+A value whose type has no `PropControl` passes
+nothing, and the drawing notes it when an action reads it. A callback that
+borrows its argument (`Rc<dyn Fn(&str)>`) has no control at all, so a design
+can't bind it.
+
+**Bound props are followed.** A value bound to an expression is written into
+state the component is bound to when the prop can follow one: a
+`Reactive<T>` (the default for a plain `#[component]` prop), a
+`LiveValue<T>`, or a `Signal<T>` / `ReadSignal<T>`. The component is not
+rebuilt, so its own signals keep their values. A component that writes its
+own signal prop keeps what it wrote until the design's value changes.
+
+The component is built again, and starts over, when:
+
+- a bound `#[prop(static)]` value changes, since the component reads it once;
+- an `Option<Reactive<T>>` or `Option<Signal<T>>` prop goes from set to unset
+  or back. A `Reactive<Option<T>>` follows that too.
 
 ## The native node box
 

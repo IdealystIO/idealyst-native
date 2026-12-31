@@ -22,7 +22,8 @@
 //!   [`Control::Handler`]: an optional callback prop can be attached (a
 //!   no-op handler) or left out, which changes what a component renders (a
 //!   close button, a pressable row). An [`Event`] prop is the same control,
-//!   unset when left out.
+//!   unset when left out. A handler a design model names is given the values
+//!   the callback is called with ([`HandlerProp`], [`HandlerResolver`]).
 //! - A type with no `PropControl` impl that is a [`VariantEnum`] (every
 //!   `stylesheet!` / `component_styles!` axis) gets a [`Control::Choice`]
 //!   over its built-in values. Anything else has no control and keeps the
@@ -238,6 +239,13 @@ pub trait PropControl: Sized {
         let _ = value;
         None
     }
+    /// Whether a field of this type, bound to [`new_state`](Self::new_state),
+    /// takes each value written to that state without a rebuild of its
+    /// component. [`Follows::Never`] (default) for a plain value, which the
+    /// component only gets by being built again.
+    fn follows() -> Follows {
+        Follows::Never
+    }
     /// A value of this type anchored to `target`: what a design model
     /// passes to an anchored overlay ([`Control::Anchor`]) so it opens
     /// against its trigger node. `None` (default) for a type that is not
@@ -379,6 +387,25 @@ impl<T: PropControl> PropControl for Option<T> {
     fn from_bound(state: &State) -> Option<Self> {
         T::from_bound(state).map(Some)
     }
+    /// `T`'s state, written with the optional's value. It can't turn the
+    /// field back to `None`: that is another field value, so another build.
+    fn new_state(value: &ControlValue) -> Option<State> {
+        let ControlValue::Optional(Some(inner)) = value else { return None };
+        let mut state = T::new_state(inner)?;
+        state.write = state.write.map(|write| {
+            Rc::new(move |value: &ControlValue| match value {
+                ControlValue::Optional(Some(inner)) => write(inner),
+                _ => false,
+            }) as WriteValue
+        });
+        Some(state)
+    }
+    fn follows() -> Follows {
+        match T::follows() {
+            Follows::Always => Follows::WhileSet,
+            _ => Follows::Never,
+        }
+    }
     fn from_anchor(target: AnchorTarget) -> Option<Self> {
         T::from_anchor(target).map(Some)
     }
@@ -449,8 +476,8 @@ impl<T: PropControl> PropControl for Vec<T> {
     }
 }
 
-/// A reactive prop is edited as its value; the preview passes a static
-/// one (each edit rebuilds the preview).
+/// A reactive prop is edited as its value; the docs preview passes a static
+/// one (each edit rebuilds the preview). Bound to state, it follows.
 impl<T: PropControl + Clone + 'static> PropControl for Reactive<T> {
     fn control() -> Control {
         T::control()
@@ -468,6 +495,12 @@ impl<T: PropControl + Clone + 'static> PropControl for Reactive<T> {
     fn from_anchor(target: AnchorTarget) -> Option<Self> {
         T::from_anchor(target).map(Reactive::Static)
     }
+    fn new_state(value: &ControlValue) -> Option<State> {
+        State::following(value, T::from_value, T::to_value)
+    }
+    fn follows() -> Follows {
+        Follows::Always
+    }
     fn example() -> Option<Self> {
         T::example().map(Reactive::Static)
     }
@@ -482,8 +515,8 @@ impl<T: PropControl + Clone + 'static> PropControl for Reactive<T> {
     }
 }
 
-/// A record's live value is edited as its value; the preview passes a
-/// static one (each edit rebuilds the preview).
+/// A record's live value is edited as its value; the docs preview passes a
+/// static one (each edit rebuilds the preview). Bound to state, it follows.
 impl<T: PropControl + Clone + 'static> PropControl for crate::glue::LiveValue<T> {
     fn control() -> Control {
         T::control()
@@ -500,6 +533,12 @@ impl<T: PropControl + Clone + 'static> PropControl for crate::glue::LiveValue<T>
     }
     fn from_anchor(target: AnchorTarget) -> Option<Self> {
         T::from_anchor(target).map(crate::glue::LiveValue::Static)
+    }
+    fn new_state(value: &ControlValue) -> Option<State> {
+        State::following(value, T::from_value, T::to_value)
+    }
+    fn follows() -> Follows {
+        Follows::Always
     }
     fn example() -> Option<Self> {
         T::example().map(crate::glue::LiveValue::Static)
@@ -525,6 +564,25 @@ pub struct State {
     signal: Rc<dyn Any>,
     reader: Rc<dyn Any>,
     writer: Rc<dyn Any>,
+    write: Option<WriteValue>,
+}
+
+/// Writes a control value into a [`State`]; `false` when its type can't hold
+/// the value.
+type WriteValue = Rc<dyn Fn(&ControlValue) -> bool>;
+
+/// Whether a bound field takes a new value without a rebuild
+/// ([`PropControl::follows`], [`Preview::follows`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Follows {
+    /// The component gets a new value only by being built again
+    /// (`#[prop(static)]`).
+    Never,
+    /// Every value written to its state reaches it.
+    Always,
+    /// Every value reaches it while the prop is set. Setting it or leaving it
+    /// unset needs a build (`Option<Reactive<T>>`).
+    WhileSet,
 }
 
 impl State {
@@ -532,7 +590,43 @@ impl State {
     pub fn new<T: Clone + PartialEq + 'static>(signal: Signal<T>) -> Self {
         let read: Rc<dyn Fn() -> T> = Rc::new(move || signal.get());
         let write: Rc<dyn Fn(T)> = Rc::new(move |v| signal.set(v));
-        State { signal: Rc::new(signal), reader: Rc::new(read), writer: Rc::new(write) }
+        State { signal: Rc::new(signal), reader: Rc::new(read), writer: Rc::new(write), write: None }
+    }
+
+    /// [`new`](Self::new), also written from control values
+    /// ([`write_value`](Self::write_value)) that `parse` reads.
+    fn editable<T: Clone + PartialEq + 'static>(signal: Signal<T>, parse: fn(&ControlValue) -> Option<T>) -> Self {
+        let mut state = State::new(signal);
+        state.write = Some(Rc::new(move |value| parse(value).map(|v| signal.set(v)).is_some()));
+        state
+    }
+
+    /// State for a field that only follows, holding the control value itself
+    /// so `T` needs no `PartialEq`. `None` when `parse` can't read `value`.
+    fn following<T: Clone + 'static>(
+        value: &ControlValue,
+        parse: fn(&ControlValue) -> Option<T>,
+        spell: fn(&T) -> ControlValue,
+    ) -> Option<Self> {
+        let first = parse(value)?;
+        let held = signal(value.clone());
+        let read: Rc<dyn Fn() -> T> = Rc::new(move || parse(&held.get()).unwrap_or_else(|| first.clone()));
+        let write: Rc<dyn Fn(T)> = Rc::new(move |v| held.set(spell(&v)));
+        let write_value: WriteValue = Rc::new(move |value| {
+            let fits = parse(value).is_some();
+            if fits {
+                held.set(value.clone());
+            }
+            fits
+        });
+        Some(State { signal: Rc::new(held), reader: Rc::new(read), writer: Rc::new(write), write: Some(write_value) })
+    }
+
+    /// Put `value` in the state, so every field bound to it follows. `false`,
+    /// changing nothing, when the state's type can't hold it or the state was
+    /// made with [`new`](Self::new).
+    pub fn write_value(&self, value: &ControlValue) -> bool {
+        self.write.as_ref().is_some_and(|write| write(value))
     }
 
     /// The signal, when this state holds a `T`.
@@ -570,7 +664,10 @@ impl<T: PropControl + Clone + PartialEq + 'static> PropControl for Signal<T> {
         state.signal::<T>()
     }
     fn new_state(value: &ControlValue) -> Option<State> {
-        T::from_value(value).map(|v| State::new(signal(v)))
+        T::from_value(value).map(|v| State::editable(signal(v), T::from_value))
+    }
+    fn follows() -> Follows {
+        Follows::Always
     }
     fn example() -> Option<Self> {
         T::example().map(signal)
@@ -604,7 +701,10 @@ impl<T: PropControl + Clone + PartialEq + 'static> PropControl for ReadSignal<T>
         state.signal::<T>().map(|s| s.read_only())
     }
     fn new_state(value: &ControlValue) -> Option<State> {
-        T::from_value(value).map(|v| State::new(signal(v)))
+        T::from_value(value).map(|v| State::editable(signal(v), T::from_value))
+    }
+    fn follows() -> Follows {
+        Follows::Always
     }
     fn example() -> Option<Self> {
         T::example().map(|v| signal(v).read_only())
@@ -642,10 +742,17 @@ macro_rules! handler_controls {
             fn from_value(value: &ControlValue) -> Option<Self> {
                 match value {
                     ControlValue::Handler => Some(Rc::new(|$(_: $arg),*| {})),
-                    ControlValue::HandlerId(id) => Some(match resolve_handler(id) {
-                        Some(run) => Rc::new(move |$(_: $arg),*| run()),
-                        None => Rc::new(|$(_: $arg),*| {}),
-                    }),
+                    // No values to give: the arguments have no control
+                    // here. A field whose arguments do is built through
+                    // `HandlerProp` instead.
+                    ControlValue::HandlerId(id) => {
+                        let arguments: &[&str] = &[$(stringify!($arg)),*];
+                        let payload: Option<&[Control]> = arguments.is_empty().then_some(&[]);
+                        Some(match resolve_handler(id, payload) {
+                            Some(run) => Rc::new(move |$(_: $arg),*| run(&[])),
+                            None => Rc::new(|$(_: $arg),*| {}),
+                        })
+                    }
                     _ => None,
                 }
             }
@@ -719,6 +826,117 @@ impl<T: 'static> PropControl for Event<T> {
             ControlValue::Optional(None) => vec!["runtime_core::Event".to_string()],
             _ => Vec::new(),
         }
+    }
+}
+
+/// What a handler's argument gives a design model: one control per value,
+/// and the values. Any [`PropControl`] type is one value, `()` is none, and a
+/// tuple is one per element.
+pub trait HandlerPayload: 'static {
+    fn controls() -> Vec<Control>;
+    fn values(&self) -> Vec<ControlValue>;
+}
+
+impl<T: PropControl + 'static> HandlerPayload for T {
+    fn controls() -> Vec<Control> {
+        vec![T::control()]
+    }
+    fn values(&self) -> Vec<ControlValue> {
+        vec![self.to_value()]
+    }
+}
+
+impl HandlerPayload for () {
+    fn controls() -> Vec<Control> {
+        Vec::new()
+    }
+    fn values(&self) -> Vec<ControlValue> {
+        Vec::new()
+    }
+}
+
+macro_rules! tuple_payloads {
+    ($( [$($t:ident),*] ),* $(,)?) => {$(
+        impl<$($t: PropControl + 'static),*> HandlerPayload for ($($t,)*) {
+            fn controls() -> Vec<Control> {
+                vec![$($t::control()),*]
+            }
+            #[allow(non_snake_case)]
+            fn values(&self) -> Vec<ControlValue> {
+                let ($($t,)*) = self;
+                vec![$($t.to_value()),*]
+            }
+        }
+    )*};
+}
+tuple_payloads!([A, B], [A, B, C], [A, B, C, D]);
+
+/// A callback field that gives the handler a design model names
+/// ([`ControlValue::HandlerId`]) the values it is called with: an
+/// `Rc<dyn Fn(…)>` or an [`Event`] whose values have controls, or an
+/// `Option` of one.
+pub trait HandlerProp: Sized {
+    /// The callback running the handler for `id` under the installed
+    /// resolver ([`with_handlers`]); one that does nothing for an unknown id.
+    fn from_handler_id(id: &str) -> Self;
+}
+
+/// A callback passing `values` of each argument to the handler for `id`.
+fn handler_giving<A: 'static>(id: &str, controls: Vec<Control>, values: impl Fn(&A) -> Vec<ControlValue> + 'static) -> Rc<dyn Fn(A)> {
+    match resolve_handler(id, Some(&controls)) {
+        Some(run) => Rc::new(move |a: A| run(&values(&a))),
+        None => Rc::new(|_: A| {}),
+    }
+}
+
+impl<A: PropControl + 'static> HandlerProp for Rc<dyn Fn(A)> {
+    fn from_handler_id(id: &str) -> Self {
+        handler_giving(id, vec![A::control()], |a: &A| vec![a.to_value()])
+    }
+}
+
+impl<A: PropControl + 'static, B: PropControl + 'static> HandlerProp for Rc<dyn Fn(A, B)> {
+    fn from_handler_id(id: &str) -> Self {
+        match resolve_handler(id, Some(&[A::control(), B::control()])) {
+            Some(run) => Rc::new(move |a: A, b: B| run(&[a.to_value(), b.to_value()])),
+            None => Rc::new(|_: A, _: B| {}),
+        }
+    }
+}
+
+impl<T: HandlerPayload> HandlerProp for Event<T> {
+    fn from_handler_id(id: &str) -> Self {
+        Event::from(Some(handler_giving(id, T::controls(), T::values)))
+    }
+}
+
+impl<H: HandlerProp> HandlerProp for Option<H> {
+    fn from_handler_id(id: &str) -> Self {
+        Some(H::from_handler_id(id))
+    }
+}
+
+/// [`HandlerProp`] for a callback of a [`VariantEnum`] with no
+/// [`PropControl`] of its own.
+pub trait VariantHandlerProp: Sized {
+    fn from_handler_id(id: &str) -> Self;
+}
+
+impl<E: VariantEnum> VariantHandlerProp for Rc<dyn Fn(E)> {
+    fn from_handler_id(id: &str) -> Self {
+        handler_giving(id, vec![variant_choice::<E>()], |e: &E| vec![variant_to_value(e)])
+    }
+}
+
+impl<E: VariantEnum> VariantHandlerProp for Event<E> {
+    fn from_handler_id(id: &str) -> Self {
+        Event::from(Some(<Rc<dyn Fn(E)> as VariantHandlerProp>::from_handler_id(id)))
+    }
+}
+
+impl<H: VariantHandlerProp> VariantHandlerProp for Option<H> {
+    fn from_handler_id(id: &str) -> Self {
+        Some(H::from_handler_id(id))
     }
 }
 
@@ -871,9 +1089,17 @@ pub struct IconChoice {
     pub icon: runtime_shared::IconData,
 }
 
+/// The handler a design model names: called with the values the callback was
+/// given, one per control the resolver was told of.
+pub type HandlerFn = Rc<dyn Fn(&[ControlValue])>;
+
 /// What a [`ControlValue::HandlerId`] builds: the handler for an id, `None`
 /// for an id the caller doesn't know (built as a no-op).
-pub type HandlerResolver = Rc<dyn Fn(&str) -> Option<Rc<dyn Fn()>>>;
+///
+/// It is also told what the callback carries, one control per value (empty
+/// for a callback of no arguments). That is `None` when a value's type has no
+/// control: the handler is then called with no values.
+pub type HandlerResolver = Rc<dyn Fn(&str, Option<&[Control]>) -> Option<HandlerFn>>;
 
 thread_local! {
     static HANDLERS: std::cell::RefCell<Option<HandlerResolver>> = const { std::cell::RefCell::new(None) };
@@ -882,8 +1108,8 @@ thread_local! {
 /// Run `build` with `resolve` answering every [`ControlValue::HandlerId`] a
 /// handler prop is built from inside it, then put back the resolver that
 /// was installed before. A live design model wraps each component's build
-/// in it, so a press runs the handler its model names. A handler that
-/// takes arguments (`Fn(bool)`) calls the resolved one and drops them.
+/// in it, so a press runs the handler its model names, with the values the
+/// component passes ([`HandlerProp`]).
 pub fn with_handlers<R>(resolve: HandlerResolver, build: impl FnOnce() -> R) -> R {
     struct Restore(Option<HandlerResolver>);
     impl Drop for Restore {
@@ -898,9 +1124,9 @@ pub fn with_handlers<R>(resolve: HandlerResolver, build: impl FnOnce() -> R) -> 
 
 /// The handler for `id` under the installed resolver; `None` outside
 /// [`with_handlers`] or for an id it doesn't know.
-fn resolve_handler(id: &str) -> Option<Rc<dyn Fn()>> {
+fn resolve_handler(id: &str, payload: Option<&[Control]>) -> Option<HandlerFn> {
     let resolve = HANDLERS.with(|h| h.borrow().clone())?;
-    resolve(id)
+    resolve(id, payload)
 }
 
 thread_local! {
@@ -1057,8 +1283,18 @@ pub struct PreviewField<P> {
     fill: Box<dyn Fn(&mut P, &Fill)>,
     /// New state for this field's value type, if it holds state.
     new_state: fn(&ControlValue) -> Option<State>,
+    follows: Follows,
     code: Box<dyn Fn(&ControlValue) -> Option<String>>,
     imports: fn(&ControlValue) -> Vec<String>,
+}
+
+/// The id of a named handler, optional or not.
+fn handler_id(value: &ControlValue) -> Option<&str> {
+    match value {
+        ControlValue::HandlerId(id) => Some(id),
+        ControlValue::Optional(Some(inner)) => handler_id(inner),
+        _ => None,
+    }
 }
 
 impl<P: 'static> PreviewField<P> {
@@ -1071,7 +1307,8 @@ impl<P: 'static> PreviewField<P> {
         field: fn(&mut P) -> &mut T,
         field_ref: fn(&P) -> &T,
     ) -> Self {
-        let Adapter { control, to_value, from_value, code, from_region, from_bound, new_state, from_anchor } = adapter;
+        let Adapter { control, to_value, from_value, code, from_region, from_bound, new_state, from_anchor, handler, follows } =
+            adapter;
         let control = control();
         let fill = Box::new(move |p: &mut P, fill: &Fill| {
             let value = match fill {
@@ -1090,12 +1327,15 @@ impl<P: 'static> PreviewField<P> {
             children: false,
             get: Box::new(move |p| to_value(field_ref(p))),
             set: Box::new(move |p, v| {
-                if let Some(value) = from_value(v) {
+                if let (Some(handler), Some(id)) = (handler, handler_id(v)) {
+                    *field(p) = handler(id);
+                } else if let Some(value) = from_value(v) {
                     *field(p) = value;
                 }
             }),
             fill,
             new_state,
+            follows: follows(),
             code: Box::new(code),
             imports: |_| Vec::new(),
         }
@@ -1129,6 +1369,7 @@ impl<P: 'static> PreviewField<P> {
                 }
             }),
             new_state: |_| None,
+            follows: Follows::Never,
             code: Box::new(|v| match v {
                 ControlValue::Text(s) => Some(format!("text {{ {s:?} }}")),
                 _ => None,
@@ -1159,6 +1400,7 @@ impl<P: 'static> PreviewField<P> {
                 }
             }),
             new_state: |_| None,
+            follows: Follows::Never,
             code: Box::new(|_| None),
             imports: |_| Vec::new(),
         }
@@ -1395,6 +1637,7 @@ pub struct Preview {
     code: Rc<dyn Fn(usize, &ControlValue) -> Option<String>>,
     imports: Rc<dyn Fn(usize, &ControlValue) -> Vec<String>>,
     new_state: Rc<dyn Fn(usize, &ControlValue) -> Option<State>>,
+    follows: Rc<[Follows]>,
 }
 
 impl Preview {
@@ -1426,7 +1669,9 @@ impl Preview {
         let fill_fields = fields.clone();
         let import_fields = fields.clone();
         let state_fields = fields.clone();
+        let follows = fields.iter().map(|f| f.follows).collect();
         Preview {
+            follows,
             fields: specs,
             fixed,
             render: Rc::new(move |values| {
@@ -1465,6 +1710,7 @@ impl Preview {
             code: Rc::new(|_, _| None),
             imports: Rc::new(|_, _| Vec::new()),
             new_state: Rc::new(|_, _| None),
+            follows: Rc::from([]),
         }
     }
 
@@ -1519,11 +1765,18 @@ impl Preview {
 
     /// New state holding `value`, of the value type field `index` binds
     /// to: a design model's state, made from the first field bound to it
-    /// and then passed to every bound field as [`Fill::Bound`]. `None` for
-    /// a field that holds no state (only two-way and read-signal props
-    /// make one; a reactive prop only follows).
+    /// and then passed to every bound field as [`Fill::Bound`]. A value
+    /// written to it later ([`State::write_value`]) reaches the built
+    /// component. `None` for a field that holds no state (a
+    /// `#[prop(static)]` one), or a value the field can't hold.
     pub fn new_state(&self, index: usize, value: &ControlValue) -> Option<State> {
         (self.new_state)(index, value)
+    }
+
+    /// Whether field `index`, bound to [`new_state`](Self::new_state), takes
+    /// later values without a rebuild.
+    pub fn follows(&self, index: usize) -> Follows {
+        self.follows.get(index).copied().unwrap_or(Follows::Never)
     }
 
     /// `value` for field `index` as `ui!` code (see [`PropControl::code`]),
@@ -1558,6 +1811,19 @@ pub struct Adapter<T> {
     pub new_state: fn(&ControlValue) -> Option<State>,
     /// A field anchored to a node ([`PropControl::from_anchor`]).
     pub from_anchor: fn(AnchorTarget) -> Option<T>,
+    /// A named handler given the callback's values ([`HandlerProp`]);
+    /// `None` for a field that isn't such a callback.
+    pub handler: Option<fn(&str) -> T>,
+    /// Whether the field follows its state ([`PropControl::follows`]).
+    pub follows: fn() -> Follows,
+}
+
+impl<T> Adapter<T> {
+    /// What the macros add from their `__handler` probe.
+    pub fn with_handler(mut self, handler: Option<fn(&str) -> T>) -> Self {
+        self.handler = handler;
+        self
+    }
 }
 
 /// Compile-time choice of how a field type is edited, by autoref
@@ -1609,6 +1875,8 @@ pub mod __probe {
                 from_bound: T::from_bound,
                 new_state: T::new_state,
                 from_anchor: T::from_anchor,
+                handler: None,
+                follows: T::follows,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
@@ -1631,8 +1899,10 @@ pub mod __probe {
                 code: |v| variant_code(&variant_from_value::<E>(v)?),
                 from_region: |_| None,
                 from_bound: |state| state.reader::<E>().map(Reactive::Dynamic),
-                new_state: |_| None,
+                new_state: |v| State::following(v, variant_from_value::<E>, variant_to_value::<E>),
                 from_anchor: |_| None,
+                handler: None,
+                follows: || Follows::Always,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
@@ -1657,6 +1927,8 @@ pub mod __probe {
                 from_bound: |_| None,
                 new_state: |_| None,
                 from_anchor: |_| None,
+                handler: None,
+                follows: || Follows::Never,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
@@ -1672,6 +1944,36 @@ pub mod __probe {
     }
     impl<T> ViaNone<T> for Probe<T> {
         fn __adapter(&self) -> Option<Adapter<T>> {
+            None
+        }
+    }
+
+    /// The same specialization for a callback's values, called as
+    /// `(&&&Probe::<Ty>::new()).__handler()`: [`HandlerProp`], then
+    /// [`VariantHandlerProp`], then nothing.
+    pub trait ViaHandler<T> {
+        fn __handler(&self) -> Option<fn(&str) -> T>;
+    }
+    impl<H: HandlerProp> ViaHandler<H> for &&Probe<H> {
+        fn __handler(&self) -> Option<fn(&str) -> H> {
+            Some(H::from_handler_id)
+        }
+    }
+
+    pub trait ViaVariantHandler<T> {
+        fn __handler(&self) -> Option<fn(&str) -> T>;
+    }
+    impl<H: VariantHandlerProp> ViaVariantHandler<H> for &Probe<H> {
+        fn __handler(&self) -> Option<fn(&str) -> H> {
+            Some(H::from_handler_id)
+        }
+    }
+
+    pub trait ViaNoHandler<T> {
+        fn __handler(&self) -> Option<fn(&str) -> T>;
+    }
+    impl<T> ViaNoHandler<T> for Probe<T> {
+        fn __handler(&self) -> Option<fn(&str) -> T> {
             None
         }
     }

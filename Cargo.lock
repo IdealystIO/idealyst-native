@@ -3674,12 +3674,15 @@ dependencies = [
  "design-model",
  "host-mock",
  "icons-lucide",
+ "js-sys",
  "runtime-core",
  "runtime-scene",
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
  "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

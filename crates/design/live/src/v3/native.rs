@@ -2,12 +2,14 @@
 //! declarative, placed with `"native": true` and built through its
 //! compiled preview, as format 2's walker builds kit components.
 //!
-//! - A value prop becomes its preview control's value. When any bound
-//!   value changes, the component rebuilds with the new values (a preview
-//!   takes values, not signals).
-//! - An event prop runs its actions through the preview's handler
-//!   resolver. A preview handler takes no arguments, so an action reading
-//!   `{"arg": i}` gets nothing there, and a note says so.
+//! - A value prop becomes its preview control's value. A bound one that the
+//!   field can follow ([`Follows`]: a `Reactive`, a signal) is written into
+//!   state the component is bound to, so the component is not rebuilt and
+//!   keeps its own state. Only the other bound values (`#[prop(static)]`)
+//!   rebuild it.
+//! - An event prop runs its actions through the preview's handler resolver,
+//!   with the values the component's callback passes. A value whose type has
+//!   no control passes nothing, and a note says so when an action reads it.
 //! - Slots and `children` are region fills built in the caller's scope.
 //!   An empty children slot still gets a fill, or the docs preview would
 //!   insert its sample.
@@ -18,12 +20,13 @@
 //! - A preview controls some of the component's props. One it has no control
 //!   for stays at its default, with a note.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::RwLock;
 
-use design_model::v3::{Action, Expr, Node, NodeKind};
-use runtime_core::previews::{Control, ControlValue, Fill, HandlerResolver, Preview};
+use design_model::v3::{Action, Expr, Node, NodeKind, PropType};
+use runtime_core::previews::{Control, ControlValue, Fill, Follows, HandlerFn, HandlerResolver, Preview, State};
 use runtime_core::{ui, Element};
 use runtime_shared::{
     AccessibilityProps, AlignItems, BorderStyle, Color, FlexDirection, FontFamily, JustifyContent, Length, Role, StyleRules, StyleSheet, TextAlign,
@@ -182,7 +185,8 @@ pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element
     let index = |name: &str| preview.fields.iter().position(|f| f.name == name);
 
     let mut values: Vec<(usize, Ex)> = Vec::new();
-    let mut handlers: HashMap<String, expr::Handler> = HashMap::new();
+    // Each handler with whether its actions read the event's values.
+    let mut handlers: HashMap<String, (expr::Handler, bool)> = HashMap::new();
     let mut fixed: Vec<(usize, ControlValue)> = Vec::new();
     let uncontrolled = |name: &str| super::note(&cx.notes, format!("`{}.{name}`: `{path}` can't be given `{name}` here", n.id));
     for (name, json) in &n.props {
@@ -193,11 +197,14 @@ pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element
         let control = &preview.fields[i].control;
         if is_handler(control) {
             let Parsed::Actions(list) = &*def.parsed(&n.id, name, json, Want::Actions) else { continue };
-            if list.iter().flat_map(Action::exprs).any(reads_arg) {
-                super::note(&cx.notes, format!("`{}.{name}`: a native component's handler passes no arguments here", n.id));
-            }
+            let reads = list.iter().any(|a| {
+                // An `emit` without `args` passes the event's values on.
+                let passed_on = matches!(a, Action::Emit { event, args } if args.is_empty()
+                    && matches!(def.def.prop(event).map(|p| &p.ty), Some(PropType::Event(own)) if !own.is_empty()));
+                passed_on || a.exprs().into_iter().any(reads_arg)
+            });
             let id = format!("{}.{name}", n.id);
-            handlers.insert(id.clone(), expr::actions(cx, list, scope, &id));
+            handlers.insert(id.clone(), (expr::actions(cx, list, scope, &id), reads));
             fixed.push((i, wrap(control, ControlValue::HandlerId(id))));
             continue;
         }
@@ -224,33 +231,100 @@ pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element
         uncontrolled("children");
     }
 
-    let resolver: HandlerResolver = Rc::new(move |id: &str| {
-        let h = handlers.get(id)?.clone();
-        Some(Rc::new(move || h(&[])) as Rc<dyn Fn()>)
+    let (notes, placed) = (cx.notes.clone(), path.to_string());
+    let resolver: HandlerResolver = Rc::new(move |id: &str, payload: Option<&[Control]>| {
+        let (h, reads) = handlers.get(id)?;
+        if payload.is_none() && *reads {
+            super::note(&notes, format!("`{id}`: what `{placed}` passes it has no control here, so the handler gets no values"));
+        }
+        let (h, controls) = (h.clone(), payload.map(<[Control]>::to_vec).unwrap_or_default());
+        Some(Rc::new(move |values: &[ControlValue]| {
+            let args: Vec<V> = controls.iter().zip(values).map(|(c, v)| model_value(c, v)).collect();
+            h(&args)
+        }) as HandlerFn)
     });
     let constant = values.iter().all(|(_, e)| e.constant);
-    let exprs: Vec<Ex> = values.iter().map(|(_, e)| e.clone()).collect();
-    let render = move |current: &[V]| {
+    // How each value reaches the built component: a constant one as a
+    // value, like a `#[prop(static)]` one.
+    let follows: Vec<Follows> =
+        values.iter().map(|(i, e)| if e.constant { Follows::Never } else { preview.follows(*i) }).collect();
+    let key: Vec<(Ex, Follows)> = values.iter().map(|(_, e)| e.clone()).zip(follows.iter().copied()).collect();
+    let rebuilds = !constant
+        && follows.iter().any(|f| *f != Follows::Always);
+    let preview = Rc::new(preview);
+    let render = move || {
         // Unset props are at the component's default, as in a generated
         // call.
         let mut vals: Vec<ControlValue> = preview.fields.iter().map(|f| f.default.clone()).collect();
         for (i, v) in &fixed {
             vals[*i] = v.clone();
         }
-        for ((i, _), v) in values.iter().zip(current) {
-            let control = &preview.fields[*i].control;
-            // A caller's prop that is unset leaves this one out.
-            if *v != V::Unset || matches!(control, Control::Optional { .. }) {
-                vals[*i] = control_value(control, v);
+        let mut bound = fills.clone();
+        for ((i, e), follow) in values.iter().zip(&follows) {
+            let now = runtime_core::untrack(|| e.get());
+            vals[*i] = given(&preview, *i, &now);
+            if *follow == Follows::Never || (*follow == Follows::WhileSet && now == V::Unset) {
+                continue;
             }
+            // A value the field can't hold leaves it at its default, and the
+            // state still takes the next one.
+            let state = preview.new_state(*i, &vals[*i]).or_else(|| preview.new_state(*i, &preview.fields[*i].default));
+            let Some(state) = state else { continue };
+            bound.push((*i, Fill::Bound(state.clone())));
+            follow_value(preview.clone(), *i, e.clone(), state, vals[*i].clone());
         }
-        runtime_core::previews::with_handlers(resolver.clone(), || preview.render_filled(&vals, &fills))
+        runtime_core::previews::with_handlers(resolver.clone(), || preview.render_filled(&vals, &bound))
     };
-    if constant {
-        let now: Vec<V> = exprs.iter().map(Ex::get).collect();
-        return render(&now);
+    if !rebuilds {
+        return render();
     }
-    runtime_scene::dyn_keyed(move || exprs.iter().map(Ex::get).collect::<Vec<V>>(), move |now: &Vec<V>| render(now))
+    runtime_scene::dyn_keyed(
+        move || {
+            // The values that need a build when they change; a followed one
+            // only counts while it is unset (it can't be bound then).
+            key.iter()
+                .map(|(e, follow)| {
+                    let v = e.get();
+                    match follow {
+                        Follows::Always => None,
+                        Follows::WhileSet => (v == V::Unset).then_some(V::Unset),
+                        Follows::Never => Some(v),
+                    }
+                })
+                .collect::<Vec<Option<V>>>()
+        },
+        move |_| render(),
+    )
+}
+
+/// Field `i`'s control value for the model value `v`. A caller's prop that is
+/// unset leaves this one at the component's default, or out if optional.
+fn given(preview: &Preview, i: usize, v: &V) -> ControlValue {
+    let field = &preview.fields[i];
+    if *v != V::Unset || matches!(field.control, Control::Optional { .. }) {
+        control_value(&field.control, v)
+    } else {
+        field.default.clone()
+    }
+}
+
+/// Write `value`'s later values into `state`, which field `i` is bound to and
+/// which starts at `first`. Only a change is written, so a component that
+/// writes its own signal prop keeps what it wrote.
+fn follow_value(preview: Rc<Preview>, i: usize, value: Ex, state: State, first: ControlValue) {
+    let last = RefCell::new(first);
+    runtime_core::effect(move || {
+        let now = given(&preview, i, &value.get());
+        if *last.borrow() == now {
+            return;
+        }
+        *last.borrow_mut() = now.clone();
+        runtime_core::untrack(|| {
+            if !state.write_value(&now) {
+                state.write_value(&preview.fields[i].default);
+            }
+        });
+    });
 }
 
 /// The box's greys: fixed, so they read on a light page and a dark one
@@ -381,6 +455,24 @@ fn reads_arg(e: &Expr) -> bool {
     let mut found = false;
     e.walk(&mut |x| found |= matches!(x, Expr::Arg { .. }));
     found
+}
+
+/// A value a component's callback passed, as the model value its actions
+/// read.
+fn model_value(control: &Control, v: &ControlValue) -> V {
+    match (control, v) {
+        (Control::Element { .. } | Control::Handler | Control::Anchor, _) => V::Unset,
+        (Control::Optional { inner, .. }, ControlValue::Optional(v)) => v.as_ref().map_or(V::Unset, |v| model_value(inner, v)),
+        (_, ControlValue::Text(s)) => V::Text(s.clone()),
+        (_, ControlValue::Bool(b)) => V::Bool(*b),
+        (_, ControlValue::Number(n)) => V::Number(*n),
+        (_, ControlValue::Choice(k)) => V::Choice(k.clone()),
+        (Control::List { item }, ControlValue::List(xs)) => V::List(xs.iter().map(|x| model_value(item, x)).collect()),
+        (Control::Group(parts), ControlValue::Group(xs)) => {
+            V::Record(parts.iter().zip(xs).map(|((name, c), x)| (name.clone(), model_value(c, x))).collect())
+        }
+        _ => V::Unset,
+    }
 }
 
 /// A model value as the preview control's value.

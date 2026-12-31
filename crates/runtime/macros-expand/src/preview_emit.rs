@@ -67,6 +67,9 @@ pub(crate) fn props_impl(props: &Ident, generic: bool, fields: &[FieldIn<'_>]) -
             if let ::core::option::Option::Some(adapter) =
                 (&&&&::runtime_core::previews::__probe::Probe::<#ty>::new()).__adapter()
             {
+                let adapter = adapter.with_handler(
+                    (&&&::runtime_core::previews::__probe::Probe::<#ty>::new()).__handler(),
+                );
                 fields.push(::runtime_core::previews::PreviewField::new(
                     #name_str,
                     #ty_str,
@@ -127,7 +130,8 @@ pub(crate) fn props_impl(props: &Ident, generic: bool, fields: &[FieldIn<'_>]) -
             fn preview_fields() -> ::std::vec::Vec<::runtime_core::previews::PreviewField<Self>> {
                 #[allow(unused_imports)]
                 use ::runtime_core::previews::__probe::{
-                    ViaNone as _, ViaPropControl as _, ViaReactiveVariant as _, ViaVariant as _,
+                    ViaHandler as _, ViaNoHandler as _, ViaNone as _, ViaPropControl as _,
+                    ViaReactiveVariant as _, ViaVariant as _, ViaVariantHandler as _,
                 };
                 #[allow(unused_mut)]
                 let mut fields = ::std::vec::Vec::new();

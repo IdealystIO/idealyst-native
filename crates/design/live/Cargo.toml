@@ -33,9 +33,18 @@ serde_json = { workspace = true }
 host-mock = { path = "../../dev/host-mock" }
 # The sheet tests run against this framework's manifest.
 design-manifest = { workspace = true, features = ["generate"] }
+runtime-vocabulary = { workspace = true, features = ["robot"] }
+
+# The other tests render on a server (backend-ssr, design-host), which is
+# native only; `tests/native_wrapper.rs` also runs on wasm32.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # The sheet tests read the head CSS a server render writes.
 backend-ssr = { workspace = true }
-runtime-vocabulary = { workspace = true, features = ["robot"] }
 # Path-only: design-host depends on design-live, so a versioned dev-dep
 # would make a publish-order cycle; cargo strips path-only dev-deps.
 design-host = { path = "../host" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+wasm-bindgen = "0.2"
+js-sys = "0.3"

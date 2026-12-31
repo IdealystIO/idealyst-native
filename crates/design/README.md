@@ -163,8 +163,9 @@ literal text in a body gets a `hard-coded-text` warning.
 - A native component's event carries what its field type says
   (`Event<(f32, f32)>` is two values, `payload.0` and `payload.1`). Where
   the catalog's type doesn't say, a handler that reads or passes on those
-  values is refused (`native-payload`). The drawing passes none either
-  way.
+  values is refused (`native-payload`). The live drawing passes what the
+  linked component passes, whatever the catalog says
+  (`docs/design-live.md`).
 - A choice, or a list of records, passed to a placed component has one
   Rust type on both sides. Where there can't be one, the pass is refused
   (`shared-type`):

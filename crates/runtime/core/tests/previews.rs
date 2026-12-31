@@ -324,7 +324,41 @@ fn a_bound_prop_shares_the_models_state() {
         runtime_core::__flush_test_world();
         assert_eq!(followed.get_untracked(), "b", "a reactive prop follows the state");
         assert!((adapter.from_bound)(&state).is_none(), "state of another type does not bind");
-        assert!((adapter.new_state)(&ControlValue::Text("x".into())).is_none(), "a reactive prop only follows");
+    });
+}
+
+/// Which fields take a new value without a rebuild, and that the state each
+/// makes is written from control values (a design model's bound prop).
+#[test]
+fn a_followed_field_is_written_through_its_state() {
+    runtime_core::__with_fresh_world(|| {
+        use runtime_core::previews::Follows;
+        assert_eq!(<String>::follows(), Follows::Never);
+        assert_eq!(<Option<String>>::follows(), Follows::Never);
+        assert_eq!(<Reactive<String>>::follows(), Follows::Always);
+        assert_eq!(<Reactive<Option<String>>>::follows(), Follows::Always);
+        assert_eq!(<Option<Reactive<String>>>::follows(), Follows::WhileSet);
+        assert_eq!(<Signal<bool>>::follows(), Follows::Always);
+        assert_eq!((adapter_of!(Reactive<Size>).expect("a choice").follows)(), Follows::Always);
+
+        let text = <Reactive<String>>::new_state(&ControlValue::Text("a".into())).expect("state");
+        let followed = <Reactive<String>>::from_bound(&text).expect("binds");
+        assert!(text.write_value(&ControlValue::Text("b".into())));
+        assert!(!text.write_value(&ControlValue::Bool(true)), "another kind of value is refused");
+        runtime_core::__flush_test_world();
+        assert_eq!(followed.get_untracked(), "b");
+
+        let set = ControlValue::Optional(Some(Box::new(ControlValue::Text("a".into()))));
+        let optional = <Option<Reactive<String>>>::new_state(&set).expect("state while set");
+        assert!(!optional.write_value(&ControlValue::Optional(None)), "unsetting it needs a build");
+        assert!(<Option<Reactive<String>>>::new_state(&ControlValue::Optional(None)).is_none());
+        assert!(<Option<String>>::new_state(&set).is_none(), "a static prop holds no state");
+
+        let flag = <Signal<bool>>::new_state(&ControlValue::Bool(false)).expect("state");
+        assert!(flag.write_value(&ControlValue::Bool(true)));
+        runtime_core::__flush_test_world();
+        assert!(flag.signal::<bool>().unwrap().with_untracked(|v| *v));
+        assert!(!runtime_core::previews::State::new(runtime_core::signal(1)).write_value(&ControlValue::Number(2.0)));
     });
 }
 
@@ -875,19 +909,20 @@ fn preview_setup_provides_the_context_the_component_injects() {
 
 /// A handler a design model names (`ControlValue::HandlerId`) is built as
 /// the handler `with_handlers`' resolver returns for its id: inside an
-/// `Option`, for a handler that takes arguments (which it drops), and as a
+/// `Option`, for a handler that takes arguments (which `PropControl` alone
+/// has no control to give, so it drops them), and as a
 /// no-op for an id the resolver doesn't know or outside any resolver. The
 /// resolver installed before is back once the scope ends.
 #[test]
 fn a_named_handler_runs_what_the_resolver_returns_inside_its_scope() {
-    use runtime_core::previews::with_handlers;
+    use runtime_core::previews::{with_handlers, HandlerFn};
     let ran = Rc::new(RefCell::new(Vec::<String>::new()));
     let resolver = |tag: &'static str| -> runtime_core::previews::HandlerResolver {
         let ran = ran.clone();
-        Rc::new(move |id: &str| {
+        Rc::new(move |id: &str, _: Option<&[Control]>| {
             let ran = ran.clone();
             let line = format!("{tag}:{id}");
-            (id != "unknown").then(|| Rc::new(move || ran.borrow_mut().push(line.clone())) as Rc<dyn Fn()>)
+            (id != "unknown").then(|| Rc::new(move |_: &[ControlValue]| ran.borrow_mut().push(line.clone())) as HandlerFn)
         })
     };
     let named = |id: &str| ControlValue::HandlerId(id.to_string());
@@ -923,6 +958,35 @@ fn a_named_handler_runs_what_the_resolver_returns_inside_its_scope() {
         r#"{"kind":"handler_id","of":"save"}"#,
         "the design model's mirror reads the same shape"
     );
+}
+
+/// A callback field whose values have controls (`HandlerProp`, which the
+/// macros probe for) tells the resolver what it carries and passes it; one
+/// whose values have none says so and passes nothing.
+#[test]
+fn a_callback_field_gives_the_named_handler_its_values() {
+    use runtime_core::previews::{with_handlers, HandlerFn, HandlerProp, VariantHandlerProp};
+    type Told = Vec<(Option<Vec<Control>>, Vec<ControlValue>)>;
+    let told: Rc<RefCell<Told>> = Rc::default();
+    let t = told.clone();
+    let resolver: runtime_core::previews::HandlerResolver = Rc::new(move |_: &str, payload: Option<&[Control]>| {
+        let (t, payload) = (t.clone(), payload.map(<[Control]>::to_vec));
+        Some(Rc::new(move |values: &[ControlValue]| t.borrow_mut().push((payload.clone(), values.to_vec()))) as HandlerFn)
+    });
+    let (two, choice, unknown) = with_handlers(resolver, || {
+        (
+            <Option<Rc<dyn Fn(String, bool)>> as HandlerProp>::from_handler_id("two").unwrap(),
+            <Rc<dyn Fn(Size)> as VariantHandlerProp>::from_handler_id("size"),
+            <Rc<dyn Fn(Opaque)> as PropControl>::from_value(&ControlValue::HandlerId("opaque".into())).unwrap(),
+        )
+    });
+    two("a".to_string(), true);
+    choice(Size::Lg);
+    unknown(Opaque(0));
+    let told = told.borrow();
+    assert_eq!(told[0], (Some(vec![Control::Text, Control::Bool]), vec![ControlValue::Text("a".into()), ControlValue::Bool(true)]));
+    assert_eq!(told[1].1, [ControlValue::Choice("lg".into())]);
+    assert_eq!(told[2], (None, Vec::new()));
 }
 
 /// A one-argument callback bound to state of its argument's type writes

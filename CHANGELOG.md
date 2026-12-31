@@ -11,6 +11,25 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A native node keeps working inside a design** (`runtime-vocabulary` major,
+  `runtime-macros-expand` minor, `design-live` minor; spec 3868 WP-X6a,
+  #4372). A hand-written component's event now passes its values to the
+  definition's actions, where every value was dropped. A bound `Reactive`,
+  `LiveValue` or signal prop is written into the component instead of
+  rebuilding it, so its own state survives; a `#[prop(static)]` one still
+  rebuilds. See [live designs](docs/design-live.md#native-components-in-a-design).
+  - Breaking, for code that calls the preview API (`design-live` or
+    `previews` builds): `previews::HandlerResolver` is now
+    `Fn(&str, Option<&[Control]>) -> Option<HandlerFn>`, told what the callback
+    carries and called with its values (`HandlerFn = Rc<dyn Fn(&[ControlValue])>`);
+    `previews::Adapter` gains `handler` and `follows`.
+  - New: `previews::{Follows, HandlerProp, HandlerPayload, VariantHandlerProp}`,
+    `PropControl::follows`, `State::write_value` and `Preview::follows`.
+    `Preview::new_state` now returns state for `Reactive`, `LiveValue` and
+    `Option` of a followed type.
+  - `#[component]`'s expansion needs the new `runtime-vocabulary` in a
+    `design-live` build.
+
 - **The preview host rebuilds only when hand-written Rust changed**
   (`design-mcp` major, `design-source`, `catalog-scan` and
   `runtime-macros-parse` minor; spec 3868 WP-X13, #4370, #4364).
