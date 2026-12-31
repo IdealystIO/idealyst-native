@@ -1,16 +1,15 @@
 //! Each component crate's public names, so generated code imports
 //! `idea_ui::Button` rather than its defining module. The resolver is the
-//! docs app's (it walks each crate's module tree from `src/lib.rs`,
-//! following `pub use` chains, globs and renames), shared by path as the
-//! docs app's own build script shares it.
+//! docs app's too (it walks each crate's module tree from `src/lib.rs`,
+//! following `pub use` chains, globs and renames). It lives here because this
+//! crate is published and a package holds only its own directory; the docs
+//! app, which isn't published, includes it by path.
 
 use std::path::Path;
 
 use design_model::Vocabulary;
 
-#[allow(dead_code)]
-#[path = "../../../tools/docs-app/src/source_extract.rs"]
-mod source_extract;
+use crate::source_extract;
 
 /// Fill `vocab.exports` from the sources of its components' crates.
 /// Component files the catalog records relative to a workspace are

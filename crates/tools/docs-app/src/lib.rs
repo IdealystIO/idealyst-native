@@ -35,7 +35,7 @@
 //!   symbols the catalog records.
 //! - `preview_codegen.rs` — run by `build.rs`: the `extern` block and
 //!   symbol lookups `previews.rs` includes.
-//! - `source_extract.rs` — run by `build.rs`: each component's source, for
+//! - `source_extract.rs` (design-host's, by path) — run by `build.rs`: each component's source, for
 //!   the page's "View source", and each component crate's public names,
 //!   for the Imports block and for dropping a library's private components.
 //! - `styles.rs` — local chrome stylesheets (lifted from idea-ui-docs).
@@ -55,6 +55,7 @@ mod preview_codegen;
 mod previews;
 mod routes;
 #[cfg(test)]
+#[path = "../../../design/host/src/source_extract.rs"]
 mod source_extract;
 mod shell;
 mod styles;

@@ -7,7 +7,7 @@
 /// depend on idea-ui nor read its manifest at build time. design-preview's
 /// `tests/stock.rs` holds it to idea-ui's version, and the release skill
 /// moves it when idea-ui is released.
-pub const KIT: &str = "35.0.1";
+pub const KIT: &str = "36.0.0";
 /// What a renderer and the page around it say to each other: a frame's
 /// request, its `design_ready` metadata, `control` and `revise`, and the
 /// page scripts the renderer calls (`mcp/page/frame.js`). A project renderer

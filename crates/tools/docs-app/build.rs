@@ -49,7 +49,7 @@ extern crate icons_lucide as _;
 #[path = "src/preview_codegen.rs"]
 mod preview_codegen;
 // Each component's source for "View source" (see its docs).
-#[path = "src/source_extract.rs"]
+#[path = "../../design/host/src/source_extract.rs"]
 mod source_extract;
 
 fn main() {
@@ -149,7 +149,7 @@ fn main() {
             println!("cargo:rerun-if-changed={}", path.display());
         }
     }
-    println!("cargo:rerun-if-changed=src/source_extract.rs");
+    println!("cargo:rerun-if-changed=../../design/host/src/source_extract.rs");
 
     println!("cargo:rerun-if-changed=build.rs");
 }

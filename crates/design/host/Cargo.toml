@@ -1,6 +1,6 @@
 [package]
 name = "design-host"
-version = "7.0.0"
+version = "8.0.1"
 edition.workspace = true
 license.workspace = true
 description = "The design preview host: renders a format-3 design with the project's real components over SSR and serves the project's vocabulary."
