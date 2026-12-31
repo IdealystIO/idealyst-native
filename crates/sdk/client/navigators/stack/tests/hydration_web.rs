@@ -23,7 +23,7 @@ use runtime_vocabulary::builders::{text, view};
 use runtime_vocabulary::glue::{Element, IntoElement};
 use runtime_shared::Breakpoint;
 use stack_navigator::{
-    Presentation, Presenter, Route, Screen, StackBuilder, StackNavigator, StackScreenExt,
+    DefaultDetail, Presentation, Presenter, Route, Screen, StackBuilder, StackNavigator, StackScreenExt,
 };
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
@@ -222,4 +222,63 @@ async fn a_presented_screen_is_adopted_then_moves_into_its_surface() {
     let pages = subtree(body).iter().filter(|n| n.node_value().as_deref() == Some("ITEM PAGE")).count();
     assert_eq!(pages, 1);
     assert_eq!(builds.get(), 1);
+}
+
+/// T-26 (BR-31): hydration adopts the server's bare list, and the default
+/// detail comes in the first frame, beside the same list node.
+#[wasm_bindgen_test]
+async fn a_default_detail_comes_in_beside_the_adopted_list() {
+    const LIST: Route<()> = Route::<()>::new("list", "/");
+    const ITEM: Route<()> = Route::<()>::new("item", "/items/1");
+    /// Counts the builds of the list and the detail.
+    type Builds = Rc<(Cell<u32>, Cell<u32>)>;
+    fn app(builds: Builds) -> Element {
+        let presenter =
+            Presenter::new(|p| view().child(text().content("DEFAULT SURFACE")).child(p.outlet()).build()).modal(false);
+        let of_item = builds.clone();
+        StackNavigator::new(&LIST)
+            .screen(LIST, move |_| {
+                builds.0.set(builds.0.get() + 1);
+                Screen::new(view().child(text().content("DEFAULT LIST")).build())
+            })
+            .screen(ITEM, move |_| {
+                of_item.1.set(of_item.1.get() + 1);
+                Screen::new(view().child(text().content("DEFAULT ITEM")).build())
+            })
+            // The headless window is narrow.
+            .present(ITEM, Presentation::adaptive(presenter).wide_from(Breakpoint::Xs))
+            .default_detail(DefaultDetail::new(ITEM, ()))
+            .layout(|nav| view().child(nav.outlet).child(nav.presented).build())
+            .into_element()
+    }
+
+    web_scheduler();
+    let html = backend_ssr::newcore::render_path_with("/", |_| {}, || app(Builds::default())).html;
+    assert!(!html.contains("DEFAULT ITEM"), "{html}");
+    let win = web_sys::window().unwrap();
+    win.history().unwrap().replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/")).unwrap();
+    let doc = win.document().unwrap();
+    if let Some(existing) = doc.get_element_by_id("app") {
+        existing.remove();
+    }
+    let mount = doc.create_element("div").unwrap();
+    mount.set_id("app");
+    mount.set_inner_html(&html);
+    doc.body().unwrap().append_child(&mount).unwrap();
+    let list = showing(mount.clone().into(), "DEFAULT LIST").expect("the server drew the list");
+
+    let builds = Builds::default();
+    {
+        let builds = builds.clone();
+        backend_web::newcore::hydrate_in("#app", |_| {}, move || app(builds.clone()));
+    }
+    let body: web_sys::Node = doc.body().unwrap().into();
+    assert!(showing(body.clone(), "DEFAULT ITEM").is_none(), "the first render is the server's");
+    Sleep { ms: 100, state: None }.await;
+
+    assert!(showing(body.clone(), "DEFAULT SURFACE").is_some(), "{}", mount.inner_html());
+    assert!(showing(body.clone(), "DEFAULT ITEM").is_some(), "{}", mount.inner_html());
+    let now = showing(body, "DEFAULT LIST").expect("the list is still shown");
+    assert!(now.is_same_node(Some(&list)), "the adopted list stays");
+    assert_eq!((builds.0.get(), builds.1.get()), (1, 1));
 }

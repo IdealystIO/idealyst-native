@@ -14,7 +14,7 @@ use runtime_shared::primitives::navigator::{enable_route_collector, take_route_c
 use runtime_vocabulary::builders::{text, view};
 use runtime_vocabulary::glue::{Element, IntoElement};
 use stack_navigator::{
-    Presentation, Presenter, Route, Screen, StackBuilder, StackNavigator, StackScreenExt,
+    DefaultDetail, Presentation, Presenter, Route, Screen, StackBuilder, StackNavigator, StackScreenExt,
 };
 
 const HOME: Route<()> = Route::<()>::new("home", "/");
@@ -101,4 +101,26 @@ fn a_presented_route_renders_as_a_page() {
     let html = render_path_with("/items/1", |_| {}, app).html;
     assert!(html.contains("ITEM PAGE"), "{html}");
     assert!(!html.contains("SURFACE") && !html.contains("LIST PAGE"), "{html}");
+}
+
+/// T-26 (BR-31): the server renders the list alone, with nothing of its
+/// default detail.
+#[test]
+fn a_default_detail_is_not_rendered() {
+    const LIST: Route<()> = Route::<()>::new("list", "/");
+    const ITEM: Route<()> = Route::<()>::new("item", "/items/1");
+    let app = || {
+        let presenter =
+            Presenter::new(|p| view().child(text().content("SURFACE")).child(p.outlet()).build()).modal(false);
+        StackNavigator::new(&LIST)
+            .screen(LIST, |_| Screen::new(view().child(text().content("LIST PAGE")).build()))
+            .screen(ITEM, |_| Screen::new(view().child(text().content("ITEM PAGE")).build()))
+            .present(ITEM, Presentation::adaptive(presenter))
+            .default_detail(DefaultDetail::new(ITEM, ()))
+            .layout(|nav| view().child(nav.outlet).child(nav.presented).build())
+            .into_element()
+    };
+    let html = render_path_with("/", |_| {}, app).html;
+    assert!(html.contains("LIST PAGE"), "{html}");
+    assert!(!html.contains("SURFACE") && !html.contains("ITEM PAGE"), "{html}");
 }
