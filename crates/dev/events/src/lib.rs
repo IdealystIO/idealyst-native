@@ -93,6 +93,7 @@ pub mod page;
 pub mod process;
 pub mod snapshot;
 pub mod sessions;
+pub mod test_run;
 #[cfg(feature = "watch")]
 pub mod watch;
 
@@ -811,6 +812,13 @@ pub enum DevEvent {
         /// build's target for `cargo`, [`SERVER_TARGET`] for `server`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
+    },
+    /// A step of a test run (`idealyst test`). The step's own name is
+    /// inlined: `"type": "test", "event": "case_finished"`. See
+    /// [`test_run`].
+    Test {
+        #[serde(flatten)]
+        event: test_run::TestEvent,
     },
 }
 

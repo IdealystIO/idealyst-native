@@ -2277,6 +2277,7 @@ The event types, by what they say:
 | `robot_apps` | the apps connected to the relay, as a whole list on each change (each with an `id`, its `platform`, a `label` such as the browser, and whether it is the `active` one requests go to); empty when none is connected |
 | `warning` / `error` | something went wrong, with its source |
 | `log` / `output` | a CLI line not typed yet, and a subprocess line verbatim — so nothing is lost |
+| `test` | a step of an `idealyst test` run; `event` names the step (see [the test run's events](robot.md#the-test-runs-events)) |
 
 **A save made while the first build runs.** The watches are registered
 after the first build, and the workspace the watcher decides against is

@@ -3099,6 +3099,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A test run's steps are events** (`dev-events` minor; spec 4383 API-1,
+  #4387). A new `DevEvent::Test` carries a `TestEvent`: the run's columns, each
+  column's planned tests, every test starting and ending, workers, stages and
+  the round's exit code. It serializes as `"type": "test"` with the step in
+  `event`. Plain terminal output gains no line from it, and
+  `SCHEMA_VERSION` stays 1.
+
 - **A stack can show a default detail on a wide window**
   (`runtime-vocabulary`, `stack-navigator` and `idea-ui-nav`; #4340).
   `.default_detail(DefaultDetail::new(route, params))` draws one presented

@@ -223,3 +223,48 @@ fn a_custom_sink_receives_the_sequence() {
     assert!(seen.windows(2).all(|w| w[1].0 == w[0].0 + 1));
     assert_eq!(seen[0].1, "session_started");
 }
+
+/// `idealyst test` prints the lines it always did: the events beside them
+/// add none.
+#[test]
+fn a_test_run_s_events_print_no_plain_line() {
+    for event in common::test_events() {
+        let event = DevEvent::Test { event };
+        assert_eq!(dev_events::plain::render(&event), None, "{event:?}");
+        assert!(!dev_events::page::wants(&event), "{event:?}");
+    }
+}
+
+/// The session log says what each step was.
+#[test]
+fn a_test_run_s_events_are_described_in_the_session_log() {
+    for (seq, event) in common::test_events().into_iter().enumerate() {
+        let envelope = Envelope { v: 1, seq: seq as u64 + 1, at_ms: 5, event: DevEvent::Test { event } };
+        let line = dev_events::plain::render_verbose(&envelope).expect("described");
+        assert!(line.contains("[test] "), "{line}");
+    }
+}
+
+/// The documented shape of one object.
+#[test]
+fn a_test_event_serializes_flat() {
+    use dev_events::test_run::{CaseOutcome, TestEvent};
+    let event = DevEvent::Test {
+        event: TestEvent::CaseFinished {
+            column: 1,
+            case: "adds_an_item".into(),
+            worker: "web 1".into(),
+            outcome: CaseOutcome::Failed { message: Some("expected 1 row".into()) },
+            ms: 4100,
+        },
+    };
+    let value = serde_json::to_value(Envelope { v: 1, seq: 88, at_ms: 102031, event }).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "v": 1, "seq": 88, "at_ms": 102031, "type": "test", "event": "case_finished",
+            "column": 1, "case": "adds_an_item", "worker": "web 1", "outcome": "failed",
+            "message": "expected 1 row", "ms": 4100
+        })
+    );
+}

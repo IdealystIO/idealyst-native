@@ -55,7 +55,9 @@ pub fn wants(event: &DevEvent) -> bool {
         | DevEvent::PageAck { .. }
         | DevEvent::Warning { .. }
         | DevEvent::Log { .. }
-        | DevEvent::Output { .. } => false,
+        | DevEvent::Output { .. }
+        // A test run has no page watching it.
+        | DevEvent::Test { .. } => false,
         // The page knows its own Robot connection better than the relay
         // does — it reports it itself (`status_overlay.js`'s `robot`).
         DevEvent::RobotRelay { .. } | DevEvent::RobotApps { .. } => false,

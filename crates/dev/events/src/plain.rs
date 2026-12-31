@@ -12,6 +12,7 @@
 //! The goldens in `tests/plain_goldens.rs` hold the lines to their old
 //! text.
 
+use crate::test_run::{CaseOutcome, ColumnOutcome, TestEvent, TestStage};
 use crate::{
     BuildCause, BuildOutcome, CrateTiming, Decision, DevEvent, Envelope, PageAck, RelayState,
     RobotApp, ServerDown, ServerKind, SidecarUpdate, StreamRoute, Timing, SERVER_OUTPUT_SOURCE,
@@ -224,6 +225,9 @@ pub fn render(event: &DevEvent) -> Option<String> {
             }
         }
         DevEvent::Output { line, .. } => line.clone(),
+        // The runner prints its own lines; the event beside them says
+        // nothing a plain terminal didn't have.
+        DevEvent::Test { .. } => return None,
     })
 }
 
@@ -278,8 +282,74 @@ fn describe(event: &DevEvent) -> Option<String> {
         DevEvent::UnitDirty { target, package, version, unit, reason } => {
             format!("[{target}] dirty {package} {version} ({unit}): {} {}", reason.kind, reason.detail)
         }
+        DevEvent::Test { event } => describe_test(event),
         _ => return None,
     })
+}
+
+/// A test run's step in words, for the session log.
+fn describe_test(event: &TestEvent) -> String {
+    let on = |on: &Option<String>| on.as_deref().map(|p| format!(" ({p})")).unwrap_or_default();
+    match event {
+        TestEvent::RunStarted { round, title, columns, workers, .. } => format!(
+            "[test] round {round} of {title}: {} column(s), {workers} worker(s)",
+            columns.len()
+        ),
+        TestEvent::StageStarted { stage, on: p, .. } => format!("[test] {}{} started", stage_name(*stage), on(p)),
+        TestEvent::StageFinished { stage, on: p, ok, ms } => format!(
+            "[test] {}{} {} in {ms} ms",
+            stage_name(*stage),
+            on(p),
+            if *ok { "done" } else { "failed" }
+        ),
+        TestEvent::ColumnPlanned { column, cases } => {
+            format!("[test] column {column}: {} test(s) planned", cases.len())
+        }
+        TestEvent::WorkerChanged { worker, state, column } => {
+            let column = column.map(|c| format!(" for column {c}")).unwrap_or_default();
+            format!("[test] worker {worker} {state:?}{column}")
+        }
+        TestEvent::CaseStarted { column, case, worker, .. } => {
+            format!("[test] column {column}: {case} started on {worker}")
+        }
+        TestEvent::CaseFinished { column, case, worker, outcome, ms } => {
+            let outcome = match outcome {
+                CaseOutcome::Passed => "passed".to_string(),
+                CaseOutcome::Failed { message } => {
+                    format!("failed{}", message.as_deref().map(|m| format!(": {m}")).unwrap_or_default())
+                }
+                CaseOutcome::Error { message } => format!("error: {message}"),
+                CaseOutcome::Ignored { reason } => format!("ignored: {reason}"),
+                CaseOutcome::NotApplicable { reason } => format!("not applicable: {reason}"),
+            };
+            format!("[test] column {column}: {case} on {worker} {outcome} ({ms} ms)")
+        }
+        TestEvent::ColumnFinished { column, outcome } => {
+            let outcome = match outcome {
+                ColumnOutcome::Passed => "passed".to_string(),
+                ColumnOutcome::Failed => "failed".to_string(),
+                ColumnOutcome::Error { message } => format!("error: {message}"),
+                ColumnOutcome::Skipped { reason } => format!("skipped: {reason}"),
+                ColumnOutcome::Stopped => "stopped".to_string(),
+            };
+            format!("[test] column {column} {outcome}")
+        }
+        TestEvent::RunFinished { round, code, ms, error } => {
+            let error = error.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
+            format!("[test] round {round} finished with code {code} in {ms} ms{error}")
+        }
+    }
+}
+
+fn stage_name(stage: TestStage) -> &'static str {
+    match stage {
+        TestStage::BuildTests => "building the tests",
+        TestStage::Before => "--before",
+        TestStage::CreateDevice => "creating the device",
+        TestStage::BuildApp => "building the app",
+        TestStage::StartWorkers => "starting workers",
+        TestStage::After => "--after",
+    }
 }
 
 /// A page ack in words.

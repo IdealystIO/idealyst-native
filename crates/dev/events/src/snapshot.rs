@@ -192,6 +192,8 @@ impl SessionState {
             // A check opens no episode; the control endpoint's `/check/<n>`
             // answers for it.
             DevEvent::CheckStarted { .. } | DevEvent::CheckFinished { .. } => {}
+            // A test run is not the dev session's state.
+            DevEvent::Test { .. } => {}
         }
     }
 

@@ -1,5 +1,8 @@
 //! Shared test data.
 
+use dev_events::test_run::{
+    CaseOutcome, CaseSkip, ColumnOutcome, PlannedCase, TestColumn, TestEvent, TestStage, WorkerState,
+};
 use dev_events::{CheckReport, 
     BuildCause, BuildOutcome, CrateTiming, Decision, DevEvent, Diagnostic, DirtyReason, HotTier, Mode, PageAck,
     RelayState, RobotApp, ServerDown, ServerKind, SessionServer, SidecarUpdate, StreamRoute,
@@ -9,6 +12,93 @@ use dev_events::{CheckReport,
 /// One of every variant, so a variant added without serde support (or
 /// with a tag that collides) fails here.
 pub fn every_event() -> Vec<DevEvent> {
+    let mut every = dev_events_of_a_session();
+    every.extend(test_events().into_iter().map(|event| DevEvent::Test { event }));
+    every
+}
+
+/// One of every [`TestEvent`], [`CaseOutcome`] and [`ColumnOutcome`], with
+/// every optional field both set and left out somewhere.
+pub fn test_events() -> Vec<TestEvent> {
+    let column = |id: u32, skip: Option<&str>| TestColumn {
+        id,
+        label: "phone on web (390x844)".into(),
+        platform: "web".into(),
+        class: skip.is_none().then(|| "phone".into()),
+        size: skip.is_none().then(|| "390x844".into()),
+        device: None,
+        engine: skip.is_none().then(|| "chromium".into()),
+        skip: skip.map(Into::into),
+    };
+    let case = |skip: Option<CaseSkip>| PlannedCase {
+        id: "pays::idea_suites_smoke".into(),
+        name: "pays".into(),
+        groups: vec!["smoke".into()],
+        skip,
+    };
+    let finished = |outcome: CaseOutcome| TestEvent::CaseFinished {
+        column: 0,
+        case: "pays".into(),
+        worker: "web 0".into(),
+        outcome,
+        ms: 41,
+    };
+    let column_finished = |outcome: ColumnOutcome| TestEvent::ColumnFinished { column: 0, outcome };
+    let mut events = vec![
+        TestEvent::RunStarted {
+            round: 1,
+            runner: "idealyst test".into(),
+            title: "shop".into(),
+            workers: 2,
+            columns: vec![column(0, None), column(1, Some("not installed"))],
+            log_file: Some("/t/run.log".into()),
+        },
+        TestEvent::ColumnPlanned {
+            column: 0,
+            cases: vec![
+                case(None),
+                case(Some(CaseSkip::Ignored { reason: "#[ignore]".into() })),
+                case(Some(CaseSkip::NotApplicable { reason: "runs on ios".into() })),
+            ],
+        },
+        TestEvent::CaseStarted { column: 0, case: "pays".into(), worker: "web 0".into(), log: Some("/t/p.log".into()) },
+        TestEvent::CaseStarted { column: 0, case: "pays".into(), worker: "web 0".into(), log: None },
+        finished(CaseOutcome::Passed),
+        finished(CaseOutcome::Failed { message: Some("expected 1 row (tests/robot.rs:41)".into()) }),
+        finished(CaseOutcome::Failed { message: None }),
+        finished(CaseOutcome::Error { message: "the app never came up".into() }),
+        finished(CaseOutcome::Ignored { reason: "ignored".into() }),
+        finished(CaseOutcome::NotApplicable { reason: "needs touch".into() }),
+        column_finished(ColumnOutcome::Passed),
+        column_finished(ColumnOutcome::Failed),
+        column_finished(ColumnOutcome::Error { message: "the app never came up".into() }),
+        column_finished(ColumnOutcome::Skipped { reason: "needs a Mac".into() }),
+        column_finished(ColumnOutcome::Stopped),
+        TestEvent::RunFinished { round: 1, code: 0, ms: 900, error: None },
+        TestEvent::RunFinished { round: 1, code: 1, ms: 9, error: Some("the suite didn't build".into()) },
+    ];
+    for state in [WorkerState::Starting, WorkerState::Preparing, WorkerState::Ready, WorkerState::Stopped] {
+        events.push(TestEvent::WorkerChanged {
+            worker: "web 0".into(),
+            state,
+            column: (state == WorkerState::Preparing).then_some(0),
+        });
+    }
+    for stage in [
+        TestStage::BuildTests,
+        TestStage::Before,
+        TestStage::CreateDevice,
+        TestStage::BuildApp,
+        TestStage::StartWorkers,
+        TestStage::After,
+    ] {
+        events.push(TestEvent::StageStarted { stage, on: Some("ios".into()), log: Some("/t/dev.log".into()) });
+        events.push(TestEvent::StageFinished { stage, on: None, ok: true, ms: 7 });
+    }
+    events
+}
+
+fn dev_events_of_a_session() -> Vec<DevEvent> {
     let web = || "web".to_string();
     vec![
         DevEvent::SessionStarted {
