@@ -1000,6 +1000,12 @@ out with its batch and its answer is discarded. A call made inside
 `server::with_cancel` (below) whose token fired before the batch went out
 is left out of it.
 
+The batch goes out from the future of its first call. Dropped before the
+batch is sent, that call is left out and the rest of the batch goes out
+without it. Dropped while the request is in flight, it takes the request
+with it, and the other calls in the batch resolve `ServerError::Network`:
+the request may have reached the server, so it is not sent again.
+
 A cancel token is for a call the dropping future does not own, or a
 cancel decided somewhere else (a Stop button, a deadline). Every
 `#[server]` call made inside `server::with_cancel(token, fut)` sees the

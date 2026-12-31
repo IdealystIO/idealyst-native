@@ -8447,6 +8447,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A dropped batched call no longer hangs every later batch** (`server`;
+  #4274). The first call in a `server::batch` scope claims the flush and
+  yields so siblings can join. Dropped during that yield (a `resource` whose
+  key changed, a `select!` that lost), it left the claim set for good, and
+  every later batched call waited on a flush that never came. The claim is
+  now given up on drop: the queued calls go back to their callers, which
+  send them again, and the dropped call is not sent. A first call dropped
+  while the batch is in flight still fails the others in it, now with a
+  `ServerError::Network` saying the request may have reached the server.
+
 - **`for i in A..B` in `ui!` counts as a plain `for` does**
   (`runtime-macros-expand`, `runtime-vocabulary`; #4259). The single-node
   range fast path spliced the bounds bare into `end - start`, so

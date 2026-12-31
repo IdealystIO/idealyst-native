@@ -46,8 +46,8 @@ use crate::error::TransportError;
 // Pending queue
 // -----------------------------------------------------------------------------
 
-/// One enqueued call waiting for flush.
-struct PendingCall {
+/// What a call sends: its wire path, schema and arguments.
+struct CallData {
     /// Wire path of the server fn (e.g. `"add"`).
     path: String,
     /// Wire schema hash for this call, sent per batch entry so the
@@ -58,9 +58,24 @@ struct PendingCall {
     /// array in one `serde_json::to_vec` pass without parsing each
     /// child blob a second time.
     args: Value,
-    /// One-shot the flusher resolves with this call's result slot.
-    /// The caller awaits the receiver half.
-    response: oneshot::Sender<Result<Value, TransportError>>,
+}
+
+/// What a queued call's awaiter receives.
+enum Reply {
+    /// The call ran: the server's result, or why it failed.
+    Done(Result<Value, TransportError>),
+    /// The flusher was dropped before it took the queue: the call was
+    /// never sent, and comes back to be queued again (see
+    /// [`FlushClaim`]).
+    Requeue(CallData),
+}
+
+/// One enqueued call waiting for flush.
+struct PendingCall {
+    call: CallData,
+    /// One-shot the flusher resolves with this call's reply. The caller
+    /// awaits the receiver half.
+    response: oneshot::Sender<Reply>,
     /// Cancellation token observed both before flush (filtered out
     /// of the batch) and during flight (solo path aborts HTTP; batch
     /// path resolves the awaiter early but lets the shared HTTP run).
@@ -76,10 +91,41 @@ fn queue() -> &'static Mutex<Vec<PendingCall>> {
     QUEUE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// `true` iff a flusher task has been spawned and is still pending
-/// its first poll (or is currently draining). Prevents N enqueues
-/// from spawning N redundant flushers.
+/// `true` while a flusher has claimed the queue and not yet taken it
+/// (it is yielding for siblings to join). Prevents N enqueues from
+/// becoming N flushers. [`FlushClaim`] clears it if that flusher is
+/// dropped first, or every later batched call would wait for a flush that
+/// never comes.
 static FLUSH_SCHEDULED: AtomicBool = AtomicBool::new(false);
+
+/// The flusher's claim on the queue while it yields for siblings. Dropped
+/// armed (the flusher's future was dropped mid-yield: a `resource` whose
+/// key changed, a `select!` that lost), it gives the claim up: it clears
+/// [`FLUSH_SCHEDULED`] and hands every queued call back to its awaiter
+/// ([`Reply::Requeue`]), which queues it again; the first to do so is the
+/// next flusher. None of them was sent, so none runs twice. The dropped
+/// flusher's own call is among them, and its awaiter is gone with it.
+struct FlushClaim {
+    armed: bool,
+}
+
+impl Drop for FlushClaim {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        // Clear the flag before taking the queue: a call queued after the
+        // take but before the clear would see the claim still held and
+        // wait on a flusher that has already left. Cleared first, such a
+        // call becomes a flusher itself; if the take below catches its
+        // entry, it gets the entry back like every other.
+        FLUSH_SCHEDULED.store(false, Ordering::Release);
+        let pending = std::mem::take(&mut *queue().lock().unwrap_or_else(|e| e.into_inner()));
+        for PendingCall { call, response, .. } in pending {
+            let _ = response.send(Reply::Requeue(call));
+        }
+    }
+}
 
 // -----------------------------------------------------------------------------
 // Deliberate batching scope.
@@ -174,6 +220,12 @@ pub(crate) async fn send_direct(
 /// siblings, drains the queue, and dispatches. Other callers just
 /// await their oneshot slot.
 ///
+/// A flusher dropped while it yields hands the queue back
+/// ([`FlushClaim`]), and its siblings queue again. One dropped while the
+/// batch is in flight drops the request with it: its siblings fail with
+/// [`TransportError::Network`], because the request may have reached the
+/// server, and sending it again could run a call twice.
+///
 /// The returned `Result<Value, TransportError>` is whatever the server
 /// produced for this slot:
 /// - `Ok(value)` on success — the caller still needs to
@@ -198,50 +250,54 @@ pub(crate) async fn enqueue(
         }
     }
 
-    let (tx, rx) = oneshot::channel();
-    queue().lock().unwrap().push(PendingCall {
-        path: path.to_string(),
-        schema,
-        args,
-        response: tx,
-        cancel: cancel.clone(),
-    });
+    let mut call = CallData { path: path.to_string(), schema, args };
+    loop {
+        let (tx, rx) = oneshot::channel();
+        queue().lock().unwrap().push(PendingCall { call, response: tx, cancel: cancel.clone() });
 
-    // Atomically claim the flusher role. `swap` returns the prior
-    // value; exactly one caller observes `false`, becoming the
-    // flusher for this batch. Subsequent callers (`prior == true`)
-    // simply enqueue and await — somebody else will dispatch them.
-    let am_flusher = !FLUSH_SCHEDULED.swap(true, Ordering::AcqRel);
+        // Atomically claim the flusher role. `swap` returns the prior
+        // value; exactly one caller observes `false`, becoming the
+        // flusher for this batch. Subsequent callers (`prior == true`)
+        // simply enqueue and await — somebody else will dispatch them.
+        let am_flusher = !FLUSH_SCHEDULED.swap(true, Ordering::AcqRel);
 
-    if am_flusher {
-        // Give sibling calls a turn to enqueue. yield_once returns
-        // Pending the first poll (waking itself), Ready the second
-        // — between those polls the runtime can drive other ready
-        // tasks (including additional `enqueue` calls landing on
-        // the same tick).
-        yield_once().await;
-        // Clear the flag *before* taking the queue. Any further
-        // enqueues from this point start a fresh batch.
-        FLUSH_SCHEDULED.store(false, Ordering::Release);
-        let pending = std::mem::take(&mut *queue().lock().unwrap());
-        flush(pending).await;
-        // Our own oneshot has been resolved by `flush`; the rx.await
-        // below resolves on its next poll without yielding.
-    }
+        if am_flusher {
+            let mut claim = FlushClaim { armed: true };
+            // Give sibling calls a turn to enqueue. yield_once returns
+            // Pending the first poll (waking itself), Ready the second
+            // — between those polls the runtime can drive other ready
+            // tasks (including additional `enqueue` calls landing on
+            // the same tick).
+            yield_once().await;
+            claim.armed = false;
+            // Clear the flag *before* taking the queue. Any further
+            // enqueues from this point start a fresh batch.
+            FLUSH_SCHEDULED.store(false, Ordering::Release);
+            let pending = std::mem::take(&mut *queue().lock().unwrap());
+            flush(pending).await;
+            // Our own oneshot has been resolved by `flush`; the rx.await
+            // below resolves on its next poll without yielding.
+        }
 
-    // Awaiter race: settle on whichever of {response received, cancel
-    // fired} wins. Without a token this is just `rx.await`.
-    let recv_future = async move {
-        rx.await.unwrap_or_else(|_| {
-            Err(TransportError::Network(
-                "batch flusher dropped without responding".into(),
-            ))
-        })
-    };
-
-    match cancel {
-        None => recv_future.await,
-        Some(token) => race_recv_vs_cancel(recv_future, token).await,
+        // Awaiter race: settle on whichever of {response received, cancel
+        // fired} wins. Without a token this is just `rx.await`.
+        let recv_future = async move {
+            rx.await.unwrap_or_else(|_| {
+                Reply::Done(Err(TransportError::Network(
+                    "the call that sent this batch was dropped before its response arrived; \
+                     the request may have reached the server"
+                        .into(),
+                )))
+            })
+        };
+        let reply = match &cancel {
+            None => recv_future.await,
+            Some(token) => race_recv_vs_cancel(recv_future, token.clone()).await,
+        };
+        match reply {
+            Reply::Done(result) => return result,
+            Reply::Requeue(returned) => call = returned,
+        }
     }
 }
 
@@ -252,15 +308,15 @@ pub(crate) async fn enqueue(
 /// is also aborted via `net::RequestBuilder::cancel_on`; for
 /// batched calls the shared HTTP runs to completion so other
 /// non-cancelled siblings still get their results.
-async fn race_recv_vs_cancel<F>(recv_future: F, token: CancelToken) -> Result<Value, TransportError>
+async fn race_recv_vs_cancel<F>(recv_future: F, token: CancelToken) -> Reply
 where
-    F: Future<Output = Result<Value, TransportError>>,
+    F: Future<Output = Reply>,
 {
     let mut fut = Box::pin(recv_future);
     let mut cancel_fut = Box::pin(token.cancelled());
     poll_fn(|cx| {
         if let Poll::Ready(()) = Pin::new(&mut cancel_fut).poll(cx) {
-            return Poll::Ready(Err(TransportError::Cancelled));
+            return Poll::Ready(Reply::Done(Err(TransportError::Cancelled)));
         }
         if let Poll::Ready(result) = Pin::new(&mut fut).poll(cx) {
             return Poll::Ready(result);
@@ -293,7 +349,7 @@ async fn flush(pending: Vec<PendingCall>) {
                 .map(|t| t.is_cancelled())
                 .unwrap_or(false)
             {
-                let _ = call.response.send(Err(TransportError::Cancelled));
+                let _ = call.response.send(Reply::Done(Err(TransportError::Cancelled)));
                 None
             } else {
                 Some(call)
@@ -310,14 +366,14 @@ async fn flush(pending: Vec<PendingCall>) {
         // Preserves backward compatibility and avoids the array
         // overhead for a lone call. Passes the cancel token through
         // so the HTTP itself aborts if cancel fires mid-flight.
-        let call = pending.into_iter().next().unwrap();
+        let PendingCall { call, response, cancel } = pending.into_iter().next().unwrap();
         // The queue's oneshot carries only the response `Value`; the
         // server-schema header is dropped here (the batch path doesn't
         // run the client-side return-drift diagnostic).
-        let result = send_single(&call.path, &call.args, call.schema, call.cancel)
+        let result = send_single(&call.path, &call.args, call.schema, cancel)
             .await
             .map(|(value, _schema)| value);
-        let _ = call.response.send(result);
+        let _ = response.send(Reply::Done(result));
     } else {
         // Batch path: one HTTP request for N calls.
         let outcome = send_batch(&pending).await;
@@ -341,14 +397,14 @@ async fn flush(pending: Vec<PendingCall>) {
                             "batch response missing entry for this call".into(),
                         )),
                     };
-                    let _ = call.response.send(r);
+                    let _ = call.response.send(Reply::Done(r));
                 }
             }
             Err(e) => {
                 // Whole-batch transport failure: every call gets the
                 // same error. Clone so each oneshot has its own copy.
                 for call in pending {
-                    let _ = call.response.send(Err(e.clone()));
+                    let _ = call.response.send(Reply::Done(Err(e.clone())));
                 }
             }
         }
@@ -458,9 +514,9 @@ async fn send_batch(
     let body: Vec<BatchEntry<'_>> = pending
         .iter()
         .map(|p| BatchEntry {
-            path: &p.path,
-            args: &p.args,
-            schema: p.schema,
+            path: &p.call.path,
+            args: &p.call.args,
+            schema: p.call.schema,
         })
         .collect();
 

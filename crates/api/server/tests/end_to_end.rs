@@ -1495,6 +1495,70 @@ mod client_side {
         );
     }
 
+    /// A mock answering every `add`, solo or batched, with the sum, and
+    /// the arguments of each `add` it was sent, in order.
+    async fn adding_mock() -> (MockServer, Arc<Mutex<Vec<(i32, i32)>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let mock = mock_server(Arc::new(move |call| {
+            let sum = |args: &serde_json::Value| {
+                let (a, b): (i32, i32) = serde_json::from_value(args.clone()).unwrap();
+                log.lock().unwrap().push((a, b));
+                Result::<i32, ServerError>::Ok(a + b)
+            };
+            let body = if call.path == "_batch" {
+                let entries: Vec<serde_json::Value> = serde_json::from_slice(&call.body).unwrap();
+                serde_json::to_vec(&entries.iter().map(|e| sum(&e["args"])).collect::<Vec<_>>())
+            } else {
+                serde_json::to_vec(&sum(&serde_json::from_slice(&call.body).unwrap()))
+            };
+            (StatusCode::OK, body.unwrap())
+        }))
+        .await;
+        (mock, seen)
+    }
+
+    /// Regression: the first batched caller claims the flush and yields
+    /// for siblings. Dropped during that yield (a `resource` whose key
+    /// changed), it left the claim set for good, so every later batched
+    /// call queued behind a flusher that never came, and hung.
+    #[tokio::test]
+    async fn regression_a_dropped_first_batch_caller_never_blocks_later_batches() {
+        use std::future::Future;
+        let (mock, seen) = adding_mock().await;
+        let _guard = configure_for(mock.addr).await;
+
+        let mut first = Box::pin(server::batch(add(1, 2)));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(first.as_mut().poll(&mut cx).is_pending(), "the first caller yields for siblings");
+        drop(first);
+
+        let later = tokio::time::timeout(std::time::Duration::from_secs(5), server::batch(add(3, 4))).await;
+        assert_eq!(later.expect("a later batched call hung"), Ok(7));
+        assert_eq!(*seen.lock().unwrap(), [(3, 4)], "the dropped call is never sent");
+    }
+
+    /// A call queued behind a flusher that is then dropped gets its call
+    /// back and sends it itself; the dropped flusher's own call is not
+    /// sent.
+    #[tokio::test]
+    async fn a_call_queued_behind_a_dropped_flusher_sends_itself() {
+        use std::future::Future;
+        let (mock, seen) = adding_mock().await;
+        let _guard = configure_for(mock.addr).await;
+
+        let mut first = Box::pin(server::batch(add(1, 2)));
+        let mut second = Box::pin(server::batch(add(3, 4)));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(first.as_mut().poll(&mut cx).is_pending(), "the first caller yields for siblings");
+        assert!(second.as_mut().poll(&mut cx).is_pending(), "the second queues behind it");
+        drop(first);
+
+        let second = tokio::time::timeout(std::time::Duration::from_secs(5), second).await;
+        assert_eq!(second.expect("the queued call hung"), Ok(7));
+        assert_eq!(*seen.lock().unwrap(), [(3, 4)], "only the live call is sent");
+    }
+
     #[tokio::test]
     async fn regression_solo_call_uses_single_call_path_not_batch() {
         // A call without siblings flushes alone — the queue has size 1
