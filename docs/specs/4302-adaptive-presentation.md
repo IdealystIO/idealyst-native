@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). The T-20 checks that failed passed on 2026-12-31. #4342 (BR-13 on Android) is fixed and not yet run on a device. Open: #4333 |
-| Version | 0.8.0. The default detail (#4340: BR-25 to BR-34, WP-7) is built. Its review and T-32 are open. Fragment addresses (#4347: BR-35 to BR-42, WP-8) are approved and not built yet |
+| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md), and so is the default detail ([review](reviews/4340-default-detail.md)). The T-20 checks that failed passed on 2026-12-31. #4342 (BR-13 on Android) is fixed and not yet run on a device. Open: #4333 and T-32 |
+| Version | 0.8.1. The default detail (#4340: BR-25 to BR-34, WP-7) is built and reviewed. T-32 waits for Nicho. Fragment addresses (#4347: BR-35 to BR-42, WP-8) are approved and not built yet |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -238,6 +238,9 @@ the width.
   list's place in the browser history.
   - On a wide screen, Back and Escape on that detail go to whatever is
     outside the stack, as from the default. Entries above it still pop first.
+    Where the list isn't the stack's first screen, Back goes to the screen
+    under the list, and Escape does what it does on the list: in a surface it
+    closes it, on a page nothing.
   - After narrowing, the bar's arrow and the native Back still go to the
     list. Browser Back skips it, since its history entry is gone.
   - A detail opened on a phone, or by a cold link, isn't affected.
@@ -1743,3 +1746,6 @@ No open questions.
   BR-26 and D-23 name the exception for a default detail. Not approved.
 - 0.8.0 2026-12-31: fragment addresses approved by Nicho (D-33). The rules
   didn't change.
+- 0.8.1 2026-12-31: WP-7 reviewed, verdict ready, no rework packages. BR-33
+  says where Back goes when the list isn't its stack's first screen, which it
+  left open.
