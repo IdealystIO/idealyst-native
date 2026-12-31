@@ -11,7 +11,6 @@ insert_at n0 <- n3 @ 2
 -- reverse --
 insert_at n0 <- n3 @ 0
 insert_at n0 <- n2 @ 1
-insert_at n0 <- n1 @ 2
 
 -- insert-middle --
 create n4 text "mid"
@@ -37,7 +36,6 @@ insert_at n0 <- n3 @ 2
 -- reverse --
 insert_at n0 <- n3 @ 0
 insert_at n0 <- n2 @ 1
-insert_at n0 <- n1 @ 2
 
 -- insert-middle --
 create n4 text "mid"

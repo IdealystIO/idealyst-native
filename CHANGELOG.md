@@ -11,6 +11,31 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Keyed lists move only the rows that are out of order, and check their
+  keys before touching the screen** (`runtime-scene` minor,
+  `runtime-vocabulary` and `backend-ios-mobile` patch; #4256).
+  - A reorder leaves in place the rows whose old positions form one
+    longest increasing run and moves only the others. Any row out of order
+    used to re-insert every node of every row: rotating one row of a
+    100-row list was 100 moves and is now one, up or down. Rows that stay
+    are never touched, so they keep focus and scroll. Each item finds its
+    old row by one hash lookup, where it scanned the old list.
+  - A duplicate key panics before any row renders or any node moves. It
+    used to panic after the new rows were inserted, and the unwind dropped
+    row scopes whose nodes stayed on screen.
+  - Hosts without splice support (SSR, email, CPU, terminal, Linux,
+    Windows, Roku) now panic on a duplicate key too. They used to render
+    the list, while web, iOS, Android, macOS and the GPU renderer panicked.
+  - A remote bundle (a sandboxed plugin included) whose list repeats a key
+    no longer crashes the app: the bundle is stopped (`Link::fail`) and the
+    list keeps the first row of each key.
+  - Rows now also move toward the end of a list, so a custom `Host` must
+    move a mounted child in `insert_at` with DOM `insertBefore` semantics:
+    it lands before the sibling at `index` as counted before the move. iOS
+    counted `index` after taking the view out (`insertSubview:atIndex:`),
+    which put a row moved down one slot past its layout. It now places the
+    view before that sibling, as web, Android, macOS and the GPU renderer
+    already did.
 - **A `Modal` sheet slides in from the bottom edge instead of fading in**
   (`idea-ui` minor; #4365). `ModalPresentation::Sheet` rose 32px while it
   faded in over 180 ms. It now slides up its whole height at full opacity in

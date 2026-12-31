@@ -216,6 +216,14 @@ recorded in the goldens:
   Pinned by `runtime-vocabulary`
   `subtree_release.rs::regression_spliced_keyed_removal_releases_the_rows_it_discards`.
 
+- **A keyed reorder moves only the rows out of order**
+  (`for_keyed_reorder_and_insert`, `.spliced`). The reconciler leaves in
+  place the rows whose old positions form one longest increasing run, so
+  the reverse step loses its last line, a move of the row that was
+  already in place. The other moves and every other step are unchanged.
+  `scene-parity` sanctions the same change as its divergence 12. Pinned
+  by `runtime-scene` `tests.rs::regression_keyed_rotation_moves_one_row`.
+
 - **The default text font and an icon's create-time colour are logged**
   (`862770c04` and `1d83e85c3`; recording-only). `862770c04` (#3007)
   publishes the theme's default text font, so every fixture's mount

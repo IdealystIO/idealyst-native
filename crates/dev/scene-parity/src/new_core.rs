@@ -221,10 +221,37 @@ pub fn run_scenario_new(scenario: &NewScenario, mode: Mode) -> String {
 // ===========================================================================
 
 /// The closed set of (scenario, mode) pairs allowed a `goldens_newcore/`
-/// override file — sanctioned divergence #3 (cross-effect firing order
-/// after an unsubscribe) is the only member. Adding a pair here requires
-/// a matching README entry.
-pub const NEWCORE_OVERRIDES: &[(&str, Mode)] = &[("nested_when_in_each_row", Mode::Spliced)];
+/// override file: sanctioned divergence #3 (cross-effect firing order
+/// after an unsubscribe) and #12 (a keyed reorder moves only the rows out
+/// of order). Adding a pair here requires a matching README entry and a
+/// reason in [`override_reason`].
+pub const NEWCORE_OVERRIDES: &[(&str, Mode)] = &[
+    ("nested_when_in_each_row", Mode::Spliced),
+    ("each_reverse", Mode::Spliced),
+    ("each_multi_node_rows", Mode::Spliced),
+];
+
+/// The header lines an override file carries: which sanctioned
+/// divergence it records, and how it differs from the shared golden.
+fn override_reason(name: &str) -> &'static str {
+    match name {
+        "nested_when_in_each_row" => {
+            "# Sanctioned divergence #3 (README): after an unsubscribe, the old\n\
+             # arena's swap-remove scrambles sibling-effect notification order;\n\
+             # runtime-world preserves creation order. Each row's own op\n\
+             # sub-sequence is identical to the shared golden — only the row\n\
+             # interleaving (and hence node numbering) differs, in the final step.\n"
+        }
+        "each_reverse" | "each_multi_node_rows" => {
+            "# Sanctioned divergence #12 (README): a keyed reorder moves only the\n\
+             # rows outside one longest increasing run of old positions. The\n\
+             # walker re-inserted every node of every row, so its reverse step\n\
+             # ends with moves of the row already in place; this one stops\n\
+             # before them. Every other line matches the shared golden.\n"
+        }
+        other => panic!("no sanctioned-divergence reason for override `{other}`"),
+    }
+}
 
 /// Absolute path of a sanctioned-divergence override golden.
 pub fn newcore_golden_path(name: &str, mode: Mode) -> PathBuf {
@@ -294,13 +321,10 @@ pub fn check_new(name: &str, mode: Mode) {
         let header = format!(
             "# scene-parity NEW-CORE override — scenario `{name}`, mode `{mode}`\n\
              #\n\
-             # Sanctioned divergence #3 (README): after an unsubscribe, the old\n\
-             # arena's swap-remove scrambles sibling-effect notification order;\n\
-             # runtime-world preserves creation order. Each row's own op\n\
-             # sub-sequence is identical to the shared golden — only the row\n\
-             # interleaving (and hence node numbering) differs, in the final step.\n\
+             {reason}\
              # Regenerate: UPDATE_NEWCORE_GOLDENS=1 cargo test -p scene-parity\n",
-            mode = mode.suffix()
+            mode = mode.suffix(),
+            reason = override_reason(name),
         );
         std::fs::write(&path, format!("{header}{raw}")).expect("write newcore golden");
         return;

@@ -151,8 +151,26 @@ listed here is a hard invariant.
    by design. *Resolution:* the new runner drops the `Realized`, then
    the `World`, after the last snapshot.
 
+One later behaviour change also differs from the structural goldens
+(numbered after the full-op suite's #5–#11 below):
+
+12. **A keyed reorder moves only the rows out of order (post-freeze
+   behaviour).** The walker's reorder re-inserted every node of every
+   row in target order, including the rows that were already in place.
+   The reconciler now keeps the rows whose old positions form one
+   longest increasing run where they are and moves only the rest, so
+   rotating one row of a long list is one move, up or down. A move
+   toward the end relies on `insert_at`'s `insertBefore` semantics (the
+   reference is the sibling at the index before the move), which every
+   splicing host follows. In both reverse scenarios the walker's run is
+   the moved rows' moves followed by no-op moves of the last row; the
+   new core emits the same moves and stops before the no-ops. Creates,
+   removals, inserts of new rows and every other step are unchanged.
+   *Pinned by:* `goldens_newcore/each_reverse.spliced.golden` and
+   `each_multi_node_rows.spliced.golden`.
+
 Anything else — splice indices (`base_index` math through fragments),
-the survivors-don't-move optimization, the last_active dedup guard, the
+the survivors-don't-move optimization (a mid-list insert moves nothing), the last_active dedup guard, the
 anchored-vs-spliced **opposite** dispose orderings (anchored: scope-drop
 THEN `clear_children`; spliced: `remove_child` THEN scope-drop), full
 per-step sequences — is the contract.

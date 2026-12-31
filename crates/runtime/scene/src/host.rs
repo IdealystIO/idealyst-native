@@ -29,8 +29,13 @@ pub trait Host: 'static {
     }
 
     /// Insert `child` at `index` among `parent`'s children. For an
-    /// ALREADY-mounted child this is a move (DOM `insertBefore`
-    /// semantics) — the keyed reconciler relies on that for reorders.
+    /// ALREADY-mounted child this is a move with DOM `insertBefore`
+    /// semantics: the child lands before the sibling that sits at `index`
+    /// BEFORE the move, so moving a child toward the end takes the index
+    /// of the sibling it should precede, counted with the child still in
+    /// place. An `index` at or past the end appends, and a child placed
+    /// before itself stays put. The keyed reconciler relies on all three
+    /// for reorders, which move rows in both directions.
     /// A move keeps the state of the moved subtree: keyboard focus inside
     /// it stays where it was (a list reordered from the keyboard keeps
     /// its focused row focused), as do scroll offsets.

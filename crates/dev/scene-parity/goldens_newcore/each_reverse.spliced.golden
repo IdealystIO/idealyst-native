@@ -1,0 +1,25 @@
+# scene-parity NEW-CORE override — scenario `each_reverse`, mode `spliced`
+#
+# Sanctioned divergence #12 (README): a keyed reorder moves only the
+# rows outside one longest increasing run of old positions. The
+# walker re-inserted every node of every row, so its reverse step
+# ends with moves of the row already in place; this one stops
+# before them. Every other line matches the shared golden.
+# Regenerate: UPDATE_NEWCORE_GOLDENS=1 cargo test -p scene-parity
+
+== mount ==
+create n0 view
+create n1 text "header"
+insert n0 <- n1
+create n2 text "row-1"
+create n3 text "row-2"
+create n4 text "row-3"
+insert_at n0 <- n2 @ 1
+insert_at n0 <- n3 @ 2
+insert_at n0 <- n4 @ 3
+create n5 text "footer"
+insert n0 <- n5
+
+== reverse -> [3,2,1] ==
+insert_at n0 <- n4 @ 1
+insert_at n0 <- n3 @ 2

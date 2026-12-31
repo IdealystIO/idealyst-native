@@ -48,7 +48,7 @@ pub trait Host: 'static {
 ```
 
 That is the *entire* structural interface. The scene's drivers — reactive
-holes, keyed lists, fragments — emit nothing else. Three are worth
+holes, keyed lists, fragments — emit nothing else. Four are worth
 calling out:
 
 - **`create_anchor`** returns a layout-transparent container the anchored
@@ -84,6 +84,18 @@ calling out:
   reactive regions go anchorless; `false` → every reactive region nests
   under a `create_anchor` node. SSR, web hydration, and splice-incapable
   native hosts return `false`.
+- **`insert_at`** on a splicing host inserts a new child and also MOVES
+  one already in `parent`: the keyed reconciler reorders rows that way,
+  toward the start and toward the end. It must behave like DOM
+  `insertBefore`, with the reference resolved before the move: the child
+  lands before the sibling at `index` as counted with the child still in
+  place, an `index` at or past the end appends, and a child placed before
+  itself stays put. UIKit's `insertSubview:atIndex:` counts the index
+  after taking the view out, so iOS places the view before the reference
+  sibling (`insertSubview:belowSubview:`, or `addSubview:` to append);
+  Android translates the index (`splice_policy::placement`), and
+  `runtime_layout::LayoutTree::add_child_at_index` follows the same rule
+  for the Taffy tree.
 
 `Self::Node: Clone` is the only constraint on the node type, and `Clone`
 is required because structural regions retain node handles across effect

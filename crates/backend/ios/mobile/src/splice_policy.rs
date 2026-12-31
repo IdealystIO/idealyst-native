@@ -6,21 +6,21 @@
 //! The objc-driven `insert_at` path lives in `imp` (`target_os = "ios"`)
 //! and is pure UIKit plumbing — the only non-trivial *decision* it makes
 //! is clamping the requested splice index to the parent's current subview
-//! count, because UIKit's `-[UIView insertSubview:atIndex:]` raises an
-//! `NSRangeException` when `index > subviews.count`. That clamp is the one
-//! extractable pure bit, so it lives here with a unit test. Same rationale
-//! as Android's `layout_policy` module.
+//! count, so an index past the end appends (on the UIKit side through
+//! `addSubview:`, on the Taffy side through `add_child_at_index`'s own
+//! clamp). That clamp is the one extractable pure bit, so it lives here
+//! with a unit test. Same rationale as Android's `layout_policy` module.
 
-/// Clamp a requested splice `index` to the valid `[0, child_count]` range
-/// for `-[UIView insertSubview:atIndex:]`.
+/// Clamp a requested splice `index` to the `[0, child_count]` range: the
+/// position of the reference sibling `insert_at` places the child before,
+/// where `child_count` means "no sibling: append".
 ///
 /// `index == child_count` is valid (appends at the end), so the upper
 /// bound is inclusive. An out-of-range `index` (which the anchorless
 /// `when`/`each` splice can produce in edge cases where preceding static
-/// siblings haven't all mounted yet) would otherwise throw an
-/// `NSRangeException` and abort the app; clamping appends instead, matching
-/// Android's `addView(view, idx)` clamp and the `add_child_at_index`
-/// Taffy-side clamp.
+/// siblings haven't all mounted yet) appends too, matching Android's
+/// `addView(view, idx)` clamp and the `add_child_at_index` Taffy-side
+/// clamp.
 // Consumed by `imp::insert_at` (ios-only) and the tests below; on a host
 // non-test lib build neither references it, hence the allow.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -51,8 +51,9 @@ mod tests {
     /// Regression: an out-of-range index (the anchorless splice's
     /// `base_index` can exceed the live subview count if preceding static
     /// siblings haven't mounted yet) MUST clamp to the count rather than be
-    /// passed to `insertSubview:atIndex:` verbatim — UIKit would raise
-    /// `NSRangeException` and abort. Clamping appends, matching Android.
+    /// used verbatim — `objectAtIndex:` past the end, like
+    /// `insertSubview:atIndex:` past it, raises `NSRangeException` and
+    /// aborts. Clamping appends, matching Android.
     #[test]
     fn out_of_range_index_clamps_to_count() {
         assert_eq!(clamp_insert_index(5, 3), 3);

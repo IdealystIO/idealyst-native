@@ -76,6 +76,9 @@ impl Host for TestHost {
         // BEFORE the node is detached from its old position (the keyed
         // reconciler's reorder pass depends on that ordering).
         let reference = kids.get(index).copied();
+        if reference == Some(child) {
+            return; // inserted before itself: already in place, as in the DOM
+        }
         kids.retain(|c| *c != child);
         match reference.and_then(|r| kids.iter().position(|c| *c == r)) {
             Some(pos) => kids.insert(pos, child),
@@ -453,6 +456,194 @@ fn duplicate_keys_panic() {
     )]));
 }
 
+/// Regression: a host without splice support (the anchored rebuild)
+/// accepted duplicate keys that a splicing host panics on, so the same
+/// app crashed on one backend and rendered on another.
+#[test]
+#[should_panic(expected = "duplicate key")]
+fn regression_anchored_keyed_list_rejects_duplicate_keys_like_spliced() {
+    let rig = Rig::new(false);
+    let _shell = rig.realize(v(vec![keyed(
+        || vec![1, 1],
+        |n| *n,
+        |n: i32| t(&format!("r{n}")),
+    )]));
+}
+
+/// The panic message a `catch_unwind` caught, for asserting on it.
+fn panic_text(payload: &Box<dyn Any + Send>) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+/// Regression: a duplicate key panicked only once the reconcile had
+/// rendered every new row and inserted its nodes, so the unwind dropped
+/// row scopes whose nodes stayed in the parent. The check now runs
+/// before any row renders, on first mount and on an update alike, and
+/// leaves the mounted rows as they were.
+#[test]
+fn regression_duplicate_key_panics_before_any_row_renders_or_inserts() {
+    // First mount.
+    let rig = Rig::new(true);
+    let renders = counter();
+    let renders_b = renders.clone();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        rig.realize(v(vec![keyed(
+            || vec![1, 2, 2],
+            |n| *n,
+            move |n: i32| {
+                renders_b.set(renders_b.get() + 1);
+                t(&format!("r{n}"))
+            },
+        )]))
+    }));
+    let payload = caught.err().expect("a duplicate key panics");
+    assert!(panic_text(&payload).contains("duplicate key"), "{}", panic_text(&payload));
+    assert_eq!(renders.get(), 0, "no row rendered");
+    let ops = rig.take_ops();
+    assert!(!ops.iter().any(|op| op.starts_with("insert_at")), "no row inserted: {ops:?}");
+
+    // An update to a mounted list.
+    let rig = Rig::new(true);
+    let renders = counter();
+    let drops = counter();
+    let list = rig.world.enter(|| signal(vec![1i32, 2]));
+    let (renders_b, drops_b) = (renders.clone(), drops.clone());
+    let _shell = rig.realize(v(vec![keyed(
+        move || list.get(),
+        |n| *n,
+        move |n: i32| {
+            renders_b.set(renders_b.get() + 1);
+            drop_probe(&drops_b);
+            t(&format!("r{n}"))
+        },
+    )]));
+    rig.take_ops();
+    list.set(vec![1, 2, 3, 3]);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rig.flush()));
+    let payload = caught.err().expect("a duplicate key panics");
+    assert!(panic_text(&payload).contains("duplicate key"), "{}", panic_text(&payload));
+    assert_eq!((renders.get(), drops.get()), (2, 0), "nothing rendered, nothing torn down");
+    assert_eq!(rig.take_ops(), Vec::<String>::new(), "the parent was not touched");
+    assert_eq!(rig.dom(0), "view[r1 r2]");
+}
+
+/// A keyed list of `n` one-node rows between a header and a footer.
+fn rotation_rig(n: i32) -> (Rig, runtime_world::Signal<Vec<i32>>, Realized<u32>) {
+    let rig = Rig::new(true);
+    let list = rig.world.enter(|| signal((0..n).collect::<Vec<i32>>()));
+    let shell = rig.realize(v(vec![
+        t("header"),
+        keyed(move || list.get(), |n| *n, |n: i32| t(&format!("r{n}"))),
+        t("footer"),
+    ]));
+    rig.take_ops();
+    (rig, list, shell)
+}
+
+fn expected_dom(keys: &[i32]) -> String {
+    let rows: Vec<String> = keys.iter().map(|k| format!("r{k}")).collect();
+    format!("view[header {} footer]", rows.join(" "))
+}
+
+/// Regression: any one row out of order re-inserted every node of every
+/// row. Rotating one row of a 100-row list is now ONE move, in both
+/// directions: up (a backward move) and down (a forward move, which
+/// lands before the footer by `insertBefore` semantics).
+#[test]
+fn regression_keyed_rotation_moves_one_row() {
+    let (rig, list, _shell) = rotation_rig(100);
+
+    let mut up: Vec<i32> = (0..100).collect();
+    up.rotate_right(1); // the last row moves to the top
+    list.set(up.clone());
+    rig.flush();
+    let ops = rig.take_ops();
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    assert!(ops[0].starts_with("insert_at"), "{ops:?}");
+    assert_eq!(rig.dom(0), expected_dom(&up));
+
+    list.set((0..100).collect()); // and back down to the bottom
+    rig.flush();
+    let ops = rig.take_ops();
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    assert!(ops[0].starts_with("insert_at"), "{ops:?}");
+    assert_eq!(rig.dom(0), expected_dom(&(0..100).collect::<Vec<i32>>()));
+}
+
+/// A deterministic xorshift, so the shuffle test needs no dependency.
+struct Shuffle(u64);
+
+impl Shuffle {
+    fn next(&mut self, below: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % below as u64) as usize
+    }
+}
+
+/// Inserts, removals and moves together, with rows of zero, one and two
+/// nodes and siblings on both sides of the list: after every update the
+/// parent holds exactly the new rows in order, and each kept row is the
+/// one first rendered for its key.
+#[test]
+fn keyed_reconcile_lands_every_mix_of_inserts_removals_and_moves() {
+    let rig = Rig::new(true);
+    let list = rig.world.enter(|| signal(Vec::<i32>::new()));
+    let renders = counter();
+    let renders_b = renders.clone();
+    let _shell = rig.realize(v(vec![
+        t("header"),
+        keyed(
+            move || list.get(),
+            |n| *n,
+            move |n: i32| {
+                renders_b.set(renders_b.get() + 1);
+                fragment((0..n % 3).map(|i| t(&format!("r{n}.{i}"))).collect())
+            },
+        ),
+        t("footer"),
+    ]));
+    let mut rng = Shuffle(0x9e37_79b9_7f4a_7c15);
+    let mut mounted: Vec<i32> = Vec::new();
+    let mut rendered = 0;
+    for _ in 0..300 {
+        // Keep a random subset of the mounted keys, add a few new ones,
+        // and shuffle the lot.
+        let mut next: Vec<i32> = mounted.iter().copied().filter(|_| rng.next(5) != 0).collect();
+        for _ in 0..rng.next(4) {
+            let key = rng.next(60) as i32;
+            if !next.contains(&key) {
+                next.push(key);
+            }
+        }
+        for i in (1..next.len()).rev() {
+            if rng.next(3) == 0 {
+                next.swap(i, rng.next(i + 1));
+            }
+        }
+        rendered += next.iter().filter(|k| !mounted.contains(k)).count();
+        list.set(next.clone());
+        rig.flush();
+        let rows: Vec<String> = next
+            .iter()
+            .flat_map(|n| (0..n % 3).map(move |i| format!("r{n}.{i}")))
+            .collect();
+        let expected = if rows.is_empty() {
+            "view[header footer]".to_string()
+        } else {
+            format!("view[header {} footer]", rows.join(" "))
+        };
+        assert_eq!(rig.dom(0), expected, "after setting {next:?} over {mounted:?}");
+        assert_eq!(renders.get(), rendered, "kept rows are not rendered again");
+        mounted = next;
+    }
+}
+
 // ============================================================================
 // Driver invariants (unit-level assertions of the golden-pinned behaviors)
 // ============================================================================
@@ -743,9 +934,10 @@ fn survivors_do_not_move_on_mid_list_insert() {
 }
 
 #[test]
-fn real_reorder_repositions_every_row_in_target_order() {
-    // The each_reverse pin: non-monotonic survivors → every node
-    // repositioned via insert_at in target order, nothing built/removed.
+fn real_reorder_moves_only_the_rows_out_of_order() {
+    // The each_reverse pin: the rows outside one longest increasing run of
+    // old positions move via insert_at in target order; the run (here
+    // r1, alone) is not touched. Nothing built or removed.
     let rig = Rig::new(true);
     let list = rig.world.enter(|| signal(vec![1, 2, 3]));
     let _shell = rig.realize(v(vec![keyed(
@@ -759,12 +951,9 @@ fn real_reorder_repositions_every_row_in_target_order() {
     rig.flush();
     assert_eq!(
         rig.take_ops(),
-        [
-            "insert_at n0 <- n3 @ 0",
-            "insert_at n0 <- n2 @ 1",
-            "insert_at n0 <- n1 @ 2",
-        ]
+        ["insert_at n0 <- n3 @ 0", "insert_at n0 <- n2 @ 1"]
     );
+    assert_eq!(rig.dom(0), "view[r3 r2 r1]");
 }
 
 #[test]
@@ -815,13 +1004,8 @@ fn collect_nodes_accounts_fragment_rows() {
     rig.flush();
     assert_eq!(
         rig.take_ops(),
-        [
-            "insert_at n0 <- n3 @ 0",
-            "insert_at n0 <- n4 @ 1",
-            "insert_at n0 <- n1 @ 2",
-            "insert_at n0 <- n2 @ 3",
-        ],
-        "reorder repositions every node of every row"
+        ["insert_at n0 <- n3 @ 0", "insert_at n0 <- n4 @ 1"],
+        "a moved row moves every one of its nodes; the row in place stays"
     );
     assert_eq!(
         keyed_live.collect_nodes(),

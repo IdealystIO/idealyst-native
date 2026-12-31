@@ -329,6 +329,34 @@ fn regression_a_reply_that_does_not_decode_stops_the_bundle_not_the_app() {
     drop(realized);
 }
 
+/// Regression: a bundle's keyed list that gave two rows one key reached
+/// the scene's duplicate-key panic and crashed the app. The host now
+/// stops the bundle (`Link::fail`) and keeps the first row of each key.
+#[test]
+fn regression_a_bundle_list_with_a_duplicate_key_stops_the_bundle_not_the_app() {
+    let h = Harness::new();
+    // A splicing host: its reconcile is the one that panicked.
+    h.shared.splice.set(true);
+    let tree = h.world.enter(|| {
+        view()
+            .child(keyed(
+                || vec![(1u32, "first"), (1, "second"), (2, "third")],
+                |row| row.0,
+                |row| text().content(format!("row {}", row.1)).build(),
+            ))
+            .build()
+    });
+    let link = Rc::new(Garbled::default());
+    let realized = h.mount(decode(link.clone(), &to_bytes(&bundle::tree(tree))).expect("decodes"));
+    h.flush();
+    let fails = link.fails.borrow().clone();
+    assert!(fails.iter().any(|m| m.contains("duplicate key")), "{fails:?}");
+    let log = h.take_log().join("\n");
+    assert!(log.contains("row first") && log.contains("row third"), "{log}");
+    assert!(!log.contains("row second"), "the later row of the key is dropped: {log}");
+    drop(realized);
+}
+
 // ---- a tree that fails to decode releases what crossed with it ----
 
 /// Regression: a decode that failed part-way (an app component the app

@@ -25,6 +25,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use runtime_world::{collect_owned, effect, unanchored, untrack, Owned};
@@ -1540,6 +1541,20 @@ fn drive_dyn_spliced<H: Host>(
 type KeyedItems = Box<dyn Fn() -> Vec<(Key, Box<dyn Any>)>>;
 type KeyedRender = Box<dyn Fn(Box<dyn Any>) -> Element>;
 
+/// Panics on a key that appears twice in `items`: keys must be unique
+/// within a list, or row identity is ambiguous. Both keyed drivers run it
+/// first, before any row renders or any node moves, so the panic leaves
+/// the mounted rows and the parent as they were, and a host without
+/// splice support rejects the same lists a splicing host does.
+fn assert_unique_keys(items: &[(Key, Box<dyn Any>)]) {
+    let mut seen: HashSet<&Key> = HashSet::with_capacity(items.len());
+    for (key, _) in items {
+        if !seen.insert(key) {
+            panic!("keyed list: duplicate key {key:?} — every item needs a unique key");
+        }
+    }
+}
+
 /// The spliced Keyed driver — the 4-pass keyed reconciler. Rows splice at `base`,
 /// resolved on every pass, and the list publishes its live node count
 /// through `count` (see [`SpliceLedger`]).
@@ -1584,49 +1599,47 @@ fn reconcile<H: Host>(
     render: &KeyedRender,
     state: &Rc<RefCell<KeyedState<H::Node>>>,
 ) {
+    // Before anything renders or moves.
+    assert_unique_keys(&items);
     // Take the mounted rows OUT of the shared state so no borrow is held
     // across user code (row renders re-enter the reactive system, and row
     // teardown runs arbitrary cleanups).
     let old_rows = std::mem::take(&mut state.borrow_mut().rows);
+    let old_len = old_rows.len();
+    // Each new item's position in the old order, one hash lookup apiece.
+    let found: Vec<Option<usize>> = {
+        let old_index: HashMap<&Key, usize> =
+            old_rows.iter().enumerate().map(|(i, row)| (&row.key, i)).collect();
+        items.iter().map(|(key, _)| old_index.get(key).copied()).collect()
+    };
     let mut old_slots: Vec<Option<KeyedEntry<H::Node>>> = old_rows.into_iter().map(Some).collect();
 
     // PASS A — walk the new order. A kept key carries its entry over
     // untouched (scope + nodes; `render` is NOT called again, so row-local
-    // state survives). A new key realizes fresh, detached, in its own
-    // collect_owned. `reorder` tracks the monotonic-survivor optimization:
-    // if survivors' old positions stay strictly increasing across the new
-    // order, NO survivor needs to move — a mid-list insert emits exactly
-    // one insert_at and existing rows are never touched
-    // (each_insert_middle_survivors.spliced.golden — focus/IME
-    // preservation depends on this).
-    let mut new_rows: Vec<(KeyedEntry<H::Node>, bool)> = Vec::with_capacity(items.len());
-    let mut last_old_pos: isize = -1;
-    let mut reorder = false;
-    for (key, data) in items {
-        let found = old_slots
-            .iter()
-            .position(|slot| matches!(slot, Some(entry) if entry.key == key));
-        if let Some(i) = found {
-            let entry = old_slots[i].take().expect("position() found it");
-            drop(data); // kept row: the fresh payload is never rendered
-            if (i as isize) < last_old_pos {
-                reorder = true;
+    // state survives) along with its old position. A new key realizes
+    // fresh, detached, in its own collect_owned.
+    let mut new_rows: Vec<(KeyedEntry<H::Node>, Option<usize>)> = Vec::with_capacity(items.len());
+    for ((key, data), old) in items.into_iter().zip(found) {
+        match old {
+            Some(i) => {
+                let entry = old_slots[i].take().expect("keys are unique: each old row is kept once");
+                drop(data); // kept row: the fresh payload is never rendered
+                new_rows.push((entry, Some(i)));
             }
-            last_old_pos = i as isize;
-            new_rows.push((entry, false));
-        } else {
-            // The row renders inside its OWN collector (untracked), so
-            // row-local signals/effects die with the row, independently
-            // of siblings.
-            let (nodes, realized) = build_detached(backend, registry, || render(data));
-            new_rows.push((
-                KeyedEntry {
-                    key,
-                    realized,
-                    nodes,
-                },
-                true,
-            ));
+            None => {
+                // The row renders inside its OWN collector (untracked), so
+                // row-local signals/effects die with the row, independently
+                // of siblings.
+                let (nodes, realized) = build_detached(backend, registry, || render(data));
+                new_rows.push((
+                    KeyedEntry {
+                        key,
+                        realized,
+                        nodes,
+                    },
+                    None,
+                ));
+            }
         }
     }
 
@@ -1645,7 +1658,7 @@ fn reconcile<H: Host>(
         .sum::<usize>()
         + new_rows
             .iter()
-            .filter(|(_, is_new)| !is_new)
+            .filter(|(_, old)| old.is_some())
             .map(|(e, _)| e.nodes.len())
             .sum::<usize>();
     for slot in old_slots.iter_mut() {
@@ -1668,43 +1681,130 @@ fn reconcile<H: Host>(
         }
     }
 
-    // PASS C — place rows into the new order. `insert_at` inserts a new
-    // node and MOVES an already-mounted one (DOM insertBefore semantics).
-    // Survivors in order → only NEW rows insert; a real reorder
-    // repositions every node of every row in target order
-    // (each_reverse.spliced.golden, each_multi_node_rows.spliced.golden).
-    {
-        // Resolved AFTER pass B and the row renders: the list's start in
-        // the parent right now, including any earlier sibling region that
-        // changed its node count since this list mounted.
-        let base_index = base.index();
-        let mut b = backend.borrow_mut();
-        let mut p = parent.clone();
-        let mut pos = base_index;
-        for (entry, is_new) in &new_rows {
-            for node in &entry.nodes {
-                if reorder || *is_new {
-                    b.insert_at(&mut p, node.clone(), pos);
-                }
-                pos += 1;
+    // PASS C — place rows into the new order. Resolved AFTER pass B and
+    // the row renders: the list's start in the parent right now, including
+    // any earlier sibling region that changed its node count since this
+    // list mounted.
+    place_rows(backend, parent, base.index(), &new_rows, old_len);
+    count.set(new_rows.iter().map(|(e, _)| e.nodes.len()).sum());
+
+    // PASS D — publish the new ordering.
+    state.borrow_mut().rows = new_rows.into_iter().map(|(entry, _)| entry).collect();
+}
+
+/// Pass C of [`reconcile`]: put `rows` into the parent in order, from
+/// index `base`. Each row carries its old position (`None` for a new
+/// row). The kept rows still sit in their old relative order, contiguous
+/// from `base` now that removed rows are gone; new rows are not attached.
+///
+/// `insert_at` inserts a new node and MOVES a mounted one, with DOM
+/// `insertBefore` semantics: the reference is the sibling at the index
+/// BEFORE the move. The kept rows whose old positions form one longest
+/// increasing run stay where they are and are never touched. Every other
+/// kept row moves, and every new row inserts, directly after the row
+/// before it in the new order, so new rows attach in list order. With no
+/// reorder that run is every kept row: a mid-list insert emits exactly
+/// one insert_at and existing rows are never touched
+/// (each_insert_middle_survivors.spliced.golden — focus/IME preservation
+/// depends on this). Rotating one row of a long list is one move, up or
+/// down.
+///
+/// A row that moves is never already in its place: it would then extend
+/// the run, which is longest. So no `insert_at` here names a node as its
+/// own reference.
+fn place_rows<H: Host>(
+    backend: &Rc<RefCell<H>>,
+    parent: &H::Node,
+    base: usize,
+    rows: &[(KeyedEntry<H::Node>, Option<usize>)],
+    old_len: usize,
+) {
+    let kept: Vec<usize> = rows.iter().filter_map(|(_, old)| *old).collect();
+    let stays = longest_increasing(&kept);
+    // By old position: the node count of a kept row that moves and has not
+    // moved yet; 0 for every other row.
+    let mut waiting = vec![0usize; old_len];
+    let mut flags = stays.iter();
+    for (entry, old) in rows {
+        if let Some(o) = *old {
+            if !*flags.next().expect("one flag per kept row") {
+                waiting[o] = entry.nodes.len();
             }
         }
     }
-    count.set(new_rows.iter().map(|(e, _)| e.nodes.len()).sum());
-
-    // PASS D — publish the new ordering, flagging duplicate keys (a usage
-    // error that makes row identity ambiguous).
-    let mut st = state.borrow_mut();
-    st.rows = Vec::with_capacity(new_rows.len());
-    for (entry, _) in new_rows {
-        if st.rows.iter().any(|e| e.key == entry.key) {
-            panic!(
-                "keyed list: duplicate key {:?} — every item needs a unique key",
-                entry.key
-            );
+    let mut b = backend.borrow_mut();
+    let mut p = parent.clone();
+    // The slot the next row goes in is `base + placed + behind`: the nodes
+    // of the rows placed so far, plus the waiting rows that still sit
+    // before the last stay (those older than it). Old positions below
+    // `scanned` are counted into `behind` already.
+    let (mut placed, mut behind, mut scanned) = (0usize, 0usize, 0usize);
+    let mut stays = stays.into_iter();
+    for (entry, old) in rows {
+        let slot = base + placed + behind;
+        let stay = old.map(|_| stays.next().expect("one flag per kept row"));
+        match (*old, stay) {
+            (Some(o), Some(true)) => {
+                // Already in place. The waiting rows between the last stay
+                // and this one are now behind the slot.
+                behind += waiting[scanned..o].iter().sum::<usize>();
+                scanned = o + 1;
+            }
+            (Some(o), _) if o < scanned => {
+                // Sits before the slot, so it moves toward the end: each
+                // node goes before the sibling now at `slot`, which stays at
+                // `slot` as the row's nodes come out from ahead of it.
+                for node in &entry.nodes {
+                    b.insert_at(&mut p, node.clone(), slot);
+                }
+                behind -= waiting[o];
+                waiting[o] = 0;
+            }
+            _ => {
+                // A new row, or a kept one after the slot (moving toward
+                // the start): node `i` lands at `slot + i`.
+                for (i, node) in entry.nodes.iter().enumerate() {
+                    b.insert_at(&mut p, node.clone(), slot + i);
+                }
+                if let Some(o) = *old {
+                    waiting[o] = 0;
+                }
+            }
         }
-        st.rows.push(entry);
+        placed += entry.nodes.len();
     }
+}
+
+/// One longest strictly increasing subsequence of `seq`, as a flag per
+/// element. Patience sorting, O(n log n); an already increasing `seq` (no
+/// reorder, the common case) is all flags set, in O(n).
+fn longest_increasing(seq: &[usize]) -> Vec<bool> {
+    if seq.windows(2).all(|w| w[0] < w[1]) {
+        return vec![true; seq.len()];
+    }
+    // `tails[k]`: the element ending the smallest-ending increasing run of
+    // length k + 1 seen so far; `prev[i]`: the element before `i` in the
+    // run `i` ends.
+    let mut tails: Vec<usize> = Vec::new();
+    let mut prev: Vec<Option<usize>> = vec![None; seq.len()];
+    for (i, &v) in seq.iter().enumerate() {
+        let at = tails.partition_point(|&t| seq[t] < v);
+        if at > 0 {
+            prev[i] = Some(tails[at - 1]);
+        }
+        if at == tails.len() {
+            tails.push(i);
+        } else {
+            tails[at] = i;
+        }
+    }
+    let mut keep = vec![false; seq.len()];
+    let mut at = tails.last().copied();
+    while let Some(i) = at {
+        keep[i] = true;
+        at = prev[i];
+    }
+    keep
 }
 
 /// The anchored Keyed fallback for hosts without splice support: a FULL rebuild on every items change. Drop the entire previous
@@ -1730,6 +1830,8 @@ fn drive_keyed_anchored<H: Host>(
 
     let _driver = effect(move || {
         let new_items = items(); // TRACKED
+        // Before the old rows go (see `assert_unique_keys`).
+        assert_unique_keys(&new_items);
         // Anchored dispose order, list-wide: all row scopes drop first,
         // then the anchor clears (mirrors the anchored Dyn swap).
         let old = slot_e.borrow_mut().take();

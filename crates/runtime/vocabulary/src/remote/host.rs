@@ -1024,17 +1024,31 @@ fn build_all(conn: &Rc<Conn>, nodes: Vec<Node>) -> Result<Vec<Element>, DecodeEr
 /// it frees the item itself.
 struct ItemRef(CbRef);
 
+/// A bundle's keyed list. Two rows with one key would reach the scene's
+/// duplicate-key panic, which is for the app's own code: the app must not
+/// crash on a list it did not compile. So the bundle is stopped
+/// (`Link::fail`) and the list keeps the first row of each key until the
+/// bundle's components are replaced.
 fn keyed(conn: &Rc<Conn>, items: Rc<CbRef>, render: Rc<CbRef>) -> Element {
     let c = conn.clone();
     let rc = conn.clone();
     Element::Keyed {
         items: Box::new(move || {
             let rows: Vec<(WireKey, Cb)> = items.get(&[]).unwrap_or_default();
+            // Wrapped first, so a dropped duplicate releases its item.
+            let rows: Vec<(runtime_scene::Key, ItemRef)> =
+                rows.into_iter().map(|(key, id)| (key.into(), ItemRef(CbRef::new(id, c.clone())))).collect();
+            let first: Vec<bool> = {
+                let mut seen = std::collections::HashSet::with_capacity(rows.len());
+                rows.iter().map(|(key, _)| seen.insert(key)).collect()
+            };
+            if let Some(((key, _), _)) = rows.iter().zip(&first).find(|(_, first)| !**first) {
+                c.link.fail(format!("remote codec: keyed list sent duplicate key {key:?}; every item needs a unique key"));
+            }
             rows.into_iter()
-                .map(|(key, id)| {
-                    let item = ItemRef(CbRef::new(id, c.clone()));
-                    (key.into(), Box::new(item) as Box<dyn std::any::Any>)
-                })
+                .zip(first)
+                .filter(|(_, first)| *first)
+                .map(|((key, item), _)| (key, Box::new(item) as Box<dyn std::any::Any>))
                 .collect()
         }),
         render: Box::new(move |item| {

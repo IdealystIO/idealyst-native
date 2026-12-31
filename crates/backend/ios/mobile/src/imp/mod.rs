@@ -3777,8 +3777,9 @@ impl IosBackend {
     /// stable `base_index` so a region with trailing static siblings
     /// rebuilds in the right place instead of always appending.
     ///
-    /// This is `insert` (above) with two differences — it uses UIKit's
-    /// `insertSubview:atIndex:` instead of `addSubview:`, and
+    /// This is `insert` (above) with two differences — it places the view
+    /// before the sibling at `index` (`insertSubview:belowSubview:`)
+    /// instead of always `addSubview:`, and uses
     /// `layout.add_child_at_index` instead of `add_child` — and it
     /// preserves every special case `insert` has:
     ///
@@ -3817,19 +3818,27 @@ impl IosBackend {
             return;
         }
 
-        // Native indexed insert. Clamp `index` to the current subview count
-        // — `-[UIView insertSubview:atIndex:]` raises `NSRangeException`
-        // when `index > count`. The Taffy side clamps identically in
-        // `add_child_at_index`. See `crate::splice_policy`.
-        let child_count = parent_view.subviews().len();
-        let idx = crate::splice_policy::clamp_insert_index(index, child_count);
-        // `-[UIView insertSubview:atIndex:]` takes a signed `NSInteger`
-        // (objc type code 'q' = i64); passing a `usize` ('Q' = u64) trips
-        // objc2's runtime type-encoding check and aborts. The clamp keeps
-        // `idx` in `[0, child_count]`, so the `isize` cast never goes
-        // negative.
-        let idx_ns = idx as isize;
-        let _: () = unsafe { msg_send![parent_view, insertSubview: child_view, atIndex: idx_ns] };
+        // Place `child` before the sibling at `index` as it is BEFORE the
+        // move: `Host::insert_at`'s DOM `insertBefore` semantics, which the
+        // Taffy side (`add_child_at_index`) follows too. Not
+        // `insertSubview:atIndex:`: for a view that is already a subview,
+        // UIKit counts `index` after taking the view out, so a keyed row
+        // moved toward the end landed one slot past its layout node (wrong
+        // z-order and VoiceOver order). `insertSubview:belowSubview:` and
+        // `addSubview:` (which moves a subview to the end) place a new
+        // child and a mounted one alike. An `index` at or past the count
+        // appends, and the Taffy side clamps identically. See
+        // `crate::splice_policy`.
+        let subviews = parent_view.subviews();
+        let idx = crate::splice_policy::clamp_insert_index(index, subviews.len());
+        match subviews.get(idx) {
+            // Before itself: already in place.
+            Some(reference) if std::ptr::eq(reference, child_view) => {}
+            Some(reference) => {
+                let _: () = unsafe { msg_send![parent_view, insertSubview: child_view, belowSubview: reference] };
+            }
+            None => unsafe { parent_view.addSubview(child_view) },
+        }
 
         let p_layout = self.layout_for_view(parent_view);
         let c_layout = self.layout_for_view(child_view);
