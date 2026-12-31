@@ -1,6 +1,7 @@
-// The renderer frame's own page scripts, which src/web.rs calls. They live
-// in a file served from the page's origin because the page's policy
-// (stage.py) allows no eval: the frames draw uploaded designs, and
+// The renderer frame's own page scripts, which design-preview's src/web.rs
+// calls: a change to what it calls moves `design_model::stock::PROTOCOL`.
+// They live in a file served from the page's origin because the page's
+// policy (render-head.html) allows no eval: the frames draw uploaded designs, and
 // `script-src` without 'unsafe-eval' stops `new Function` and `eval`.
 
 // The body measured as `v3::Drawn` trees, as JSON (S-6). The body and root
@@ -44,4 +45,21 @@ window.design_frame_ask_route = id => {
   if (typeof parent.design_event !== 'function') return false
   queueMicrotask(() => parent.design_event(window, JSON.stringify({navigate: id})))
   return true
+}
+
+// The native node being built, and what the panic that ended it said. A
+// panic traps the module, so nothing runs after it: the page that reports it
+// has only what was told before. The trap's own message ("unreachable") says
+// nothing.
+let building = null
+let panicked = null
+window.design_frame_native = path => { building = path ?? null }
+window.design_frame_panicked = message => { panicked ??= message }
+
+// Report that the frame can't draw, naming the native node (`native`) that
+// stopped it, if one did.
+window.design_frame_failed = message => {
+  const failed = {error: String(panicked ?? message)}
+  if (building) failed.native = building
+  parent.design_ready(window, JSON.stringify(failed), null)
 }

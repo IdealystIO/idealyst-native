@@ -581,10 +581,13 @@ among them (`src/browser.rs`, `src/live.rs`) read the assets at
 directory first, and again after changing the studio or renderer. They
 drive headless Chromium (`IDEALYST_BROWSER` picks one).
 
-The renderer's page (`render.html`) draws uploaded designs, so
-`preview/stage.py` gives it a Content-Security-Policy with no eval:
-`new Function` and `eval` throw there. Page script that `src/web.rs` needs
-goes in `preview/frame.js`, which `stage.py` copies and loads.
+The renderer's page (`render.html`) draws uploaded designs, so it has a
+Content-Security-Policy with no eval: `new Function` and `eval` throw there.
+`mcp/page/render-head.html` holds the policy and the page's error hooks, and
+`mcp/page/frame.js` the page script that `preview/src/web.rs` calls;
+`preview/stage.py` puts both into the stock renderer. A change to what the
+renderer and the page around it say to each other raises
+`design_model::stock::PROTOCOL`, which each frame reports.
 
 ## Design guidance
 

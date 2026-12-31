@@ -30,6 +30,14 @@ releases.
   - `#[component]`'s expansion needs the new `runtime-vocabulary` in a
     `design-live` build.
 
+- **The design renderer can be linked with a project** (`design-preview`,
+  published for the first time; `design-model` minor; spec 3868 WP-X13,
+  #4370). `design_preview::app_with(install)` is the studio's frame renderer
+  for a crate that links a project, so the project's hand-written components
+  draw. A frame reports its protocol (`design_model::stock::PROTOCOL`) and its
+  native node catalog, takes the components to box in `boxed`, and an error
+  names the native node that caused it.
+
 - **A host knows which native component stopped a drawing** (`design-live`
   minor; spec 3868 WP-X13, #4370). `v3::Host::on_native` is told a native
   node's path before its component is built and what is around it after, so a

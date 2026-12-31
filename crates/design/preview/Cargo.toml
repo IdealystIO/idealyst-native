@@ -3,7 +3,10 @@ name = "design-preview"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+description = "The renderer the design studio's frames show: draws a format-3 design with design-live's interpreter, and with a project's crate linked, the project's hand-written components too."
+# What a project renderer builds against. The pages, and the scripts that
+# package the stock renderer, stay in the repository.
+include = ["src/**/*"]
 
 [package.metadata.idealyst.app]
 name = "Design Preview"

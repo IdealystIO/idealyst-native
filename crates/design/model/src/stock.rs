@@ -8,6 +8,13 @@
 /// `tests/stock.rs` holds it to idea-ui's version, and the release skill
 /// moves it when idea-ui is released.
 pub const KIT: &str = "35.0.1";
+/// What a renderer and the page around it say to each other: a frame's
+/// request, its `design_ready` metadata, `control` and `revise`, and the
+/// page scripts the renderer calls (`mcp/page/frame.js`). A project renderer
+/// comes from the project's framework release and the studio from
+/// design-mcp's, so a frame says which it speaks. Goes up with a change an
+/// older side can't take.
+pub const PROTOCOL: u32 = 1;
 /// The most bytes a design file, or an upload, may hold.
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 /// The most nodes one definition may have.

@@ -88,6 +88,8 @@ struct Mounted {
     h: Harness,
     frame: Rc<Frame>,
     emitted: Rc<RefCell<Vec<Json>>>,
+    /// What the page was told of native nodes, last last.
+    native: Rc<RefCell<Vec<Option<String>>>>,
     _realized: Realized<host_mock::Node>,
 }
 
@@ -97,15 +99,17 @@ fn mount(request: Request) -> Mounted {
     let h = Harness::new();
     let emitted: Rc<RefCell<Vec<Json>>> = Rc::default();
     let seen = emitted.clone();
+    let native: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+    let told = native.clone();
     let (frame, element) = h.world.enter(|| {
         // No page takes its navigations, as under `design_preview`.
         let frame = Frame::new(&request, Rc::new(move |e| seen.borrow_mut().push(e)), Rc::new(|_| false)).unwrap_or_else(|e| panic!("{e}"));
-        let element = frame.view();
+        let element = frame.view(Rc::new(move |path| told.borrow_mut().push(path.map(str::to_string))));
         (frame, element)
     });
     let realized = h.mount(element);
     h.flush();
-    Mounted { h, frame, emitted, _realized: realized }
+    Mounted { h, frame, emitted, native, _realized: realized }
 }
 
 impl Mounted {
@@ -507,4 +511,39 @@ fn regression_4364_an_unlinked_native_node_says_why() {
     for want in ["charts::Chart", "This node is native and not in the native node catalog.", "beside the chart"] {
         assert!(m.shows(want), "{want}: {}", m.h.ops().join("\n"));
     }
+}
+
+/// API-4: a page that saw a component stop a frame asks for it boxed, with
+/// what it said, and the rest draws. The page is told which node is being
+/// built, so a report can name it.
+#[test]
+fn a_boxed_native_node_draws_its_error_and_the_rest_draws() {
+    let badge = "idea_ui::Tag";
+    let def = json!({"format": 3, "kind": "screen", "name": "Home", "body": [
+        {"id": "title", "c": "text", "props": {"content": {"text": "Sales"}}},
+        {"id": "badge", "c": badge, "native": true, "props": {"label": {"text": "new"}}},
+    ]});
+    let upload = json!({
+        "format": 3, "path": "design/home.screen.json", "kind": "screen", "root": "design/home.screen.json",
+        "definitions": {"design/home.screen.json": def}, "app": null, "tokens": null, "themes": [], "offered": [], "theme": null,
+        "natives": {badge: ["label"]}, "manifest": manifest(),
+    });
+    let drawn = mount(request(upload.clone(), BTreeMap::new()));
+    assert!(drawn.shows("Sales") && drawn.shows("new") && !drawn.shows("stopped with an error"));
+    assert_eq!(*drawn.native.borrow(), [Some(badge.to_string()), None]);
+
+    // As the page sends it.
+    let boxed: Request = serde_json::from_value(json!({"source": upload.to_string(), "boxed": {badge: "no store in context"}})).unwrap();
+    let boxed = mount(boxed);
+    assert!(boxed.shows("Sales") && boxed.shows("This node is native and stopped with an error: no store in context"));
+    assert!(boxed.native.borrow().is_empty(), "it isn't built");
+}
+
+/// A frame says which protocol it speaks and what it can draw.
+#[test]
+fn a_ready_frame_names_its_protocol_and_native_nodes() {
+    let ready = ready("Home");
+    assert_eq!((&ready["title"], &ready["format"], &ready["protocol"]), (&json!("Home"), &json!(3), &json!(design_model::stock::PROTOCOL)));
+    let natives: Vec<&str> = ready["natives"].as_array().unwrap().iter().filter_map(Json::as_str).collect();
+    assert!(natives.contains(&"idea_ui::Tag"), "{natives:?}");
 }

@@ -314,6 +314,18 @@ pub struct Request {
     pub props: BTreeMap<String, Json>,
     #[serde(default)]
     pub events: BTreeMap<String, bool>,
+    /// Native nodes to draw as the native node box, by path, each with the
+    /// error it stopped an earlier drawing with.
+    #[serde(default)]
+    pub boxed: BTreeMap<String, String>,
+}
+
+/// What a drawn frame tells the page about itself (`design_ready`'s
+/// metadata): its title, the protocol it speaks
+/// ([`design_model::stock::PROTOCOL`]), and the native nodes it can draw, by
+/// the paths this renderer's crates give them.
+pub fn ready(title: &str) -> Json {
+    json!({"title": title, "notes": [], "format": v3::FORMAT_3, "protocol": design_model::stock::PROTOCOL, "natives": live::native_nodes()})
 }
 
 /// The mode `choice` names in `theme`: `system`, `light` or `dark` (the
@@ -348,6 +360,7 @@ pub struct Frame {
     /// The harness's props as the page gave them, re-read against each
     /// revision's declarations.
     given: RefCell<BTreeMap<String, Json>>,
+    boxed: BTreeMap<String, String>,
     /// Which root events the page bound or unbound.
     events: Signal<BTreeMap<String, bool>>,
     theme: RefCell<Option<(String, ThemeHandle)>>,
@@ -401,6 +414,7 @@ impl Frame {
             revision: signal(rev),
             props: signal(props),
             given: RefCell::new(request.props.clone()),
+            boxed: request.boxed.clone(),
             events: signal(request.events.clone()),
             theme: RefCell::new(installed),
             mode: RefCell::new(request.mode.clone()),
@@ -409,10 +423,11 @@ impl Frame {
         }))
     }
 
-    /// The frame's drawing. A `navigate` in an app's screen asks for that
+    /// The frame's drawing. `on_native` hears which native node's component
+    /// is being built ([`Host::on_native`]). A `navigate` in an app's screen asks for that
     /// route (`back` for the one before); a slot function or a navigate
     /// outside an app is noted by the interpreter.
-    pub fn view(self: &Rc<Self>) -> Element {
+    pub fn view(self: &Rc<Self>, on_native: Rc<dyn Fn(Option<&str>)>) -> Element {
         let report = |key: &'static str| -> Rc<dyn Fn(&str, &[V])> {
             let emit = self.on_emit.clone();
             Rc::new(move |name: &str, args: &[V]| emit(json!({key: name, "args": args.iter().map(literal).collect::<Vec<_>>()})))
@@ -421,6 +436,8 @@ impl Frame {
             on_emit: Some(report("event")),
             on_call: Some(report("call")),
             events: Some(self.events.read_only()),
+            boxed: self.boxed.clone(),
+            on_native: Some(on_native),
             ..Host::default()
         };
         if self.upload.borrow().kind == "app" {

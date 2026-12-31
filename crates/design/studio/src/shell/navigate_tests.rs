@@ -112,7 +112,7 @@ fn page() -> Page {
             };
             let (frame, element) = fh.world.enter(|| {
                 let frame = Frame::new(&request, Rc::new(|_| {}), ask).unwrap_or_else(|e| panic!("{e}"));
-                let element = frame.view();
+                let element = frame.view(Rc::new(|_| {}));
                 (frame, element)
             });
             let realized = fh.mount(element);

@@ -28,14 +28,20 @@ extern "C" {
     /// anything to see. Caught, as [`design_event`].
     #[wasm_bindgen(catch, js_namespace=parent)]
     fn design_drawn(child: &JsValue, drawn: String) -> Result<(), JsValue>;
-    /// The next four are `frame.js`, which `stage.py` loads in
-    /// `render.html`. Page code goes there, never through `Function`: the
+    /// The next six are `frame.js` (design-mcp's `page/`), which the
+    /// renderer's page loads. Page code goes there, never through `Function`: the
     /// page's policy allows no eval.
     fn design_frame_measure() -> String;
     fn design_frame_after_draw(report: &JsValue);
     fn design_frame_paper(colour: &str);
     /// Hand a navigation to the page; `false` when no page takes it.
     fn design_frame_ask_route(id: &str) -> bool;
+    /// The native node whose component is being built, or none. A page
+    /// older than the function leaves it undefined.
+    #[wasm_bindgen(catch)]
+    fn design_frame_native(path: Option<&str>) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch)]
+    fn design_frame_panicked(message: &str) -> Result<(), JsValue>;
     #[wasm_bindgen(thread_local_v2,js_name=window)]
     static CHILD: JsValue;
     /// This frame's window and its address, read for the `mode` the page
@@ -77,7 +83,29 @@ fn address_mode() -> Option<String> {
     search.trim_start_matches('?').split('&').find_map(|pair| pair.strip_prefix("mode=")).filter(|m| !m.is_empty()).map(str::to_owned)
 }
 
+/// The renderer's app, for a project renderer: `install` installs the
+/// project's own theme, which its hand-written components may read. A
+/// design's theme goes over it.
+pub fn app_with(install: fn()) -> Element {
+    install();
+    app()
+}
+
+/// Leave a panic's message where the page finds it when the trap that
+/// follows reaches it.
+fn tell_panics() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let text = payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned());
+        let _ = design_frame_panicked(&text.unwrap_or_else(|| info.to_string()));
+        before(info);
+    }));
+}
+
+/// The stock renderer's app.
 pub fn app() -> Element {
+    tell_panics();
     match load_v3(&design_input()) {
         Ok(tree) => tree,
         Err(error) => {
@@ -108,7 +136,9 @@ fn load_v3(input: &str) -> Result<Element, String> {
         })
     });
     let frame = crate::v3::Frame::new(&request, on_emit, Rc::new(design_frame_ask_route))?;
-    let body = frame.view();
+    let body = frame.view(Rc::new(|path| {
+        let _ = design_frame_native(path);
+    }));
     // The paper is the theme's page colour; a seat (S-8) with no theme is
     // left clear, and an unthemed screen keeps the page's own.
     if frame.showing().is_some() || frame.seat().is_some() {
@@ -152,7 +182,7 @@ fn load_v3(input: &str) -> Result<Element, String> {
         answer.to_string()
     })
     .into_js_value();
-    CHILD.with(|child| design_ready_v3(child, json!({"title": title, "notes": [], "format": 3}).to_string(), inspect, revise, control));
+    CHILD.with(|child| design_ready_v3(child, crate::v3::ready(&title).to_string(), inspect, revise, control));
     report_drawn();
     Ok(body)
 }
