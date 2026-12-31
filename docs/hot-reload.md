@@ -99,6 +99,7 @@ wire mode the SIDECAR makes the call.
 | `localStorage` | Not available; the native arm runs |
 | A file picker / clipboard / camera SDK | The SIDECAR's — i.e. your machine's, not the viewer's |
 | `#[component(lazy)]` | No split natively; the body resolves immediately |
+| `println!` and other stdout writes | The sidecar's stderr, so `idealyst dev`'s log. The sidecar keeps its own stdout for the frames it sends the host |
 
 An app with a `#[cfg(target_arch = "wasm32")]` / `#[cfg(not(...))]` pair
 takes the NATIVE arm. If that arm was written for a phone or for an SSR

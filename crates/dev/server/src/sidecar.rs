@@ -343,13 +343,13 @@ thread_local! {
     /// and block for the reply. Set once at the top of
     /// `run_session_thread_newcore`; `None` on any non-session thread (where
     /// `device_frame` then has no client to ask and returns `None`).
-    static SESSION_SINK: std::cell::RefCell<Option<(Arc<Mutex<std::io::Stdout>>, String)>> =
+    static SESSION_SINK: std::cell::RefCell<Option<(Arc<Mutex<FrameOut>>, String)>> =
         const { std::cell::RefCell::new(None) };
 }
 
 /// Record the session thread's IPC sink so `device_frame_over_wire` can
 /// reach the client. Called at session-thread startup.
-fn set_session_sink(out: Arc<Mutex<std::io::Stdout>>, session: String) {
+fn set_session_sink(out: Arc<Mutex<FrameOut>>, session: String) {
     SESSION_SINK.with(|s| *s.borrow_mut() = Some((out, session)));
 }
 
@@ -406,10 +406,10 @@ pub(crate) fn device_frame_over_wire(node_id: u64) -> FrameResult {
 /// fulfills this request's one-shot. The 4s bound covers "no capable
 /// client connected" without hanging the Robot bridge connection.
 #[cfg(feature = "screenshot")]
-fn capture_via_client(out: &Arc<Mutex<std::io::Stdout>>, session: &str) -> ShotResult {
+fn capture_via_client(out: &Arc<Mutex<FrameOut>>, session: &str) -> ShotResult {
     let (request_id, rx) = register_shot_request();
     {
-        let mut o = out.lock().map_err(|_| "stdout lock poisoned".to_string())?;
+        let mut o = out.lock().map_err(|_| "frame channel lock poisoned".to_string())?;
         write_frame(
             &mut *o,
             &SidecarOut::CaptureScreenshot {
@@ -877,9 +877,17 @@ fn spawn_writer_thread(
 // same helpers for the other end of the pipe.
 // ---------------------------------------------------------------------------
 
+/// The longest frame [`read_frame`] accepts. Real frames (a session's
+/// full command snapshot, a screenshot's PNG) stay far below it; text
+/// that is not a frame does not: the first four bytes of a printed line
+/// read as a length of hundreds of megabytes or more.
+pub const MAX_FRAME_LEN: usize = 256 << 20;
+
 /// Read one length-prefixed JSON frame. Returns `Err(UnexpectedEof)`
 /// when the peer closes the pipe cleanly between frames — callers
-/// detect that via [`is_eof`] and treat it as a clean exit.
+/// detect that via [`is_eof`] and treat it as a clean exit — and
+/// `Err(InvalidData)` for a length over [`MAX_FRAME_LEN`], without
+/// allocating it.
 pub fn read_frame<T, R>(reader: &mut R) -> std::io::Result<T>
 where
     T: serde::de::DeserializeOwned,
@@ -888,25 +896,71 @@ where
     let mut len_bytes = [0u8; 4];
     reader.read_exact(&mut len_bytes)?;
     let len = u32::from_le_bytes(len_bytes) as usize;
+    if len > MAX_FRAME_LEN {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "a frame of {len} bytes is over the {MAX_FRAME_LEN}-byte cap, so the stream is out of step: \
+                 something other than the frame writer wrote to the sidecar's stdout (it starts {:?})",
+                String::from_utf8_lossy(&len_bytes),
+            ),
+        ));
+    }
     let mut buf = vec![0u8; len];
     reader.read_exact(&mut buf)?;
     serde_json::from_slice(&buf).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
-/// Write one length-prefixed JSON frame.
+/// Write one length-prefixed JSON frame, length and body in one write.
 pub fn write_frame<T, W>(writer: &mut W, value: &T) -> std::io::Result<()>
 where
     T: serde::Serialize,
     W: Write,
 {
-    let bytes = serde_json::to_vec(value)
+    // The length goes in front of the body it measures, so the body is
+    // serialized after four placeholder bytes.
+    let mut frame = vec![0u8; 4];
+    serde_json::to_writer(&mut frame, value)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    let len = bytes.len() as u32;
-    writer.write_all(&len.to_le_bytes())?;
-    writer.write_all(&bytes)?;
+    let len = u32::try_from(frame.len() - 4).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    frame[..4].copy_from_slice(&len.to_le_bytes());
+    writer.write_all(&frame)?;
     writer.flush()?;
     Ok(())
 }
+
+/// The sidecar's frame channel: the pipe the host reads frames from,
+/// which is fd 1 when the process starts. It moves to a private
+/// descriptor (close-on-exec), and fd 1 is pointed at stderr, so a
+/// `println!` from the app or a dependency lands in the log instead of in
+/// the frame stream, where the host would read it as a frame length. Call
+/// once, before anything could print; [`run_newcore`] does, first thing.
+#[cfg(all(unix, feature = "runtime-server"))]
+pub fn take_frame_channel() -> std::io::Result<FrameOut> {
+    use std::os::fd::FromRawFd;
+    // Anything already buffered for fd 1 is not a frame: send it on now,
+    // before fd 1 changes, rather than into the log later.
+    let _ = std::io::stdout().flush();
+    // SAFETY: plain descriptor calls on fds 1 and 2, which every process
+    // starts with. The new descriptor is ours alone, so the `File` that
+    // owns it closes it once.
+    unsafe {
+        let frames = libc::fcntl(libc::STDOUT_FILENO, libc::F_DUPFD_CLOEXEC, 3);
+        if frames < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) < 0 {
+            let e = std::io::Error::last_os_error();
+            libc::close(frames);
+            return Err(e);
+        }
+        Ok(std::fs::File::from_raw_fd(frames))
+    }
+}
+
+/// Where the sidecar writes its frames: the descriptor
+/// [`take_frame_channel`] took.
+pub type FrameOut = std::fs::File;
 
 /// Returns true when the error indicates the peer closed the pipe
 /// without sending a partial frame. Used by I/O loops to distinguish
@@ -938,7 +992,7 @@ pub use runtime::run_newcore;
 
 #[cfg(feature = "runtime-server")]
 mod runtime {
-    use super::{is_eof, read_frame, write_frame, SidecarIn, SidecarOut};
+    use super::{is_eof, read_frame, write_frame, FrameOut, SidecarIn, SidecarOut};
     // Screenshot-request correlation helpers live in the parent module
     // (process-global state shared with the stdin reader). `fulfill` is
     // used unconditionally by the `ScreenshotResult` arm; the capture +
@@ -957,7 +1011,7 @@ mod runtime {
 
     use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::io::{stdin, stdout, BufReader, Write};
+    use std::io::{stdin, BufReader, Write};
     use std::rc::Rc;
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex};
@@ -1095,13 +1149,16 @@ mod runtime {
         F: Fn(
                 String,
                 mpsc::Receiver<SessionMsg>,
-                Arc<Mutex<std::io::Stdout>>,
+                Arc<Mutex<FrameOut>>,
                 crate::SessionFacts,
             ) + Send
             + Sync
             + Clone
             + 'static,
     {
+        // The frame pipe leaves fd 1 before anything can print into it.
+        let frames = super::take_frame_channel()?;
+
         // Save-path facts (a patch applied, and how much) are events for
         // the `idealyst dev` session two processes up; stderr is inherited
         // through the host, whose pipe the CLI reads.
@@ -1143,15 +1200,15 @@ mod runtime {
             libc::dlsym(libc::RTLD_DEFAULT, b"main\0".as_ptr() as *const _) as u64
         };
 
-        // Outbound stdout is shared across all session threads. A
+        // The frame channel is shared across all session threads. A
         // `Mutex` is the simplest way to serialize length-prefixed
         // JSON frames without a dedicated writer thread — frame
         // writes are infrequent (per-event or per-tick) so contention
         // is minimal.
-        let out = Arc::new(Mutex::new(stdout()));
+        let out = Arc::new(Mutex::new(frames));
 
         {
-            let mut o = out.lock().expect("stdout lock");
+            let mut o = out.lock().expect("frame channel lock");
             write_frame(
                 &mut *o,
                 &SidecarOut::Hello {
@@ -1219,7 +1276,7 @@ mod runtime {
                         })
                         .expect("spawn session thread");
                     sessions.insert(session.clone(), SessionHandle { tx, join });
-                    let mut o = out.lock().expect("stdout lock");
+                    let mut o = out.lock().expect("frame channel lock");
                     write_frame(
                         &mut *o,
                         &SidecarOut::SessionReady {
@@ -1238,7 +1295,7 @@ mod runtime {
                     if let Err(e) = handle.join.join() {
                         eprintln!("[runtime-server-app] session thread panicked: {:?}", e);
                     }
-                    let mut o = out.lock().expect("stdout lock");
+                    let mut o = out.lock().expect("frame channel lock");
                     write_frame(&mut *o, &SidecarOut::SessionEnded { session })?;
                     let _ = o.flush();
                 }
@@ -1442,7 +1499,7 @@ mod runtime {
     fn run_session_thread_newcore(
         session: String,
         rx: mpsc::Receiver<SessionMsg>,
-        out: Arc<Mutex<std::io::Stdout>>,
+        out: Arc<Mutex<FrameOut>>,
         app: fn() -> crate::newcore::SceneElement,
         register: fn(&mut crate::newcore::SceneRegistry),
         facts: crate::SessionFacts,

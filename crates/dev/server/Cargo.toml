@@ -209,3 +209,11 @@ host-mock = { path = "../host-mock" }
 name = "aas_async_reactor"
 required-features = ["runtime-server"]
 
+# The sidecar's frame channel against the app's own prints: runs itself
+# again as a fake sidecar, so `harness = false` keeps libtest's output out
+# of that child's stdout.
+[[test]]
+name = "sidecar_stdout"
+harness = false
+required-features = ["runtime-server"]
+

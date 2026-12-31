@@ -8496,6 +8496,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A `println!` in an app no longer freezes `idealyst dev --runtime-server`**
+  (`dev-server`; #4268). The sidecar sent its frames to the host over
+  stdout, and the app's own prints went into the same pipe. The host read
+  the first four bytes of a printed line as a frame length (`"hell"` is
+  about 1.8 GB), allocated it, and waited for bytes that never came, so the
+  UI froze. The sidecar now moves its frame pipe off fd 1 when it starts and
+  points fd 1 at stderr, so prints land in the dev log. A reader also refuses
+  a frame over `MAX_FRAME_LEN` (256 MiB) with an error that names stdout.
 - **Emoji and coloured text spans fade with their view on the GPU renderer**
   (`render-wgpu`, `ios-sim`, `android-sim`; #4267). A view's opacity reached
   text only through the paragraph's colour. Emoji, which draw in their own
