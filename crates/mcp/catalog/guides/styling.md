@@ -222,7 +222,7 @@ Every `stylesheet!` rule body sets fields of `idealyst::StyleRules`. All fields 
 
 **Visual**: `opacity`, `overflow`, `overscroll_behavior`, `object_fit`, `object_position`, `shadow`, `background_gradient`, `transform` (`Vec<Transform>`), `transform_origin`.
 
-`overscroll_behavior` (`OverscrollBehavior::{Auto, Contain, None}`) governs what a scroll gesture does when it runs out of content, and only means anything on a scrolling surface. `Contain` stops the gesture chaining outward — the declarative fix for a horizontal scroller whose left-edge swipe becomes the browser's "back". `None` also suppresses the platform's edge effect (web: no chaining; iOS: `bounces = false`; macOS: no elasticity; Android: `OVER_SCROLL_NEVER`).
+`overscroll_behavior` (`OverscrollBehavior::{Auto, Contain, None}`) governs what a scroll gesture does when it runs out of content, and only means anything on a scrolling surface. `Contain` stops the gesture chaining outward — the declarative fix for a horizontal scroller whose left-edge swipe becomes the browser's "back". `None` also suppresses the platform's edge effect (web: no chaining; iOS: `bounces = false`; macOS: no elasticity; Android: `OVER_SCROLL_NEVER`). On Android, as on the web, a drag goes to the innermost scroller that can move that way; one already at its edge leaves it to the scroller around it unless it is `Contain` or `None`.
 
 **Interaction**: `cursor` and `user_select` (desktop/web; touch backends no-op — to make a `text` selectable, including on Android and iOS, use `text(selectable = true)`), and `pointer_events` (every backend: `None` passes taps through to what is underneath).
 

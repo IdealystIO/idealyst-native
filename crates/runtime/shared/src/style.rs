@@ -1251,19 +1251,20 @@ pub enum Overflow {
 ///   axis a gesture starts along passes it to the enclosing scroller.
 ///   `Contain` and `None` stop that; `None` also sets both
 ///   `NSScrollView` elasticities to `NSScrollElasticityNone`.
-/// - **Android** — `None` sets `View.OVER_SCROLL_NEVER` (no glow / no
-///   stretch). `Contain` leaves the edge effect but is otherwise the
-///   default for a plain `ScrollView`, which doesn't participate in
-///   nested scrolling.
+/// - **Android** — the backend chains: a scroller that is at its edge
+///   when a drag starts passes the drag to the enclosing scroller.
+///   `Contain` and `None` stop that, on the axes the scroller has
+///   something to scroll on; `None` also sets `View.OVER_SCROLL_NEVER`
+///   (no glow / no stretch).
 /// - **Windows** — not read. A wheel tick goes to the nearest scroller
 ///   that scrolls its axis and stops there, at a limit too (no
 ///   chaining), so `Contain` is already its behavior; there is no edge
 ///   effect for `None` to remove.
 /// - **Terminal / Roku / CPU** — no gesture model; ignored.
 ///
-/// Because `Contain` and `Auto` coincide on the other native backends,
-/// the property there is effectively "`None` disables the edge
-/// effect"; web and macOS honor all three. That's stated rather than
+/// Because `Contain` and `Auto` coincide on iOS and Windows, the
+/// property there is effectively "`None` disables the edge effect";
+/// web, macOS and Android honor all three. That's stated rather than
 /// hidden: the declarative spelling is the point, so an app doesn't
 /// need a web-only escape hatch in its HTML shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

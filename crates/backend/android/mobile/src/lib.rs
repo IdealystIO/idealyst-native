@@ -287,8 +287,8 @@ mod system_back_route;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod modal_confinement_policy;
 
-/// Which Android view backs each `ScrollAxis` (`ScrollView`,
-/// `HorizontalScrollView`, `RustTwoAxisScrollView`), the set the sticky walk
+/// Which Android view backs each `ScrollAxis` (`RustScrollView`,
+/// `RustHorizontalScrollView`, `RustTwoAxisScrollView`), the set the sticky walk
 /// recognises, and the inner content container's layout rules. Un-gated like
 /// `sticky_compute` so the tests run on the host; the JNI half lives in
 /// `imp/primitives/scroll_view.rs`.

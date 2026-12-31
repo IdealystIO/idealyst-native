@@ -4449,17 +4449,21 @@ impl AndroidBackend {
         // property names the surface, not a direction). Scroll-surface
         // properties, written on every pass so a reactive flip back to
         // `Auto` restores the default (`OVER_SCROLL_ALWAYS`, bars shown); a
-        // view that does not scroll ignores them. A plain `ScrollView`
-        // doesn't participate in nested scrolling, so there is no chaining
-        // to suppress and `Contain` coincides with `Auto`; only `None` is
-        // observable, removing the edge glow / stretch. One JNI call for
-        // the three setters (`RustViewStyle.scrollSurface`).
+        // view that does not scroll ignores them. `Contain` and `None` keep a
+        // drag past this scroller's edge from the scroller around it
+        // (`RustNestedScroll.kt`); `None` also removes the edge glow /
+        // stretch. One JNI call for all of it
+        // (`RustViewStyle.scrollSurface`).
         {
             // View.OVER_SCROLL_NEVER = 2, OVER_SCROLL_ALWAYS = 0.
             let mode: i32 = match style.overscroll_behavior {
                 Some(runtime_shared::OverscrollBehavior::None) => 2,
                 _ => 0,
             };
+            let contains = matches!(
+                style.overscroll_behavior,
+                Some(runtime_shared::OverscrollBehavior::Contain | runtime_shared::OverscrollBehavior::None)
+            );
             let shows = !matches!(
                 style.scrollbar,
                 Some(runtime_shared::ScrollbarVisibility::Hidden)
@@ -4471,11 +4475,11 @@ impl AndroidBackend {
                         slot,
                         "io/idealyst/runtime/RustViewStyle",
                         "scrollSurface",
-                        "(Landroid/view/View;IZ)V",
+                        "(Landroid/view/View;IZZ)V",
                     ) else {
                         return;
                     };
-                    // SAFETY: the arguments match `(Landroid/view/View;IZ)V`.
+                    // SAFETY: the arguments match `(Landroid/view/View;IZZ)V`.
                     unsafe {
                         method.call_void(
                             env,
@@ -4483,6 +4487,7 @@ impl AndroidBackend {
                                 JValue::Object(node.as_obj()).as_jni(),
                                 JValue::Int(mode).as_jni(),
                                 JValue::Bool(shows as u8).as_jni(),
+                                JValue::Bool(contains as u8).as_jni(),
                             ],
                         )
                     }

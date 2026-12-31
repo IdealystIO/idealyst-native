@@ -8467,6 +8467,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   made the region one element, so an inline detail's fields and buttons were
   out of reach. The label now names it, and on iOS it is a landmark.
 
+- **On Android a `scroll_view` inside a scrolling page scrolls**
+  (`backend-android-mobile` patch; #4336). The page took every drag along its
+  own axis, so a vertical list in a vertical page never moved. A drag now goes
+  to the innermost scroller that can move that way and stays with it until the
+  finger lifts; one already at its edge leaves the drag to the scroller around
+  it. It covers every mix of `scroll_view`, virtualized lists and grids.
+  - `overscroll_behavior: Contain` or `None` on the inner scroller keeps the
+    drag from the outer one, as on the web.
+
 - **On Android, keyboard focus and TalkBack stay in a modal**
   (`backend-android-mobile` patch; #4331). Tab and TalkBack reached the page
   behind any modal portal, so behind every `Modal` and drawer.

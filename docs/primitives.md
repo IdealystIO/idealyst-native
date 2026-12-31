@@ -1118,6 +1118,13 @@ scrollers (macOS); a two-axis `FrameLayout` scroller,
 ways (Linux); the painted scroller on Windows, the GPU engine and the
 terminal.
 
+**Nested scrollers.** On web and Android a drag goes to the innermost
+scroller that can move the way the finger drags it, and stays with it until
+the finger lifts. An inner scroller already at its edge leaves the drag to the
+one around it, unless its `overscroll_behavior` is `Contain` or `None`. (On
+Android a virtualized list in a vertical `scroll_view` also hands over the
+rest of a drag that reaches its edge.)
+
 Imperative handle: `scroll_to(x, y)`, `scroll_to_top()`.
 
 **Use `ScrollView` for finite content**, `Virtualizer`/`flat_list`

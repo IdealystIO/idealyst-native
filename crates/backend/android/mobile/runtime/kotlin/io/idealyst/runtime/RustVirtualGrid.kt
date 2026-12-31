@@ -41,7 +41,9 @@ import kotlin.math.roundToInt
  * child canvas — so a cell's stored frame stays in content space and
  * never has to be rewritten as the user scrolls.
  */
-class RustVirtualGrid(context: Context, private val nativePtr: Long) : ViewGroup(context) {
+class RustVirtualGrid(context: Context, private val nativePtr: Long) : ViewGroup(context), RustScroller {
+
+    override val nestedScroll = RustNestedScroll(this)
 
     private val scroller = OverScroller(context)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -161,10 +163,18 @@ class RustVirtualGrid(context: Context, private val nativePtr: Long) : ViewGroup
         if (x != scrollX || y != scrollY) scrollTo(x, y)
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        nestedScroll.before(ev)
+        val handled = super.dispatchTouchEvent(ev)
+        nestedScroll.after(ev)
+        return handled
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         // Claim the gesture only once it exceeds the slop on EITHER
         // axis, so a tap on a cell still reaches the cell. Intercepting
-        // on DOWN would make every cell unpressable.
+        // on DOWN would make every cell unpressable. A scroller in a cell
+        // that can take the drag gets it.
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastTouchX = ev.x
@@ -172,17 +182,21 @@ class RustVirtualGrid(context: Context, private val nativePtr: Long) : ViewGroup
                 dragging = false
                 scroller.forceFinished(true)
             }
-            MotionEvent.ACTION_MOVE -> {
-                if (abs(ev.x - lastTouchX) > touchSlop || abs(ev.y - lastTouchY) > touchSlop) {
-                    dragging = true
-                    // Stop an ancestor scroller from also acting on
-                    // this gesture — the grid owns both axes.
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    return true
-                }
-            }
+            MotionEvent.ACTION_MOVE ->
+                return !nestedScroll.innerTakes(ev, horizontal = true, vertical = true) && maybeStartDrag(ev)
         }
         return false
+    }
+
+    /** Claim the gesture once it passes the slop. Returns whether it is
+     *  now ours. */
+    private fun maybeStartDrag(ev: MotionEvent): Boolean {
+        if (abs(ev.x - lastTouchX) <= touchSlop && abs(ev.y - lastTouchY) <= touchSlop) return false
+        dragging = true
+        // Stop an ancestor scroller from also acting on this gesture, now
+        // or when the grid reaches its edge — the grid owns both axes.
+        parent?.requestDisallowInterceptTouchEvent(true)
+        return true
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
@@ -195,10 +209,13 @@ class RustVirtualGrid(context: Context, private val nativePtr: Long) : ViewGroup
             MotionEvent.ACTION_DOWN -> {
                 lastTouchX = ev.x
                 lastTouchY = ev.y
+                dragging = false
                 scroller.forceFinished(true)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                // A touch no cell took comes straight here, not yet claimed.
+                if (!dragging && !maybeStartDrag(ev)) return true
                 val dx = (lastTouchX - ev.x).roundToInt()
                 val dy = (lastTouchY - ev.y).roundToInt()
                 lastTouchX = ev.x

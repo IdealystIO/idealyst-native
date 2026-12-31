@@ -1,4 +1,5 @@
-//! `VirtualizerPrim` — `androidx.recyclerview.widget.RecyclerView`
+//! `VirtualizerPrim` — an `androidx.recyclerview.widget.RecyclerView`
+//! (the runtime's `RustRecyclerView`)
 //! + a Kotlin `RustListAdapter` that trampolines every lifecycle event
 //! back to a leaked `VirtualizerCallbacks` box.
 //!
@@ -587,10 +588,11 @@ pub(crate) fn create(
 
 
     with_env(|env| {
-        // RecyclerView(Context).
+        // RustRecyclerView(Context), a `RecyclerView` that knows about the
+        // scrollers in its rows.
         let rv_class = env
-            .find_class("androidx/recyclerview/widget/RecyclerView")
-            .expect("RecyclerView class — add androidx.recyclerview to the consuming app's Gradle deps");
+            .find_class("io/idealyst/runtime/RustRecyclerView")
+            .expect("RustRecyclerView class — staged with the Kotlin runtime; needs androidx.recyclerview in the consuming app's Gradle deps");
         let rv = env
             .new_object(
                 &rv_class,

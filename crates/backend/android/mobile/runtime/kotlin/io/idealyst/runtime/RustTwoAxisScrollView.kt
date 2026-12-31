@@ -48,12 +48,15 @@ import kotlin.math.roundToInt
  * swipe down a wide table scrolls the rows without drifting the columns.
  * A diagonal drag pans freely. A drag locked to an axis this view
  * cannot scroll is left to an ancestor (a horizontal pager around a
- * table that fits its width still pages). Release flings through an
+ * table that fits its width still pages), and so is a drag a scroller inside
+ * this one can take ([RustNestedScroll]). Release flings through an
  * `OverScroller`; overscroll draws the platform `EdgeEffect` on the
  * edge it hit, honouring `overScrollMode` like `ScrollView`.
  */
 class RustTwoAxisScrollView(context: Context) :
-    FrameLayout(context, null, android.R.attr.scrollViewStyle) {
+    FrameLayout(context, null, android.R.attr.scrollViewStyle), RustScroller {
+
+    override val nestedScroll = RustNestedScroll(this)
 
     private val scroller = OverScroller(context)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -161,6 +164,13 @@ class RustTwoAxisScrollView(context: Context) :
 
     // -- touch ---------------------------------------------------------
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        nestedScroll.before(ev)
+        val handled = super.dispatchTouchEvent(ev)
+        nestedScroll.after(ev)
+        return handled
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -172,7 +182,9 @@ class RustTwoAxisScrollView(context: Context) :
                 dragging = wasFlinging
                 return wasFlinging
             }
-            MotionEvent.ACTION_MOVE -> return dragging || maybeStartDrag(ev)
+            MotionEvent.ACTION_MOVE ->
+                return dragging ||
+                    (!nestedScroll.innerTakes(ev, horizontal = true, vertical = true) && maybeStartDrag(ev))
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
         }
         return dragging
@@ -240,8 +252,8 @@ class RustTwoAxisScrollView(context: Context) :
         val ady = abs(ev.y - downY)
         if (adx <= touchSlop && ady <= touchSlop) return false
         val wantLock = when {
-            adx > ady * DIRECTIONAL_LOCK_RATIO -> Lock.X
-            ady > adx * DIRECTIONAL_LOCK_RATIO -> Lock.Y
+            adx > ady * RustNestedScroll.DIRECTIONAL_LOCK_RATIO -> Lock.X
+            ady > adx * RustNestedScroll.DIRECTIONAL_LOCK_RATIO -> Lock.Y
             else -> Lock.NONE
         }
         val canX = maxScrollX() > 0
@@ -377,12 +389,5 @@ class RustTwoAxisScrollView(context: Context) :
             canvas.restoreToCount(save)
         }
         if (more) postInvalidateOnAnimation()
-    }
-
-    private companion object {
-        /** A drag whose movement along one axis exceeds this multiple of
-         *  the other locks to that axis — within ~26.6° (atan 1/2) of
-         *  straight. Steeper diagonals pan both axes. */
-        const val DIRECTIONAL_LOCK_RATIO = 2f
     }
 }

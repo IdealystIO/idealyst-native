@@ -9,11 +9,10 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.HorizontalScrollView
 import android.widget.TextView
 
 /**
- * Single-node code-block widget. A [HorizontalScrollView] wrapping
+ * Single-node code-block widget. A [RustHorizontalScrollView] wrapping
  * exactly one [TextView] that uses a [SpannableString] to color each
  * syntax-highlighted token. Mirrors the iOS backend's
  * `UIScrollView` + `UILabel` + `NSAttributedString` setup, which in
@@ -33,7 +32,7 @@ import android.widget.TextView
  * font / padding / scroll affordance across updates; only its
  * `text` (the SpannableString) gets rebuilt.
  */
-class RustCodeBlock(context: Context) : HorizontalScrollView(context) {
+class RustCodeBlock(context: Context) : RustHorizontalScrollView(context) {
     private val textView: TextView
 
     init {

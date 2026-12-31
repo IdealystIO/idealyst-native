@@ -5,8 +5,10 @@
 //!
 //! The scroller is an outer view holding one inner `FrameLayout` that
 //! receives every child (see `imp/primitives/scroll_view.rs`). The outer
-//! is `ScrollView` for [`ScrollAxis::Vertical`], `HorizontalScrollView`
-//! for [`ScrollAxis::Horizontal`], and the runtime's
+//! is the stock `ScrollView` for [`ScrollAxis::Vertical`] and
+//! `HorizontalScrollView` for [`ScrollAxis::Horizontal`], each subclassed in
+//! the runtime so nested scrollers agree on who takes a drag
+//! (`RustNestedScroll.kt`), and the runtime's own
 //! `RustTwoAxisScrollView` for [`ScrollAxis::Both`] — a stock
 //! `ScrollView` nested in a `HorizontalScrollView` cannot stand in for it:
 //! each consumes the drag on its own axis so a diagonal pan moves only
@@ -21,11 +23,15 @@ use runtime_shared::{
 /// JNI class name of the outer scroller for `axis`.
 pub(crate) fn scroller_class(axis: ScrollAxis) -> &'static str {
     match axis {
-        ScrollAxis::Vertical => "android/widget/ScrollView",
-        ScrollAxis::Horizontal => "android/widget/HorizontalScrollView",
+        ScrollAxis::Vertical => VERTICAL_SCROLLER_CLASS,
+        ScrollAxis::Horizontal => HORIZONTAL_SCROLLER_CLASS,
         ScrollAxis::Both => TWO_AXIS_SCROLLER_CLASS,
     }
 }
+
+/// The one-axis scrollers (`RustScrollViews.kt`).
+pub(crate) const VERTICAL_SCROLLER_CLASS: &str = "io/idealyst/runtime/RustScrollView";
+pub(crate) const HORIZONTAL_SCROLLER_CLASS: &str = "io/idealyst/runtime/RustHorizontalScrollView";
 
 /// The runtime's two-axis scroller (`RustTwoAxisScrollView.kt`).
 pub(crate) const TWO_AXIS_SCROLLER_CLASS: &str = "io/idealyst/runtime/RustTwoAxisScrollView";
@@ -36,8 +42,8 @@ pub(crate) const TWO_AXIS_SCROLLER_CLASS: &str = "io/idealyst/runtime/RustTwoAxi
 /// checks against this list, so a scroller shape cannot be created without
 /// also being recognised.
 pub(crate) const SCROLL_CONTAINER_CLASSES: [&str; 3] = [
-    "android/widget/ScrollView",
-    "android/widget/HorizontalScrollView",
+    VERTICAL_SCROLLER_CLASS,
+    HORIZONTAL_SCROLLER_CLASS,
     TWO_AXIS_SCROLLER_CLASS,
 ];
 
@@ -339,6 +345,35 @@ mod tests {
             );
         }
         assert_eq!(scroller_class(ScrollAxis::Both), TWO_AXIS_SCROLLER_CLASS);
+    }
+
+    /// Every scroller the backend builds takes part in the rule that settles
+    /// a drag between nested scrollers. One that did not would claim every
+    /// drag over a scroller inside it, and never hand its own to it. What the
+    /// rule does with touches is checked in `tests/scroll_host.rs`; this
+    /// holds where Android Studio is missing and that check is skipped.
+    #[test]
+    fn every_scroller_class_settles_nested_drags() {
+        let scroll_views = include_str!("../runtime/kotlin/io/idealyst/runtime/RustScrollViews.kt");
+        let sources = [
+            (VERTICAL_SCROLLER_CLASS, scroll_views),
+            (HORIZONTAL_SCROLLER_CLASS, scroll_views),
+            (TWO_AXIS_SCROLLER_CLASS, include_str!("../runtime/kotlin/io/idealyst/runtime/RustTwoAxisScrollView.kt")),
+            ("io/idealyst/runtime/RustRecyclerView", include_str!("../runtime/kotlin/io/idealyst/runtime/RustRecyclerView.kt")),
+            ("io/idealyst/runtime/RustVirtualGrid", include_str!("../runtime/kotlin/io/idealyst/runtime/RustVirtualGrid.kt")),
+        ];
+        for (class, kt) in sources {
+            let name = class.rsplit('/').next().unwrap();
+            let body = kt.split_once(&format!("class {name}(")).unwrap_or_else(|| panic!("no class {name}")).1;
+            let header = body.split_once('{').unwrap().0;
+            assert!(header.contains("RustScroller"), "{name} is not a RustScroller");
+            for call in ["nestedScroll.before(ev)", "nestedScroll.after(ev)", "nestedScroll.innerTakes("] {
+                assert!(body.contains(call), "{name} lost `{call}`");
+            }
+        }
+        for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal, ScrollAxis::Both] {
+            assert!(sources.iter().any(|(class, _)| *class == scroller_class(axis)), "{axis:?}");
+        }
     }
 
     /// `View.canScrollVertically` answers from `computeVerticalScroll*`,

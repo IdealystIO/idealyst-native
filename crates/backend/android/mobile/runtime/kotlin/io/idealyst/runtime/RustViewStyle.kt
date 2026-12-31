@@ -18,12 +18,18 @@ object RustViewStyle {
      * `Auto` restores the default; a view that does not scroll ignores
      * them. Three setters from Rust were three by-name JNI calls per
      * styled view.
+     *
+     * [contains] (`contain` and `none`) keeps a drag past the scroller's edge
+     * from the scrollers around it ([RustNestedScroll]). A `RecyclerView`
+     * also passes drags on by itself, through nested scrolling.
      */
     @JvmStatic
-    fun scrollSurface(view: View, overScrollMode: Int, showScrollBars: Boolean) {
+    fun scrollSurface(view: View, overScrollMode: Int, showScrollBars: Boolean, contains: Boolean) {
         view.overScrollMode = overScrollMode
         view.isHorizontalScrollBarEnabled = showScrollBars
         view.isVerticalScrollBarEnabled = showScrollBars
+        if (view is RustScroller) view.nestedScroll.contains = contains
+        if (view is RustRecyclerView) view.isNestedScrollingEnabled = !contains
     }
 
     /** [contentClip] modes, matching `overflow_clip_policy::ContentClip`. */

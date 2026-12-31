@@ -1,8 +1,9 @@
 //! `ScrollViewPrim` — an outer scroller wrapping an inner `FrameLayout`.
-//! The outer's class follows the [`ScrollAxis`]: `ScrollView`,
-//! `HorizontalScrollView`, or the runtime's `RustTwoAxisScrollView` for
-//! `Both` (see `crate::scroll_axis_policy` for why a nested pair of stock
-//! scrollers can't stand in for it).
+//! The outer's class follows the [`ScrollAxis`]: `RustScrollView` or
+//! `RustHorizontalScrollView` (the stock scrollers, settling drags with the
+//! scrollers nested in them; `RustNestedScroll.kt`), or
+//! `RustTwoAxisScrollView` for `Both` (see `crate::scroll_axis_policy` for
+//! why a nested pair of stock scrollers can't stand in for it).
 //!
 //! We return the *outer* scroller as the framework's node so the
 //! framework's `insert(parent, scrollview)` call works (the inner
@@ -39,7 +40,7 @@ pub(crate) fn create(b: &mut AndroidBackend, axis: ScrollAxis) -> GlobalRef {
     let (outer_ref, inner_ref) = with_env(|env| {
         let outer_class = env
             .find_class(crate::scroll_axis_policy::scroller_class(axis))
-            .expect("scroller class — the two-axis one is staged with the Kotlin runtime");
+            .expect("scroller class — staged with the Kotlin runtime");
         let outer = env
             .new_object(
                 &outer_class,
