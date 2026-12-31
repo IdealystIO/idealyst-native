@@ -8341,6 +8341,8 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Changed
 
+- **The charts guide is new** (`mcp-catalog`; spec 4358 WP-3, #4368). It is
+  generated from the charts docs pages, so its examples compile.
 - **The reactivity guides are new, and storage has one** (`mcp-catalog`; spec
   4358 WP-2, #4367). `reactivity`, `reactivity-in-depth` and `storage` are now
   generated from the docs pages, so every example in them compiles. They no

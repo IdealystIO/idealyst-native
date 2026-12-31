@@ -29,7 +29,7 @@ mod sidebar;
 mod site;
 pub mod theme;
 
-pub use example::{Code, Example, ExampleFailed, ExampleLoading};
+pub use example::{Code, Example, ExampleFailed, ExampleLoading, LazyExampleStyle};
 pub use figure::{figure_caption, figure_playing, Figure};
 pub use idealyst::Route;
 pub use index::broken_links;
@@ -132,12 +132,16 @@ macro_rules! lazy_example {
         #[::idealyst::component]
         pub fn $name() -> ::idealyst::Element {
             use $module::$name as Lazy;
+            // `ui!` takes a name for a tag, not a path.
+            use $crate::{ExampleFailed, ExampleLoading};
             ::idealyst::ui! {
                 Lazy(
-                    loading = || ::idealyst::ui! { $crate::ExampleLoading() },
+                    // An application, since the wrapper clones its style for a retry.
+                    style = $crate::LazyExampleStyle().into_style_application(),
+                    loading = || ::idealyst::ui! { ExampleLoading() },
                     error = |e: &::idealyst::primitives::lazy::LazyError| {
                         let retry = e.retry();
-                        ::idealyst::ui! { $crate::ExampleFailed(retry = retry) }
+                        ::idealyst::ui! { ExampleFailed(retry = retry) }
                     },
                 )
             }

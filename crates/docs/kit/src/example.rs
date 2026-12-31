@@ -11,7 +11,7 @@ use idealyst::accessibility::Role;
 use idealyst::{
     after_ms_scoped, component, component_styles, derived, memo, on_defer, platform, signal, spawn_then, stylesheet, ui,
     AlignItems, Color, Element, FlexDirection, FontWeight, Gradient, GradientKind, GradientStop, Handler, IconData,
-    JustifyContent, Overflow, Platform, Position, TextAlign, Tokenized,
+    JustifyContent, Length, Overflow, Platform, Position, TextAlign, Tokenized,
 };
 
 use crate::context;
@@ -120,6 +120,15 @@ fn StageMessage(
                 Button(label = "Retry", variant = variant::Outlined, on_click = retry)
             }
         }
+    }
+}
+
+stylesheet! {
+    /// The box a lazy example arrives in. Its default fills a screen and takes
+    /// no height from what it holds, which would draw a tall example over the
+    /// source under it.
+    pub LazyExampleStyle<IdeaThemeRef> {
+        base(_t) { flex_direction: FlexDirection::Column, width: Length::pct(100.0) }
     }
 }
 
@@ -396,6 +405,14 @@ mod tests {
     use super::*;
 
     /// T-12, the words: what a reader is told where the SDK has no mechanism.
+    /// A chart in a lazy example was drawn over the source below it: the
+    /// framework's own box starts from no height and shrinks to nothing.
+    #[test]
+    fn a_lazy_example_has_its_own_height() {
+        let rules = idealyst::resolve_style(&LazyExampleStyle().into_style_application());
+        assert!(rules.flex_basis.is_none() && rules.flex_grow.is_none() && rules.min_height.is_none());
+    }
+
     #[test]
     fn an_example_says_where_it_runs_when_it_cannot_run_here() {
         let on = Some(&["web", "ios", "android"][..]);

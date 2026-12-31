@@ -1,0 +1,31 @@
+[package]
+name = "charts-docs"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The docs for the charts SDK."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+idealyst = { workspace = true }
+docs-kit = { workspace = true }
+# The examples' controls.
+idea-ui = { workspace = true }
+charts = { workspace = true }
+# The example that draws a chart without idealyst.
+charts-core = { workspace = true }
+# The renderer, and the kind it draws, which web registers late.
+canvas-core = { workspace = true }
+canvas-native = { workspace = true }
+
+[build-dependencies]
+docs-build = { workspace = true }
+
+[package.metadata.idealyst.app]
+name      = "Charts docs"
+bundle_id = "io.idealyst.charts_docs"
+version   = "0.0.1"
+targets   = ["web"]

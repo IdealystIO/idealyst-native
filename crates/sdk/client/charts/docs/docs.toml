@@ -1,0 +1,44 @@
+title = "Charts"
+group = "Interface"
+kind = "sdk"
+sdk = ".."
+sdk_parts = ["../core"]
+path = "/sdk/charts"
+
+[[page]]
+component = "pages::charts::ChartsPage"
+slug = ""
+guide = "charts"
+guide_title = "Charts"
+guide_order = 75
+tags = ["charts", "chart", "graph", "plot", "line", "bar", "pie", "donut", "gauge", "heatmap", "sparkline", "canvas", "sdk", "dataviz"]
+
+[[page]]
+component = "pages::series::SeriesPage"
+slug = "series"
+guide = "charts"
+
+[[page]]
+component = "pages::axes::AxesPage"
+slug = "axes"
+guide = "charts"
+
+[[page]]
+component = "pages::pies_and_gauges::PiesAndGaugesPage"
+slug = "pies-and-gauges"
+guide = "charts"
+
+[[page]]
+component = "pages::hover::HoverPage"
+slug = "hover"
+guide = "charts"
+
+[[page]]
+component = "pages::color_and_motion::ColorAndMotionPage"
+slug = "color-and-motion"
+guide = "charts"
+
+[[page]]
+component = "pages::without_idealyst::WithoutIdealystPage"
+slug = "without-idealyst"
+guide = "charts"

@@ -32,6 +32,8 @@ pub struct ApiMember {
 pub(crate) struct Source {
     pub sdk: Sdk,
     modules: Vec<Module>,
+    /// The crates it re-exports items from.
+    parts: Vec<Source>,
 }
 
 struct Module {
@@ -42,7 +44,7 @@ struct Module {
 }
 
 impl Source {
-    pub fn read(dir: &Path, files: &mut Vec<PathBuf>) -> Result<Self, String> {
+    pub fn read(dir: &Path, parts: &[PathBuf], files: &mut Vec<PathBuf>) -> Result<Self, String> {
         let toml_file = dir.join("Cargo.toml");
         let text = std::fs::read_to_string(&toml_file).map_err(|e| format!("{}: {e}", toml_file.display()))?;
         files.push(toml_file.clone());
@@ -54,13 +56,19 @@ impl Source {
         let sdk = Sdk { name: field("name")?, version: requirement(&field("version")?) };
         let mut modules = Vec::new();
         read_module(&dir.join("src/lib.rs"), true, true, &mut modules, files)?;
-        Ok(Self { sdk, modules })
+        let parts = parts.iter().map(|part| Self::read(part, &[], files)).collect::<Result<_, _>>()?;
+        Ok(Self { sdk, modules, parts })
     }
 
     /// The public item called `name`.
     pub fn item(&self, name: &str) -> Result<ApiEntry, String> {
         let found = self.modules.iter().find_map(|m| m.items.iter().find(|i| defines(i, name)).map(|i| (m, i)));
         let Some((module, item)) = found else {
+            if self.reexports(name) {
+                if let Some(entry) = self.parts.iter().find_map(|part| part.item(name).ok()) {
+                    return Ok(entry);
+                }
+            }
             return Err(format!("{} has no item called {name}", self.sdk.name));
         };
         if !(is_pub(item) && (module.public || self.reexports(name))) {

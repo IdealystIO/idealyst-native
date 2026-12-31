@@ -70,7 +70,8 @@ pub fn read(dir: &Path) -> Result<Docs, Vec<Problem>> {
     let mut files = Vec::new();
     let Some(manifest) = manifest::read(dir, &mut files, &mut problems) else { return Err(problems) };
     let source = manifest.sdk.as_ref().and_then(|sdk| {
-        let read = api::Source::read(&dir.join(sdk), &mut files);
+        let parts: Vec<PathBuf> = manifest.sdk_parts.iter().map(|part| dir.join(part)).collect();
+        let read = api::Source::read(&dir.join(sdk), &parts, &mut files);
         if let Err(message) = &read {
             problems.push(Problem { file: dir.join("docs.toml"), line: 1, message: message.clone() });
         }

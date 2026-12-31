@@ -16,7 +16,7 @@ use crate::ApiItem;
 /// `register` is the line an app adds to `register_scene_extensions`, for an
 /// SDK that draws something of its own.
 #[component]
-pub fn Install(#[prop(static)] register: Option<String>) -> Element {
+pub fn Install(register: Option<String>) -> Element {
     let sdk = context::page().and_then(|p| p.entry.page.sdk);
     let line = sdk.map(|sdk| {
         format!(
@@ -28,7 +28,7 @@ pub fn Install(#[prop(static)] register: Option<String>) -> Element {
         if let Some(line) = line {
             view(style = ExampleStyles::root()) { SourceBox(name = "Cargo.toml", code = line) }
         }
-        if let Some(register) = register {
+        if let Some(register) = register.get() {
             view(style = ExampleStyles::root()) { SourceBox(name = "src/lib.rs", code = register, rust = true) }
         }
     }

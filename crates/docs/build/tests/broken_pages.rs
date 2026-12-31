@@ -210,6 +210,23 @@ fn an_api_name_the_sdk_does_not_have() {
     breaks("api", KEEP, "keep, Store", "keep, Shelf", "Api(", "Shelf");
 }
 
+/// `charts` re-exports its specs from `charts-core`.
+#[test]
+fn an_api_name_from_a_crate_the_sdk_re_exports() {
+    let docs = Crate::new("parts");
+    docs.write("docs.toml", &DOCS_TOML.replacen("path =", "sdk_parts = [\"core\"]\npath =", 1));
+    docs.write("core/Cargo.toml", "[package]\nname = \"keep-core\"\nversion = \"1.0.0\"\n");
+    docs.write("core/src/lib.rs", "/// A key.\npub struct Key;\n/// Inner.\npub struct Inner;\n");
+    docs.write("src/pages/keep.rs", &KEEP_PAGE.replacen("keep, Store", "keep, Key", 1));
+    docs.write("sdk/src/lib.rs", &format!("{SDK_LIB}\npub use keep_core::{{Key}};\n"));
+    let read = docs.read().unwrap_or_else(|p| panic!("{p:#?}"));
+    assert_eq!(read.pages[0].api[1].doc, "A key.");
+
+    // The SDK itself has to offer it.
+    docs.write("src/pages/keep.rs", &KEEP_PAGE.replacen("keep, Store", "keep, Inner", 1));
+    assert!(docs.read().unwrap_err()[0].message.contains("Inner"));
+}
+
 #[test]
 fn an_api_name_that_is_private() {
     breaks("private", KEEP, "keep, Store", "keep, hidden", "Api(", "hidden");

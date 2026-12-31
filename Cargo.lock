@@ -2624,6 +2624,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "charts-docs"
+version = "0.1.0"
+dependencies = [
+ "canvas-core",
+ "canvas-native",
+ "charts",
+ "charts-core",
+ "docs-build",
+ "docs-kit",
+ "idea-ui",
+ "idealyst",
+]
+
+[[package]]
 name = "chat-list"
 version = "1.5.2"
 dependencies = [
@@ -4183,6 +4197,7 @@ name = "docs-site"
 version = "0.1.0"
 dependencies = [
  "backend-ssr",
+ "charts-docs",
  "core-docs",
  "docs-kit",
  "idealyst",

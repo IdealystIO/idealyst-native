@@ -476,6 +476,7 @@ members = [
     "crates/docs/build",
     "crates/docs/core",
     "crates/docs/kit",
+    "crates/sdk/client/charts/docs",
     "crates/sdk/client/storage/docs",
     "websites/docs-site",
 

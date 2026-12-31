@@ -24,6 +24,10 @@ pub struct Manifest {
     pub kind: Kind,
     /// The documented crate's directory, relative to the docs crate.
     pub sdk: Option<PathBuf>,
+    /// Other crates whose items the SDK re-exports, for `Api`. Relative like
+    /// `sdk`, as in `sdk_parts = ["../core"]`.
+    #[serde(default)]
+    pub sdk_parts: Vec<PathBuf>,
     /// The start of every page's address.
     pub path: String,
     #[serde(rename = "page", default)]
