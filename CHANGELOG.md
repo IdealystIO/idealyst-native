@@ -45,14 +45,14 @@ releases.
     `Preview::new_state` now returns state for `Reactive`, `LiveValue` and
     `Option` of a followed type.
   - `#[component]`'s expansion needs the new `runtime-vocabulary` in a
-    `design-live` build.
+    `design-live` build, which is why `runtime-macros-expand` is a major.
 
 - **The live preview can build a renderer with the project linked**
-  (`design-mcp` minor, design-mcp's library additive; spec 3868 WP-X13,
-  #4370). A component written in Rust, that isn't declarative, drew as a box
-  in the live preview. The server now generates a small web app around the
-  project's crate under `<target>/idealyst/<package>/design/studio/` and
-  builds it with the `idealyst` command.
+  (`design-mcp`, its library additive; spec 3868 WP-X13, #4370). A component
+  written in Rust, that isn't declarative, drew as a box in the live preview.
+  The server now generates a small web app around the project's crate under
+  `<target>/idealyst/<package>/design/studio/` and builds it with the
+  `idealyst` command.
   - The first build waits for the page's **Build**. Later ones start by
     themselves when hand-written Rust changed, while a page shows a design
     that needs one: one at a time, at `nice -n 19`. An edit to a declarative
@@ -101,8 +101,9 @@ releases.
     `SourceFile`, `ModLine` and `declared_names`;
     `design_source::Snapshot::compiled`; `catalog_scan::plan::Graph::local`
     (`LocalCrate`) and `Graph::workspace`.
-  - Breaking: `design_mcp::host::Host::request` takes the digest of the
-    source the answer must come from.
+  - Breaking: a `catalog_scan::plan::Graph` written out field by field needs
+    the two new fields. `design_mcp::host::Host::request` takes the digest of
+    the source the answer must come from.
 
 - **A presented screen is written in the URL's fragment, over its page**
   (`runtime-vocabulary` major, `backend-web` minor; #4347, #4356).
@@ -167,7 +168,7 @@ releases.
   - An app's own `ModalProps::sheet_slide` value starts each open at the
     sheet's height, where it started at 32.
 
-- **A native node the preview can't draw says so** (`design-live` minor,
+- **A native node the preview can't draw says so** (`design-live` major,
   `design-mcp` major; spec 3868 WP-X12, #4369). It drew the text `⟨path⟩`; it
   now draws the native node box: the path over "This node is native and not in
   the native node catalog.", dashed, 70 high or at the node's `width` and

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.18.2 |
+| Version | 0.18.3 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -2578,8 +2578,9 @@ that uses idea-ui, against a checkout of the framework:
   `design_model::stock`) and `"natives"`. Before it builds a native node it
   tells `frame.js` the path, so an error report can carry `"native"`. It
   learns the path from design-live's `Host::on_native: Option<Rc<dyn
-  Fn(Option<&str>)>>` (new), told the native node being built and, after it,
-  the one around it. Serves BR-8, BR-14; UC-1, UC-8.
+  Fn(Option<&str>)>>` (new), told the native node being built, told it again
+  as the node mounts, and after each the one around it. A component's own
+  effects and reactive text first run as it mounts. Serves BR-8, BR-14; UC-1, UC-8.
 - **API-5** The live server. The `renderer` event's first form, `{"state":
   "none", "natives": {"stock": […], "project": []}}`, is WP-X12's (S-10):
   until WP-X13 every design draws with the stock renderer. WP-X13 extends
@@ -3760,9 +3761,9 @@ runs the existing tests of the crates it touches.
 | WP-R6 (#4120, #4121, #4122) | done (added in 0.6.3). Deviations: a choice or record list passed to a child is refused (`shared-type`), not shared, in two cases: two sheets each pick an arm with it (a `component_styles!` axis type can't convert to another), and the two sides' keys differ or are reordered; matching it and passing literals is the way round both | 4a9fbaf35, 4a02d20ae |
 | WP-X3 (#4079) | done: `Slot<T>`, `Children`, `slot name(arg) { … }` fills; T-21 passes; a declarative body lowers only fills with no data | 5eb9dfa75 |
 | WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started. WP-X6 is split into WP-X6a (#4372) and WP-X6b (#4082) (D-92) | |
-| WP-X6a | split from WP-X6 in 0.18.0 (12.2b); LumiTask #4372; done 2026-12-31 in 83c2339a6 (T-36 passes) | |
-| WP-X12 | added in 0.18.0 (12.2e); LumiTask #4369; done 2026-12-31 in 67a716111 (T-31 passes) | |
-| WP-X13 | added in 0.18.0 (12.2e); LumiTask #4370; done 2026-12-31 in 33c257130, 84c6fa4f6, 1d88e681c, 10d6235c8 and 0cf7246c7 (T-32 to T-34 pass; T-35 is the review's) | |
+| WP-X6a | split from WP-X6 in 0.18.0 (12.2b); LumiTask #4372; done 2026-12-31 in 83c2339a6 (T-36 passes); [reviewed](reviews/3868-live-project-stage.md). WP-R14 (#4393) is left | |
+| WP-X12 | added in 0.18.0 (12.2e); LumiTask #4369; done 2026-12-31 in 67a716111 (T-31 passes); [reviewed](reviews/3868-live-project-stage.md) | |
+| WP-X13 | added in 0.18.0 (12.2e); LumiTask #4370; done 2026-12-31 in 33c257130, 84c6fa4f6, 1d88e681c, 10d6235c8 and 0cf7246c7 (T-32 to T-34 pass); [reviewed](reviews/3868-live-project-stage.md), where T-35 was written and passes | |
 | WP-X14 | added in 0.18.0 (12.2e); LumiTask #4371; not started. It waits for UI-15's design | |
 | WP-X8a (#4084, #4317) | done 2026-12-30 | e27bf4973, ccb262120, c6833e31a, e18104c0b, 79fb5aa5b |
 | WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
@@ -4706,6 +4707,29 @@ and the list) and after WP-X13 (everything works, with plain states).
   them, sending the same props, route, theme and mode. All words are fields
   of `DesignLabels`. WP-ST5 and WP-X9 edit the same crate: don't run them at
   once.
+
+#### WP-R14: rework from the review of WP-X6a, WP-X12 and WP-X13 (#4393)
+
+Added in 0.18.3. The finding is number 5 of
+[the review](reviews/3868-live-project-stage.md). It doesn't hold back the
+release.
+
+- **Implements:** UC-2, for a node added above a hand-written component.
+- **Owns:** `crates/design/live/src/v3/{mod.rs,build.rs}` and
+  `crates/design/live/tests/native_wrapper.rs`; or, if the ids are made
+  stable at their source, `crates/runtime/macros-declarative/src/body.rs`.
+- **Depends on:** nothing. WP-X9 and WP-X10 read the same ids: don't run it
+  beside them.
+- **Size:** S.
+- **What:** a Rust body's node ids are `n0`, `n1` and so on, counted from the
+  top. Adding a node above a component moves every later id, so the component
+  is taken for another and loses its state. Match a new revision's nodes to
+  the last one's before drawing it: the same component or primitive in the
+  same list, in order, longest common run first. Keep the ids the check and
+  the studio's messages show as they are.
+- **Done when:** a test places a text above a counter that shows 1, saves,
+  and still reads 1, on the host and in headless wasm; T-35 has the same
+  step; moving a node between two lists still rebuilds it.
 
 ### 12.3 Pass 2: declarative signals (separate, after phase 1)
 
@@ -6007,3 +6031,6 @@ manager to confirm.
   API-4 gains `Host::on_native`. Recorded as built: `mcp/page/`, how the page
   is served, `app` in the upload's `crates`, what 8.7's rule 2 reads, and the
   measured cost. WP-X6a and WP-X13 are done (12.0).
+- 0.18.3 (2026-12-31): WP-X6a, WP-X12 and WP-X13 are reviewed (12.0). API-4's
+  `Host::on_native` is told a node as it mounts too, since a component's
+  effects first run then. Added WP-R14 (12.2e).
