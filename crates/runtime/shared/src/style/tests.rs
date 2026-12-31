@@ -3198,3 +3198,16 @@ fn viewport_units_in_hit_slop_resolve_to_px() {
     let fixed = r.resolve_viewport_units(400.0, 800.0);
     assert_eq!(fixed.hit_slop_left, Some(Length::Px(40.0).into()));
 }
+
+/// The cache of resolved rules is keyed by the sheet's address. A sheet built
+/// at the address of a dropped one got the dropped one's rules (on web, a
+/// radio's row drew as a radio's dot).
+#[test]
+fn regression_a_sheet_at_a_dropped_sheets_address_resolves_its_own_rules() {
+    for step in 0..64 {
+        let width = Length::Px(step as f32);
+        let sheet = Rc::new(StyleSheet::new(move |_| StyleRules { width: Some(width.into()), ..Default::default() }));
+        let rules = resolve(&StyleApplication::new(sheet).override_font_size(12.0));
+        assert_eq!(rules.width, Some(width.into()), "sheet {step}");
+    }
+}

@@ -5237,7 +5237,11 @@ runtime_tls::thread_local! {
     /// invalidate this cache — they update the backend's variable
     /// layer (web) and re-fire styled effects (mobile) so the cached
     /// rules are re-applied with the new fallbacks.
-    static RESOLUTION_CACHE: RefCell<FxHashMap<ResolutionKey, Rc<StyleRules>>> =
+    ///
+    /// The key holds the sheet's address, so each entry holds a `Weak` to the
+    /// sheet: the allocation stays taken, and no later sheet can be built at
+    /// that address and read a dropped sheet's rules.
+    static RESOLUTION_CACHE: RefCell<FxHashMap<ResolutionKey, CachedRules>> =
         RefCell::new(FxHashMap::default());
 
     /// Each currently-registered stylesheet, with the rules that were
@@ -5444,6 +5448,13 @@ struct RegKey {
 struct Registration {
     weak: std::rc::Weak<StyleSheet>,
     rules: Vec<Rc<StyleRules>>,
+}
+
+/// A resolution and the hold on its sheet's address (see
+/// [`RESOLUTION_CACHE`]).
+struct CachedRules {
+    _sheet: std::rc::Weak<StyleSheet>,
+    rules: Rc<StyleRules>,
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -6168,7 +6179,7 @@ pub fn ensure_registered_with<R, U, I, UPD, RA, RT, SAB, SST>(
                 computed_key: String::new(),
                 overrides: String::new(),
             };
-            cache.insert(cache_key, rc.clone());
+            cache.insert(cache_key, CachedRules { _sheet: Rc::downgrade(sheet), rules: rc.clone() });
         }
     });
     // Also populate the per-sheet pointer-keyed cache. This is the
@@ -6330,7 +6341,7 @@ fn resolve_cached(app: &StyleApplication) -> Rc<StyleRules> {
     };
 
     // Cache hit? Return the shared Rc.
-    if let Some(rc) = RESOLUTION_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+    if let Some(rc) = RESOLUTION_CACHE.with(|c| c.borrow().get(&key).map(|e| e.rules.clone())) {
         #[cfg(feature = "debug-stats")]
         crate::debug::record_style_cache_hit();
         return rc;
@@ -6351,7 +6362,8 @@ fn resolve_cached(app: &StyleApplication) -> Rc<StyleRules> {
     let resolved = Rc::new(final_rules);
 
     RESOLUTION_CACHE.with(|c| {
-        c.borrow_mut().insert(key, resolved.clone());
+        let entry = CachedRules { _sheet: Rc::downgrade(&app.sheet), rules: resolved.clone() };
+        c.borrow_mut().insert(key, entry);
     });
 
     resolved

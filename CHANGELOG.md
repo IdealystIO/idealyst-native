@@ -8681,6 +8681,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A new style sheet no longer draws with a dropped sheet's rules**
+  (`runtime-shared` patch; found in #4356). Resolved styles are cached by the
+  sheet's address, and a sheet built at the address of a dropped one, with the
+  same variants and overrides, got the old one's rules. It took an app that
+  builds sheets while it runs, on any backend. An entry now holds its sheet's
+  address for as long as it is cached.
 - **Keeping your side of a sync conflict lands it** (`sync` patch; #4273).
   When two devices created the same id and the merge kept the local value
   (`client_wins`, a newer last-writer-wins value, or a conflict resolved
