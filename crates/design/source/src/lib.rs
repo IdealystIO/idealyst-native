@@ -9,9 +9,12 @@
 //! **Which crates.** `cargo metadata` gives the dependency graph; it runs
 //! again only when a manifest or the lockfile changes. A crate that doesn't
 //! reach the component macros is never opened. The others are searched as
-//! text, and read when they hold a declarative component, when the project
-//! names them and they hold any component, or when a read crate depends on
-//! them for a type or a component.
+//! text, and read when they hold a declarative component or a `#[theme]`,
+//! when the project names them and they hold any component, or when a read
+//! crate depends on them for a type or a component.
+//!
+//! **Themes.** A `#[theme]` fn's values come from its source the same way
+//! ([`SourceCatalog::themes`], §9.7).
 //!
 //! **What a second read costs.** The file stamps of what can change: the
 //! project, workspace members and path dependencies. A file is expanded again
@@ -26,6 +29,7 @@
 
 mod build;
 mod files;
+mod themes;
 mod tokens;
 
 use std::collections::{BTreeSet, HashMap};
@@ -280,7 +284,7 @@ impl State {
         let mut set: BTreeSet<usize> = BTreeSet::new();
         for (i, krate) in graph.crates.iter().enumerate() {
             let named = krate.namespace.is_some() && marks(i).component;
-            if Some(i) == graph.root || named || marks(i).declarative {
+            if Some(i) == graph.root || named || marks(i).declarative || marks(i).theme {
                 set.insert(i);
             }
         }

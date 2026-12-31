@@ -32,8 +32,8 @@ use crate::theme::{IdeaTheme, IdeaThemeRef};
 /// eight slots, then the `palette` group's six.
 type ToneNames = [&'static str; INTENT_GROUP_SLOTS.len() + PALETTE_GROUP_SLOTS.len()];
 
-/// The `intent` tone group's tokens, in the data form's order
-/// (`design/themes/idea.theme.json`): every intent defines these.
+/// The `intent` tone group's tokens, in the order [`Intents`](crate::Intents)
+/// declares them: every intent defines these.
 pub(crate) const INTENT_GROUP_SLOTS: [&str; 8] =
     ["solid-bg", "solid-text", "soft-bg", "soft-text", "fg", "border", "soft-bg-hover", "soft-bg-pressed"];
 

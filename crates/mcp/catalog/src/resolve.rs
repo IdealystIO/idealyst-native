@@ -143,6 +143,7 @@ pub struct ResolvedCatalog {
     declarative_sheets: Vec<&'static crate::DeclarativeSheetEntry>,
     declarative_fns: Vec<&'static crate::DeclarativeFnEntry>,
     declarative_calls: Vec<&'static crate::DeclarativeCallsEntry>,
+    themes: Vec<&'static crate::ThemeEntry>,
 }
 
 impl ResolvedCatalog {
@@ -176,6 +177,7 @@ impl ResolvedCatalog {
         cat.declarative_sheets = crate::declarative_sheets().collect();
         cat.declarative_fns = crate::declarative_fns().collect();
         cat.declarative_calls = crate::declarative_calls().collect();
+        cat.themes = crate::themes().collect();
         cat
     }
 
@@ -238,6 +240,7 @@ impl ResolvedCatalog {
         cat.declarative_sheets = slice_vec::<crate::DeclarativeSheetEntry>(&value);
         cat.declarative_fns = slice_vec::<crate::DeclarativeFnEntry>(&value);
         cat.declarative_calls = slice_vec::<crate::DeclarativeCallsEntry>(&value);
+        cat.themes = slice_vec::<crate::ThemeEntry>(&value);
         Ok(cat)
     }
 
@@ -274,6 +277,7 @@ impl ResolvedCatalog {
             declarative_sheets,
             declarative_fns,
             declarative_calls,
+            themes,
         } = parts;
         ResolvedCatalog {
             primitives,
@@ -302,6 +306,7 @@ impl ResolvedCatalog {
             declarative_sheets,
             declarative_fns,
             declarative_calls,
+            themes,
             ..Self::build_from(components)
         }
     }
@@ -446,6 +451,10 @@ impl ResolvedCatalog {
     /// argument types).
     pub fn declarative_fns(&self) -> &[&'static crate::DeclarativeFnEntry] {
         &self.declarative_fns
+    }
+    /// Every `#[theme]` fn, its value as data.
+    pub fn themes(&self) -> &[&'static crate::ThemeEntry] {
+        &self.themes
     }
     /// What components' handlers call, as the source spells it.
     pub fn declarative_calls(&self) -> &[&'static crate::DeclarativeCallsEntry] {

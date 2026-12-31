@@ -178,3 +178,45 @@ intent-warning-soft-bg-hover color rgba(237, 233, 222, 1)
 intent-warning-soft-bg-pressed color rgba(224, 221, 212, 1)
 intent-info-soft-bg-hover color rgba(221, 236, 239, 1)
 intent-info-soft-bg-pressed color rgba(210, 224, 227, 1)
+palette-primary-solid-bg color #4f46e5
+palette-primary-solid-text color #ffffff
+palette-primary-soft-bg color #eef2ff
+palette-primary-soft-text color #3730a3
+palette-primary-fg color #4f46e5
+palette-primary-border color #c7d2fe
+palette-secondary-solid-bg color #525250
+palette-secondary-solid-text color #ffffff
+palette-secondary-soft-bg color rgba(82, 82, 80, 0.14)
+palette-secondary-soft-text color #404040
+palette-secondary-fg color #525250
+palette-secondary-border color #d4d4d2
+palette-neutral-solid-bg color #404040
+palette-neutral-solid-text color #ffffff
+palette-neutral-soft-bg color rgba(82, 82, 80, 0.12)
+palette-neutral-soft-text color #404040
+palette-neutral-fg color #525250
+palette-neutral-border color #e5e5e3
+palette-success-solid-bg color #15803d
+palette-success-solid-text color #ffffff
+palette-success-soft-bg color #f0fdf4
+palette-success-soft-text color #15803d
+palette-success-fg color #16a34a
+palette-success-border color #bbf7d0
+palette-danger-solid-bg color #dc2626
+palette-danger-solid-text color #ffffff
+palette-danger-soft-bg color #fef2f2
+palette-danger-soft-text color #b91c1c
+palette-danger-fg color #dc2626
+palette-danger-border color #fecaca
+palette-warning-solid-bg color #b45309
+palette-warning-solid-text color #ffffff
+palette-warning-soft-bg color #fffbeb
+palette-warning-soft-text color #92400e
+palette-warning-fg color #b45309
+palette-warning-border color #fde68a
+palette-info-solid-bg color #0e7490
+palette-info-solid-text color #ffffff
+palette-info-soft-bg color #ecfeff
+palette-info-soft-text color #155e75
+palette-info-fg color #0891b2
+palette-info-border color #a5f3fc

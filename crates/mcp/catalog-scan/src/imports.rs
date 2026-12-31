@@ -26,6 +26,8 @@ const MAX_HOPS: usize = 16;
 struct Names {
     /// Free functions declared here.
     fns: HashSet<String>,
+    /// Consts, statics and types declared here, a macro's aside.
+    items: HashSet<String>,
     /// Child modules.
     mods: HashSet<String>,
     /// Name an import gives → the path it names, as written.
@@ -37,6 +39,15 @@ struct Names {
     /// How many of the first [`globs`](Self::globs) are `pub`, which are
     /// kept in front.
     public_globs: usize,
+}
+
+/// What a path may name.
+#[derive(Debug, Clone, Copy, Default)]
+struct Want {
+    /// Something out of the scanned crates.
+    external: bool,
+    /// A const or a type, beside a function.
+    items: bool,
 }
 
 /// Every scanned module's names, by module path.
@@ -89,7 +100,20 @@ impl Imports {
                         TokenTree::Ident(i) => Some(i.to_string()),
                         _ => None,
                     });
-                    match words.find(|w| !matches!(w.as_str(), "pub" | "const" | "async" | "unsafe" | "extern")).as_deref() {
+                    let mut keyword = words.find(|w| !matches!(w.as_str(), "pub" | "async" | "unsafe" | "extern"));
+                    if keyword.as_deref() == Some("const") {
+                        match words.find(|w| !matches!(w.as_str(), "async" | "unsafe" | "extern" | "mut")) {
+                            Some(w) if w == "fn" => keyword = Some(w),
+                            Some(name) => {
+                                names.items.insert(name);
+                            }
+                            None => {}
+                        }
+                    }
+                    match keyword.as_deref() {
+                        Some("static" | "struct" | "enum" | "union" | "type") => {
+                            names.items.extend(words.find(|w| w != "mut"));
+                        }
                         Some("fn") => {
                             if let Some(name) = words.next() {
                                 if is_public(item) {
@@ -122,6 +146,7 @@ impl Imports {
         for (path, names) in &other.modules {
             let to = self.modules.entry(path.clone()).or_default();
             to.fns.extend(names.fns.iter().cloned());
+            to.items.extend(names.items.iter().cloned());
             to.mods.extend(names.mods.iter().cloned());
             to.uses.extend(names.uses.iter().map(|(k, v)| (k.clone(), v.clone())));
             to.public.extend(names.public.iter().cloned());
@@ -144,7 +169,7 @@ impl Imports {
             let mut public: Vec<&String> = names.public.iter().collect();
             public.sort();
             for name in public {
-                if let Some(item) = self.walk(at.to_vec(), std::slice::from_ref(name), 0, false) {
+                if let Some(item) = self.walk(at.to_vec(), std::slice::from_ref(name), 0, Want::default()) {
                     out.entry(item.join("::")).or_insert_with(|| format!("{}::{name}", spelled.join("::")));
                 }
             }
@@ -195,7 +220,7 @@ impl Imports {
             public.sort();
             for name in public {
                 let one = std::slice::from_ref(name);
-                if self.walk(at.clone(), one, 0, false).is_none() {
+                if self.walk(at.clone(), one, 0, Want::default()).is_none() {
                     if let Some(m) = self.module_at(&at, one, 0) {
                         let mut as_named = spelled.clone();
                         as_named.push(name.clone());
@@ -247,7 +272,7 @@ impl Imports {
     /// a crate says nothing about which crate has the name).
     pub fn component(&self, tag: &str, near: &str) -> Option<String> {
         let near: Vec<String> = near.split("::").map(str::to_string).collect();
-        self.path(&near, &[tag.to_string()], 0, true).map(|p| p.join("::"))
+        self.path(&near, &[tag.to_string()], 0, Want { external: true, items: false }).map(|p| p.join("::"))
     }
 
     /// The function `call`, written in the module `near`, names: its full
@@ -255,7 +280,23 @@ impl Imports {
     pub fn resolve(&self, call: &str, near: &str) -> Option<String> {
         let near: Vec<String> = near.split("::").map(str::to_string).collect();
         let path: Vec<String> = call.split("::").map(str::to_string).collect();
-        self.path(&near, &path, 0, false).map(|p| p.join("::"))
+        self.path(&near, &path, 0, Want::default()).map(|p| p.join("::"))
+    }
+
+    /// The const, type or function `path`, written in the module `near`,
+    /// names, or the associated one of a type: its full path. `None` when
+    /// the scanned source doesn't say.
+    pub fn item(&self, path: &str, near: &str) -> Option<String> {
+        let near: Vec<String> = near.split("::").map(str::to_string).collect();
+        let path: Vec<String> = path.split("::").map(str::to_string).collect();
+        let want = Want { external: false, items: true };
+        let found = self.path(&near, &path, 0, want).or_else(|| {
+            let (last, of) = path.split_last()?;
+            let mut of = self.path(&near, of, 0, want)?;
+            of.push(last.clone());
+            Some(of)
+        });
+        found.map(|p| p.join("::"))
     }
 
     /// The crate `name` in code of the crate `at` is in.
@@ -263,64 +304,63 @@ impl Imports {
         self.renames.get(&at[0]).and_then(|r| r.get(name)).map_or(name, String::as_str)
     }
 
-    /// `path` as written in the module `at`. `external`: whether a path out
-    /// of the scanned crates is an answer.
-    fn path(&self, at: &[String], path: &[String], hops: usize, external: bool) -> Option<Vec<String>> {
+    /// `path` as written in the module `at`.
+    fn path(&self, at: &[String], path: &[String], hops: usize, want: Want) -> Option<Vec<String>> {
         if hops > MAX_HOPS {
             return None;
         }
         let (first, rest) = path.split_first()?;
         match first.as_str() {
-            "crate" => self.walk(at[..1].to_vec(), rest, hops, external),
-            "self" => self.walk(at.to_vec(), rest, hops, external),
+            "crate" => self.walk(at[..1].to_vec(), rest, hops, want),
+            "self" => self.walk(at.to_vec(), rest, hops, want),
             "super" => {
                 let supers = path.iter().take_while(|s| *s == "super").count();
                 let up = at.len().checked_sub(supers).filter(|n| *n > 0)?;
-                self.walk(at[..up].to_vec(), &path[supers..], hops, external)
+                self.walk(at[..up].to_vec(), &path[supers..], hops, want)
             }
             // A leading `::`: a crate by name.
             "" => {
                 let (name, rest) = rest.split_first()?;
-                self.in_crate(self.crate_named(at, name), rest, hops, external)
+                self.in_crate(self.crate_named(at, name), rest, hops, want)
             }
-            _ => self.walk(at.to_vec(), path, hops, external).or_else(|| {
+            _ => self.walk(at.to_vec(), path, hops, want).or_else(|| {
                 // A name declared here is not a crate's.
                 let here = self.modules.get(at);
                 if rest.is_empty() || here.is_some_and(|n| n.mods.contains(first) || n.uses.contains_key(first)) {
                     return None;
                 }
-                self.in_crate(self.crate_named(at, first), rest, hops, external)
+                self.in_crate(self.crate_named(at, first), rest, hops, want)
             }),
         }
     }
 
     /// `rest` from the root of the crate `name`.
-    fn in_crate(&self, name: &str, rest: &[String], hops: usize, external: bool) -> Option<Vec<String>> {
+    fn in_crate(&self, name: &str, rest: &[String], hops: usize, want: Want) -> Option<Vec<String>> {
         if self.crates.contains(name) {
-            return self.walk(vec![name.to_string()], rest, hops, external);
+            return self.walk(vec![name.to_string()], rest, hops, want);
         }
-        (external && !rest.is_empty()).then(|| std::iter::once(name.to_string()).chain(rest.iter().cloned()).collect())
+        (want.external && !rest.is_empty()).then(|| std::iter::once(name.to_string()).chain(rest.iter().cloned()).collect())
     }
 
     /// `rest` from inside the module `at`.
-    fn walk(&self, mut at: Vec<String>, rest: &[String], hops: usize, external: bool) -> Option<Vec<String>> {
+    fn walk(&self, mut at: Vec<String>, rest: &[String], hops: usize, want: Want) -> Option<Vec<String>> {
         let (seg, more) = rest.split_first()?;
         let names = self.modules.get(&at)?;
-        if more.is_empty() && names.fns.contains(seg) {
+        if more.is_empty() && (names.fns.contains(seg) || (want.items && names.items.contains(seg))) {
             at.push(seg.clone());
             return Some(at);
         }
         if !more.is_empty() && names.mods.contains(seg) {
             at.push(seg.clone());
-            return self.walk(at, more, hops, external);
+            return self.walk(at, more, hops, want);
         }
         if let Some(target) = names.uses.get(seg) {
             let full: Vec<String> = target.iter().chain(more).cloned().collect();
-            return self.path(&at, &full, hops + 1, external);
+            return self.path(&at, &full, hops + 1, want);
         }
         names.globs.iter().find_map(|glob| {
             let full: Vec<String> = glob.iter().chain(rest).cloned().collect();
-            self.path(&at, &full, hops + 1, false)
+            self.path(&at, &full, hops + 1, Want { external: false, ..want })
         })
     }
 }

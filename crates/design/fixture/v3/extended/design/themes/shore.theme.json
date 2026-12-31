@@ -1,0 +1,27 @@
+{
+  "format": 3,
+  "kind": "theme",
+  "name": "shore",
+  "tokens": {
+    "radius-md": {"px": 8}, "radius-pill": {"full": true}, "type-leading": {"number": 1.45}
+  },
+  "modes": {
+    "light": { "scheme": "light", "tokens": { "color-ink": {"color": "#14161A"}, "color-paper": {"color": "#FFFFFF"} } },
+    "dark": { "scheme": "dark", "tokens": { "color-ink": {"color": "#ECEEF2"}, "color-paper": {"color": "#171A20"}, "color-line": {"color": "#333A44"} } }
+  },
+  "tones": {
+    "intent": {
+      "tokens": ["solid-bg", "hover-bg", "wash"],
+      "members": {
+        "primary": { "solid-bg": {"color": "#3355FF"} },
+        "danger": { "solid-bg": {"color": "#D12C3C"}, "hover-bg": {"color": "#AA0011"} }
+      }
+    }
+  },
+  "derive": {
+    "color-line": "mix(color-ink, color-paper, 85%)",
+    "color-wash": "over(alpha(#1E7F0E, 12.5%), color-paper)",
+    "intent.*.hover-bg": "darken(intent.*.solid-bg, 10%)",
+    "intent.*.wash": "lighten(mix(intent.*.solid-bg, intent.primary.solid-bg, 50%), 40%)"
+  }
+}

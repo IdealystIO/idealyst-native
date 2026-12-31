@@ -93,7 +93,7 @@ impl TokenSet {
         }
         let mut seen: BTreeMap<String, String> = BTreeMap::new();
         for (group, tokens) in self.groups.iter() {
-            if !snake_name(group) {
+            if !group.is_empty() && !snake_name(group) {
                 out.push(Diagnostic::error("token-name", None, Some(&at(group)), format!("group `{group}` must be snake case")));
             }
             for (token, kind) in tokens.iter() {
@@ -124,8 +124,14 @@ impl TokenSet {
     }
 }
 
-/// A token-set token's runtime name: `<group>-<token>`, kebab case.
+/// A token-set token's runtime name: `<group>-<token>`, kebab case. A token
+/// at the top of a set written in Rust with no prefix is in the group `""`,
+/// and its name is its own; a design file's tokens are always in a named
+/// group ([`TokenSetOp::SetToken`]).
 pub fn set_token(group: &str, token: &str) -> String {
+    if group.is_empty() {
+        return token.replace('_', "-");
+    }
     format!("{}-{}", group.replace('_', "-"), token.replace('_', "-"))
 }
 
@@ -234,6 +240,20 @@ impl Library {
         self.entries.push((theme, tokens));
         self
     }
+
+    /// `themes`, each with its own token set when it is written in Rust
+    /// (`rust`, by the theme's name), else with the project's, `tokens`. A
+    /// project without one has no tokens but its Rust themes', so a file's
+    /// theme can give a value only to those of the theme it extends.
+    pub fn of(tokens: Option<&TokenSet>, themes: &[Theme], rust: &BTreeMap<String, TokenSet>) -> Library {
+        let none = TokenSet { format: FORMAT_3, kind: "tokens".into(), name: "Tokens".into(), groups: OrderedMap::new() };
+        let own = tokens.unwrap_or(&none);
+        let mut lib = Library::new();
+        for theme in themes {
+            lib.add(theme.clone(), rust.get(&theme.name).unwrap_or(own).clone());
+        }
+        lib
+    }
 }
 
 impl ThemeLibrary for Library {
@@ -260,6 +280,9 @@ pub struct ResolvedMode {
     /// Runtime token name → value, tone tokens and derived ones included
     /// (a derived value is `{"color": "#RRGGBB[AA]"}`).
     pub values: Values,
+    /// The formula each derived value came from, by the token's runtime
+    /// name, as the theme has it: `*` is the token's own tone.
+    pub formulas: BTreeMap<String, String>,
 }
 
 /// A theme with its `extends` chain, modes and formulas resolved.
@@ -683,8 +706,9 @@ impl Resolver<'_> {
 
         let mut resolved = Vec::new();
         for (mname, mode) in modes.iter() {
-            let values = self.mode_values(name, mname, mode, &shared, &groups, &formulas, &kinds);
-            resolved.push(ResolvedMode { name: mname.to_string(), scheme: mode.scheme.clone(), values });
+            let (values, derived) = self.mode_values(name, mname, mode, &shared, &groups, &formulas, &kinds);
+            let formulas = derived.into_iter().filter_map(|(token, key)| Some((token, derive.get(&key)?.0.clone()))).collect();
+            resolved.push(ResolvedMode { name: mname.to_string(), scheme: mode.scheme.clone(), values, formulas });
         }
 
         ResolvedTheme { name: name.to_string(), kinds, groups: public_groups, modes: resolved, default_mode }
@@ -735,7 +759,8 @@ impl Resolver<'_> {
         }
     }
 
-    /// One mode's values: direct ones, then formulas, then completeness.
+    /// One mode's values: direct ones, then formulas, then completeness. And
+    /// the `derive` key of each token a formula gave.
     #[allow(clippy::too_many_arguments)]
     fn mode_values(
         &mut self,
@@ -746,7 +771,7 @@ impl Resolver<'_> {
         groups: &OrderedMap<MergedGroup>,
         formulas: &[(Target, Formula, String)],
         kinds: &BTreeMap<String, String>,
-    ) -> Values {
+    ) -> (Values, Vec<(String, String)>) {
         let mut values = shared.clone();
         values.extend(mode.tokens.iter().map(|(k, v)| (k.clone(), v.clone())));
         for (g, group) in groups.iter() {
@@ -802,7 +827,11 @@ impl Resolver<'_> {
                 );
             }
         }
-        values
+        let key = |i: usize| match &formulas[i].0 {
+            Target::Token(t) => t.clone(),
+            Target::Tone { group, member, token } => format!("{group}.{}.{token}", member.as_deref().unwrap_or("*")),
+        };
+        (values, pending.into_iter().map(|(token, (i, _))| (token, key(i))).collect())
     }
 }
 
@@ -902,6 +931,9 @@ pub fn apply_token_set(set: &mut TokenSet, ops: &[TokenSetOp]) -> Result<(), Str
         let fail = |e: String| format!("op {i}: {e}");
         match op {
             TokenSetOp::SetToken { group, token, kind } => {
+                if group.is_empty() {
+                    return Err(fail(format!("token `{token}` needs a group")));
+                }
                 if next.groups.get(group).is_none() {
                     next.groups.insert(group.clone(), OrderedMap::new());
                 }
@@ -1531,6 +1563,20 @@ mod tests {
         apply_theme(&mut t, &[ThemeOp::RemoveToneMember { group: "intent".into(), member: "brand".into() }]).unwrap();
         assert!(t.tones.get("intent").unwrap().members.is_empty());
         assert!(t.modes.get("dark").unwrap().tones["intent"].is_empty());
+    }
+
+    /// A Rust token set's top-level token has no group; one is never added
+    /// to a design file that way.
+    #[test]
+    fn a_token_with_no_group_is_named_for_itself() {
+        assert_eq!(set_token("", "line_height"), "line-height");
+        assert_eq!(set_token("app", "line_height"), "app-line-height");
+        let mut set = idea().1;
+        let err = apply_token_set(&mut set, &[TokenSetOp::SetToken { group: String::new(), token: "ink".into(), kind: "color".into() }]).unwrap_err();
+        assert_eq!(err, "op 0: token `ink` needs a group");
+        set.groups.insert("", OrderedMap(vec![("ink".to_string(), "color".to_string())]));
+        assert_eq!(errors(&set.check(manifest())), Vec::<&Diagnostic>::new());
+        assert!(set.tokens().contains(&("ink".to_string(), "color".to_string())));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::v3::{Definition, LibraryTokens, PropDecl};
+use crate::v3::{Definition, LibraryTokens, PropDecl, Theme, TokenSet};
 
 /// How a prop is edited (the preview layer's `Control`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -109,6 +109,35 @@ pub struct SourceCatalog {
     pub components: Vec<SourceComponent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub functions: Vec<FnSpec>,
+    /// The themes their `#[theme]` fns declare, by crate, then path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub themes: Vec<SourceTheme>,
+}
+
+/// A theme written in Rust (§9.7), as the design file's own form has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SourceTheme {
+    /// Its [`SourceCrate::name`].
+    #[serde(rename = "crate")]
+    pub krate: String,
+    /// Where its first mode's fn is, as [`SourceComponent::file`].
+    pub file: String,
+    pub line: u32,
+    /// The token struct it is a value of.
+    pub tokens: TokenSet,
+    /// Named by the path a design uses: `idea_theme::idea`, `app::acme`.
+    /// So is the theme it `extends`.
+    pub theme: Theme,
+    /// Each mode's fn as the project's Rust calls it; none of a crate the
+    /// project doesn't name, or one that isn't public.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fns: BTreeMap<String, String>,
+}
+
+impl SourceTheme {
+    pub fn path(&self) -> &str {
+        &self.theme.name
+    }
 }
 
 /// One crate of a [`SourceCatalog`].
@@ -203,11 +232,16 @@ impl SourceComponent {
 
 impl SourceCatalog {
     pub fn is_empty(&self) -> bool {
-        self.components.is_empty() && self.functions.is_empty() && self.crates.is_empty()
+        self.components.is_empty() && self.functions.is_empty() && self.crates.is_empty() && self.themes.is_empty()
     }
 
     pub fn component(&self, path: &str) -> Option<&SourceComponent> {
         self.components.iter().find(|c| c.path == path)
+    }
+
+    /// The theme a design names `path` (`idea_theme::idea`).
+    pub fn theme(&self, path: &str) -> Option<&SourceTheme> {
+        self.themes.iter().find(|t| t.path() == path)
     }
 
     /// The crate called `name`.

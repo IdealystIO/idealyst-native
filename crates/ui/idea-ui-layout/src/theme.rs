@@ -1,7 +1,7 @@
 //! [`LayoutTheme`] — the kit's own theme tokens: the measures a layout
 //! takes that an app may want to change as one.
 
-use runtime_core::{Length, Tokens};
+use runtime_core::{theme, Length, Tokens};
 
 /// The page gutter at each form factor (rule `gutter`): the space
 /// between the screen's edge and its content. The header, the toolbar
@@ -70,7 +70,8 @@ const GUTTER_DESKTOP: f32 = 32.0;
 const HEADER_PHONE_GAP: f32 = 8.0;
 
 impl LayoutTheme {
-    /// The kit's defaults.
+    /// The kit's defaults, the theme `idea_ui_layout::layout` in a design.
+    #[theme(name = "layout", mode = "standard")]
     pub fn standard() -> Self {
         Self {
             gutter: Gutter {

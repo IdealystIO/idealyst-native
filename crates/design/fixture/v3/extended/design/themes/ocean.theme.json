@@ -1,0 +1,12 @@
+{
+  "format": 3,
+  "kind": "theme",
+  "name": "ocean",
+  "extends": "shore",
+  "tokens": { "radius-md": {"px": 12} },
+  "modes": {
+    "light": { "tokens": { "color-ink": {"color": "#002244"} } },
+    "dark": { "tokens": { "color-wash": {"color": "#0B2A3A"} }, "tones": { "intent": { "deep": { "solid-bg": {"color": "#5599DD"} } } } }
+  },
+  "tones": { "intent": { "members": { "deep": { "solid-bg": {"color": "#004477"} } } } }
+}

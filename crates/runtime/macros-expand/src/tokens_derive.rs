@@ -42,7 +42,16 @@
 //!   theme rather than a knob on it (idea's `radius-pill` is always
 //!   `Length::Full`): a stored field would invite setting it to something
 //!   meaningless, and an extra struct field would break every literal
-//!   that builds the struct.
+//!   that builds the struct. `= "mix(self.border, black, 10%)"` in place
+//!   of a function is a formula over the theme's colours, the ones
+//!   `derived!` takes ([`crate::theme`]), computed at install;
+//! - `tones` — this namespace is a tone group and its fields, all of one
+//!   type, are the members (idea's `Intents`): what the design tools read.
+//!   The accessors stay a namespace's. A `computed` formula here gives every
+//!   member the token (`intent-primary-soft-bg-hover`), `self.` being the
+//!   member; it installs, and has no accessor;
+//! - `also = "intent"` — beside `tones`: the group has the members of the
+//!   theme's group `intent` too, each token the value that member has there.
 //!
 //! Field attributes:
 //!
@@ -72,13 +81,21 @@ use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
+use runtime_macros_declarative::formula::Formula;
 use syn::{Data, DeriveInput, Fields, LitStr};
 
-/// One `computed(name: Type = path)` entry.
-struct Computed {
-    name: syn::Ident,
-    ty: syn::Type,
-    func: syn::Path,
+/// One `computed(name: Type = …)` entry.
+pub(crate) struct Computed {
+    pub name: syn::Ident,
+    pub ty: syn::Type,
+    pub from: ComputedFrom,
+}
+
+pub(crate) enum ComputedFrom {
+    /// `path::to::fn`, given the struct.
+    Func(syn::Path),
+    /// `"mix(self.border, black, 10%)"`.
+    Formula(Formula),
 }
 
 impl Parse for Computed {
@@ -87,31 +104,38 @@ impl Parse for Computed {
         input.parse::<syn::Token![:]>()?;
         let ty = input.parse()?;
         input.parse::<syn::Token![=]>()?;
-        let func = input.parse()?;
-        Ok(Computed { name, ty, func })
+        let from = if input.peek(LitStr) {
+            let lit: LitStr = input.parse()?;
+            ComputedFrom::Formula(Formula::parse(&lit.value()).map_err(|e| syn::Error::new(lit.span(), e))?)
+        } else {
+            ComputedFrom::Func(input.parse()?)
+        };
+        Ok(Computed { name, ty, from })
     }
 }
 
-struct StructAttrs {
-    default: Option<syn::Path>,
-    prefix: Option<LitStr>,
-    vocabulary: Option<LitStr>,
-    as_kind: Option<syn::Type>,
-    computed: Vec<Computed>,
+pub(crate) struct StructAttrs {
+    pub default: Option<syn::Path>,
+    pub prefix: Option<LitStr>,
+    pub vocabulary: Option<LitStr>,
+    pub as_kind: Option<syn::Type>,
+    pub computed: Vec<Computed>,
+    pub tones: Option<Span>,
+    pub also: Option<LitStr>,
 }
 
 #[derive(Default)]
-struct FieldAttrs {
-    skip: bool,
-    app_background: bool,
-    flatten: bool,
-    tones: bool,
-    rename: Option<LitStr>,
-    as_kind: Option<syn::Type>,
+pub(crate) struct FieldAttrs {
+    pub skip: bool,
+    pub app_background: bool,
+    pub flatten: bool,
+    pub tones: bool,
+    pub rename: Option<LitStr>,
+    pub as_kind: Option<syn::Type>,
 }
 
-fn struct_attrs(input: &DeriveInput) -> syn::Result<StructAttrs> {
-    let mut out = StructAttrs { default: None, prefix: None, vocabulary: None, as_kind: None, computed: Vec::new() };
+pub(crate) fn struct_attrs(input: &DeriveInput) -> syn::Result<StructAttrs> {
+    let mut out = StructAttrs { default: None, prefix: None, vocabulary: None, as_kind: None, computed: Vec::new(), tones: None, also: None };
     for attr in input.attrs.iter().filter(|a| a.path().is_ident("tokens")) {
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("default") {
@@ -137,13 +161,26 @@ fn struct_attrs(input: &DeriveInput) -> syn::Result<StructAttrs> {
                 let list = Punctuated::<Computed, syn::Token![,]>::parse_terminated(&content)?;
                 out.computed.extend(list);
                 Ok(())
+            } else if meta.path.is_ident("tones") {
+                out.tones = Some(meta.path.span());
+                Ok(())
+            } else if meta.path.is_ident("also") {
+                out.also = Some(meta.value()?.parse()?);
+                Ok(())
             } else {
                 Err(meta.error(
                     "unknown `tokens` attribute on a struct; expected `default = path::to::fn`, `prefix = \"…\"`, \
-                     `vocabulary = \"…\"`, `as = Kind` or `computed(name: Type = path::to::fn)`",
+                     `vocabulary = \"…\"`, `as = Kind`, `computed(name: Type = path::to::fn)`, `tones` or \
+                     `also = \"…\"`",
                 ))
             }
         })?;
+    }
+    if let (Some(also), None) = (&out.also, out.tones) {
+        return Err(syn::Error::new(also.span(), "`also` names another tone group whose members this one has too; add `tones`"));
+    }
+    if let (Some(span), true) = (out.tones, out.default.is_some() || out.as_kind.is_some()) {
+        return Err(syn::Error::new(span, "`tones` makes a namespace a tone group: it goes on the struct a theme's field holds, without `default` or `as`"));
     }
     if out.default.is_none() {
         for (lit, what) in [(&out.prefix, "prefix"), (&out.vocabulary, "vocabulary")] {
@@ -158,7 +195,7 @@ fn struct_attrs(input: &DeriveInput) -> syn::Result<StructAttrs> {
     Ok(out)
 }
 
-fn field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
+pub(crate) fn field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
     let mut out = FieldAttrs::default();
     for attr in field.attrs.iter().filter(|a| a.path().is_ident("tokens")) {
         attr.parse_nested_meta(|meta| {
@@ -212,9 +249,100 @@ fn field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
 }
 
 /// `soft_bg` → (`soft-bg`, `soft_bg`); a raw identifier loses its `r#`.
-fn segments(name: &str) -> (String, String) {
+pub(crate) fn segments(name: &str) -> (String, String) {
     let path = name.trim_start_matches("r#").to_string();
     (path.replace('_', "-"), path)
+}
+
+/// The set as data, for a tool that reads it from source: what [`derive`]
+/// makes of each field, by the names the source has for the types
+/// (docs/specs/3868-design-primitives.md §9.7).
+///
+/// ```json
+/// {"theme": true, "prefix": "app", "tones": true, "also": "intent",
+///  "fields": [{"field": "colors", "type": "AppColors", "name": "color", "kind": "Length",
+///              "skip": true, "flatten": true, "tones": true}],
+///  "computed": [{"name": "pill", "type": "Length", "fn": "pill_length", "formula": "…"}]}
+/// ```
+pub(crate) fn shape(input: &DeriveInput) -> syn::Result<serde_json::Value> {
+    use runtime_macros_declarative::theme::type_path;
+    use serde_json::json;
+    let attrs = struct_attrs(input)?;
+    let Data::Struct(syn::DataStruct { fields: Fields::Named(named), .. }) = &input.data else {
+        return Err(syn::Error::new(input.ident.span(), "#[derive(Tokens)] needs a struct with named fields"));
+    };
+    let kind = |ty: &Option<syn::Type>| ty.as_ref().or(attrs.as_kind.as_ref()).and_then(type_path);
+    let mut fields = Vec::new();
+    for field in &named.named {
+        let fa = field_attrs(field)?;
+        let own = segments(&field.ident.as_ref().expect("named field").to_string()).1;
+        let last = |ty: &syn::Type| match ty {
+            syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+            _ => None,
+        };
+        // A tone group's shape is `ToneGroup<Shape>`'s argument, and a value
+        // held in one of the framework's wrappers is of the wrapped type.
+        let shape = match last(&field.ty).as_deref() {
+            _ if fa.tones => type_argument(&field.ty).and_then(type_path),
+            Some("Tokenized") => type_argument(&field.ty).and_then(type_path),
+            Some("Derived") => type_argument(&field.ty).map_or_else(|| Some("Color".to_string()), type_path),
+            _ => type_path(&field.ty),
+        };
+        let mut out = json!({ "field": own, "type": shape });
+        if let Some(name) = &fa.rename {
+            out["name"] = name.value().into();
+        }
+        if let (Some(kind), false) = (kind(&fa.as_kind), fa.flatten || fa.tones) {
+            out["kind"] = kind.into();
+        }
+        for (flag, on) in [("skip", fa.skip), ("flatten", fa.flatten), ("tones", fa.tones)] {
+            if on {
+                out[flag] = true.into();
+            }
+        }
+        fields.push(out);
+    }
+    let computed: Vec<serde_json::Value> = attrs
+        .computed
+        .iter()
+        .map(|c| {
+            let mut out = json!({ "name": segments(&c.name.to_string()).1, "type": type_path(&c.ty) });
+            match &c.from {
+                ComputedFrom::Func(f) => {
+                    let segments: Vec<String> = f.segments.iter().map(|s| s.ident.to_string()).collect();
+                    out["fn"] = segments.join("::").into();
+                }
+                ComputedFrom::Formula(f) => out["formula"] = f.to_string().into(),
+            }
+            out
+        })
+        .collect();
+    let mut out = json!({ "fields": fields, "computed": computed });
+    if attrs.default.is_some() {
+        out["theme"] = true.into();
+    }
+    if attrs.tones.is_some() {
+        out["tones"] = true.into();
+    }
+    if let Some(prefix) = &attrs.prefix {
+        out["prefix"] = prefix.value().into();
+    }
+    if let Some(also) = &attrs.also {
+        out["also"] = runtime_macros_declarative::formula::kebab(&also.value()).into();
+    }
+    Ok(out)
+}
+
+/// `T` of `Wrapper<T>`.
+fn type_argument(ty: &syn::Type) -> Option<&syn::Type> {
+    let syn::Type::Path(p) = ty else { return None };
+    match &p.path.segments.last()?.arguments {
+        syn::PathArguments::AngleBracketed(a) => a.args.iter().find_map(|a| match a {
+            syn::GenericArgument::Type(t) => Some(t),
+            _ => None,
+        }),
+        _ => None,
+    }
 }
 
 /// Where an accessor's token(s) come from.
@@ -241,6 +369,36 @@ struct Entry<'a> {
     tone_offset: TokenStream2,
     docs: Vec<&'a syn::Attribute>,
     app_background: bool,
+}
+
+/// A tone group's members all hold the same tokens, and only a formula says
+/// what a computed token is for each.
+fn check_tone_set(span: Span, fields: &Punctuated<syn::Field, syn::Token![,]>, attrs: &StructAttrs) -> syn::Result<()> {
+    let Some(first) = fields.first() else {
+        return Err(syn::Error::new(span, "a `tones` namespace needs a field: each one is a member of the group"));
+    };
+    let of = |ty: &syn::Type| quote!(#ty).to_string();
+    for field in fields {
+        if of(&field.ty) != of(&first.ty) {
+            return Err(syn::Error::new(
+                field.ty.span(),
+                format!("every field of a `tones` namespace has the same type, `{}`", of(&first.ty).replace(' ', "")),
+            ));
+        }
+        let fa = field_attrs(field)?;
+        if fa.skip || fa.app_background || fa.flatten || fa.tones || fa.as_kind.is_some() {
+            return Err(syn::Error::new(field.span(), "a field of a `tones` namespace is a member of the group; it takes only `rename`"));
+        }
+    }
+    for c in &attrs.computed {
+        if let ComputedFrom::Func(f) = &c.from {
+            return Err(syn::Error::new(
+                f.span(),
+                "a computed token of a `tones` namespace is a formula every member has (`= \"darken(self.solid_bg, 10%)\"`)",
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
@@ -272,6 +430,10 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
     };
     let attrs = struct_attrs(&input)?;
 
+    if let Some(span) = attrs.tones {
+        check_tone_set(span, fields, &attrs)?;
+    }
+
     let rv = quote!(::runtime_vocabulary::tokens);
     let accessor_ty = format_ident!("{}Tokens", name);
 
@@ -279,16 +441,29 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
     // each with its offset into this set's leaves: the sum of the
     // preceding entries' leaf counts.
     let mut entries: Vec<Entry> = Vec::new();
+    let mut not_tokens = Vec::new();
     let mut running = quote!(0usize);
     let mut tones_running = quote!(0usize);
     let mut flatten_seen: Option<&syn::Field> = None;
     for field in fields {
         let fa = field_attrs(field)?;
+        let ident = field.ident.as_ref().expect("named field");
         if fa.skip {
+            let field = segments(&ident.to_string()).1;
+            not_tokens.push(quote!(#rv::NotToken { field: #field, skip: true, within: &[] }));
             continue;
         }
-        let ident = field.ident.as_ref().expect("named field");
         let ty = &field.ty;
+        // A leaf's list is empty, whatever it converts to.
+        let within = match (fa.tones, fa.as_kind.is_some() || attrs.as_kind.is_some()) {
+            (true, _) => Some(quote!(<<#ty as #rv::ToneGroupField>::Shape as #rv::TokenField>::NOT_TOKENS)),
+            (false, true) => None,
+            (false, false) => Some(quote!(<#ty as #rv::TokenField>::NOT_TOKENS)),
+        };
+        if let Some(within) = within {
+            let field = segments(&ident.to_string()).1;
+            not_tokens.push(quote!(#rv::NotToken { field: #field, skip: false, within: #within }));
+        }
         let accessor = match &fa.rename {
             Some(lit) => syn::Ident::new(&lit.value(), lit.span()),
             None => ident.clone(),
@@ -326,7 +501,8 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
         running = quote!(#running + #count);
         tones_running = quote!(#tones_running + #tone_count);
     }
-    for c in &attrs.computed {
+    // A tone set's computed tokens are its members', not the struct's.
+    for c in attrs.computed.iter().filter(|_| attrs.tones.is_none()) {
         entries.push(Entry {
             source: Source::Computed(c),
             accessor: c.name.clone(),
@@ -369,6 +545,9 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
     let mut methods = Vec::new();
     let mut collects = Vec::new();
     let mut tone_collects = Vec::new();
+    let mut formula_collects = Vec::new();
+    let mut tone_formula_collects = Vec::new();
+    let mut tone_sets = Vec::new();
     let mut checks = Vec::new();
     let mut tone_shape_checks = Vec::new();
     let mut deref = TokenStream2::new();
@@ -402,6 +581,14 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                 });
                 collects.push(quote! { #rv::TokenField::collect_values(&self.#ident, out); });
                 tone_collects.push(quote! { #rv::TokenField::collect_tone_members(&self.#ident, out); });
+                formula_collects.push(quote! { #rv::TokenField::collect_formulas(&self.#ident, at + #offset, out); });
+                tone_formula_collects.push(quote! { #rv::TokenField::collect_tone_formulas(&self.#ident, out); });
+                let set_name = if flatten { quote!(name) } else { quote!(&#rv::__join(name, #kebab)) };
+                tone_sets.push(quote! {
+                    if <#ty as #rv::TokenField>::KIND.is_none() {
+                        <#ty as #rv::TokenField>::tone_sets(#set_name, out);
+                    }
+                });
                 // A type that is neither a leaf nor a set fails here,
                 // spanned on the field, with `TokenField`'s explanation.
                 checks.push(quote_spanned! {ty.span()=> __is_token_field::<#ty>(); });
@@ -449,7 +636,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                 });
             }
             Source::Computed(c) => {
-                let (ty, func) = (&c.ty, &c.func);
+                let ty = &c.ty;
                 nodes.push(quote_spanned! {ty.span()=>
                     #rv::TokenNode {
                         name: #kebab,
@@ -460,7 +647,10 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                         tones: false,
                     }
                 });
-                let doc = format!("Computed token: `{}(&self)`.", quote!(#func).to_string().replace(' ', ""));
+                let doc = match &c.from {
+                    ComputedFrom::Func(func) => format!("Computed token: `{}(&self)`.", quote!(#func).to_string().replace(' ', "")),
+                    ComputedFrom::Formula(f) => format!("Computed token: `{f}`."),
+                };
                 slot_fields.push(quote! { #[doc = #doc] pub #acc: #rv::LeafSlot, });
                 slot_inits.push(quote! { #acc: #rv::LeafSlot, });
                 methods.push(quote! {
@@ -470,13 +660,23 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                         #rv::__read_leaf_at::<R, <#ty as #rv::TokenLeaf>::Value>(self.__base.nested(#offset, 0))
                     }
                 });
-                collects.push(quote_spanned! {func.span()=>
-                    {
-                        let value: #ty = #func(self);
-                        out.push(#rv::TokenPrimitive::into_token_value(#rv::TokenLeaf::token_value(&value)));
+                match &c.from {
+                    ComputedFrom::Func(func) => {
+                        collects.push(quote_spanned! {func.span()=>
+                            {
+                                let value: #ty = #func(self);
+                                out.push(#rv::TokenPrimitive::into_token_value(#rv::TokenLeaf::token_value(&value)));
+                            }
+                        });
+                        checks.push(quote_spanned! {ty.span()=> __is_token_leaf::<#ty>(); });
                     }
-                });
-                checks.push(quote_spanned! {ty.span()=> __is_token_leaf::<#ty>(); });
+                    ComputedFrom::Formula(f) => {
+                        let f = f.to_rust();
+                        collects.push(quote! { out.push(#rv::__unsettled()); });
+                        formula_collects.push(quote! { out.push((at + #offset, #f)); });
+                        checks.push(quote_spanned! {ty.span()=> __is_color::<#ty>(); });
+                    }
+                }
             }
             Source::Tones(field) => {
                 let (ident, ty) = (field.ident.as_ref().unwrap(), &field.ty);
@@ -501,6 +701,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                     }
                 });
                 tone_collects.push(quote! { #rv::ToneGroupField::collect_members(&self.#ident, out); });
+                tone_formula_collects.push(quote! { #rv::ToneGroupField::collect_formulas(&self.#ident, out); });
                 // The shape must be a SET with no tone group of its own: a
                 // tone member's accessors carry one member, not a nested
                 // group.
@@ -517,6 +718,34 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                 });
             }
         }
+    }
+
+    if attrs.tones.is_some() {
+        let members = entries.iter().map(|e| segments(&e.accessor.to_string()).0);
+        let shape = &fields.first().expect("checked: a member").ty;
+        let computed = attrs.computed.iter().map(|c| {
+            let ComputedFrom::Formula(f) = &c.from else { unreachable!("checked: a formula") };
+            let ty = &c.ty;
+            checks.push(quote_spanned! {ty.span()=> __is_color::<#ty>(); });
+            let (token, f) = (segments(&c.name.to_string()).0, f.to_rust());
+            quote!((#token, #f))
+        });
+        let also = match &attrs.also {
+            Some(also) => {
+                let also = runtime_macros_declarative::formula::kebab(&also.value());
+                quote!(::core::option::Option::Some(#also))
+            }
+            None => quote!(::core::option::Option::None),
+        };
+        tone_sets = vec![quote! {
+            out.push(#rv::ToneSet {
+                name: ::std::string::String::from(name),
+                members: &[#(#members),*],
+                shape: <#shape as #rv::TokenField>::NODES,
+                computed: &[#(#computed),*],
+                also: #also,
+            });
+        }];
     }
 
     // A flattened field must be a SET, and no accessor of ours may hide one
@@ -587,6 +816,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
             const KIND: ::core::option::Option<&'static str> = ::core::option::Option::None;
             const NODES: &'static [#rv::TokenNode] = &[#(#nodes),*];
             const TONE_GROUPS: usize = #tone_groups;
+            const NOT_TOKENS: &'static [#rv::NotToken] = &[#(#not_tokens),*];
             type Read<R: #rv::TokenTheme> = #accessor_ty<R>;
             type Slot<R: #rv::TokenTheme> = #accessor_ty<R>;
 
@@ -615,6 +845,21 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                 let _ = &out;
                 #(#tone_collects)*
             }
+
+            fn collect_formulas(&self, at: usize, out: &mut ::std::vec::Vec<(usize, &'static #rv::Formula)>) {
+                let _ = (at, &out);
+                #(#formula_collects)*
+            }
+
+            fn collect_tone_formulas(&self, out: &mut ::std::vec::Vec<#rv::ToneFormulas>) {
+                let _ = &out;
+                #(#tone_formula_collects)*
+            }
+
+            fn tone_sets(name: &str, out: &mut ::std::vec::Vec<#rv::ToneSet>) {
+                let _ = (name, &out);
+                #(#tone_sets)*
+            }
         }
 
         impl #rv::Tokens for #name {}
@@ -626,6 +871,8 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
             fn __is_token_leaf<T: #rv::TokenLeaf>() {}
             #[allow(dead_code)]
             fn __is_tone_group<T: #rv::ToneGroupField>() {}
+            #[allow(dead_code)]
+            fn __is_color<T: #rv::__IsColor>() {}
             #[allow(dead_code)]
             fn __check() {
                 #(#checks)*
@@ -808,6 +1055,31 @@ mod tests {
         assert!(out.contains("TONE_GROUPS != 0"), "a shape holding a group is refused: {out}");
     }
 
+    /// A computed formula is a leaf like a computed function's, waiting for
+    /// the theme's other values.
+    #[test]
+    fn a_computed_formula_waits_for_the_other_values() {
+        let out = expand("#[tokens(computed(strong: Color = \"mix(self.border, black, 10%)\"))] struct T { border: Color }").unwrap();
+        assert!(out.contains("__unsettled ()"), "{out}");
+        assert!(out.contains("Formula :: Own (\"border\")"), "{out}");
+        assert!(out.contains("fn strong (& self)"), "{out}");
+    }
+
+    /// A namespace marked `tones` keeps its accessors and names its members;
+    /// a computed token there is the members', with no accessor.
+    #[test]
+    fn a_tones_namespace_names_its_members() {
+        let out = expand(
+            "#[tokens(tones, also = \"intent\", computed(soft_hover: Color = \"darken(self.soft_bg, 10%)\"))] \
+             struct Hues { red: Swatch, deep_blue: Swatch }",
+        )
+        .unwrap();
+        assert!(out.contains("members : & [\"red\" , \"deep-blue\"]"), "{out}");
+        assert!(out.contains("also : :: core :: option :: Option :: Some (\"intent\")"), "{out}");
+        assert!(out.contains("(\"soft-hover\" , &"), "{out}");
+        assert!(out.contains("fn deep_blue (& self)") && !out.contains("fn soft_hover"), "{out}");
+    }
+
     /// The tone-group count after a group shifts later accessors' group
     /// offset, not their leaf offset.
     #[test]
@@ -842,6 +1114,13 @@ mod tests {
             ("struct T { #[tokens(skip, tones)] a: ToneGroup<I> }", "no other `tokens` attribute"),
             ("struct T { #[tokens(tones, flatten)] a: ToneGroup<I> }", "takes no `flatten`"),
             ("struct T { #[tokens(tones, as = Color)] a: ToneGroup<I> }", "takes no `flatten`, `as`"),
+            ("#[tokens(tones)] struct T { a: I, b: J }", "the same type, `I`"),
+            ("#[tokens(tones)] struct T {}", "needs a field"),
+            ("#[tokens(tones)] struct T { #[tokens(skip)] a: I }", "takes only `rename`"),
+            ("#[tokens(tones, computed(x: Color = f))] struct T { a: I }", "a formula every member has"),
+            ("#[tokens(tones, default = f)] struct T { a: I }", "without `default`"),
+            ("#[tokens(also = \"intent\")] struct T { a: I }", "add `tones`"),
+            ("#[tokens(computed(x: Color = \"saturate(self.a, 1%)\"))] struct T { a: Color }", "isn't a formula's function"),
         ] {
             let err = expand(src).expect_err(src);
             assert!(err.contains(msg), "`{src}` → {err}");

@@ -130,6 +130,8 @@ runtime-macros-parse = { workspace = true }
 # §9): the gate runs it in every build of an opted-in component, and the
 # `catalog` emission runs it for every component's verdict.
 runtime-macros-declarative = { workspace = true }
+# A theme and its token set as data (`theme`, `tokens_derive::shape`).
+serde_json = { workspace = true }
 # Only for `site_key` — the fold of package/file/line/column that a
 # node's tag carries. Enabled by `ui-overlay`; absent otherwise, so the
 # default proc-macro build graph is untouched.

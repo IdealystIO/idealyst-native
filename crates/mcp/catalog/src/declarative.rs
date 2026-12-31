@@ -204,6 +204,23 @@ pub struct DeclarativeCallsEntry {
     pub calls: &'static [&'static str],
 }
 
+/// A `#[theme]` fn: one mode of a theme, its value as data
+/// (docs/specs/3868-design-primitives.md §9.7). A const, a base or a fn the
+/// value names is resolved by a reader of the source.
+#[derive(Debug)]
+pub struct ThemeEntry {
+    pub module_path: &'static str,
+    /// The fn's name. An associated fn's has its type only when read from
+    /// source (`LayoutTheme::standard`): no macro on it sees the `impl`.
+    pub name: &'static str,
+    pub file: &'static str,
+    pub line: u32,
+    /// `theme`, `mode`, `scheme`, `default_mode`, `returns` and the `value`,
+    /// in the nodes `runtime_macros_declarative::theme` lists.
+    pub json: &'static str,
+}
+
+inventory::collect!(ThemeEntry);
 inventory::collect!(DeclarativeFnEntry);
 inventory::collect!(DeclarativeCallsEntry);
 inventory::collect!(DeclarativeEntry);
@@ -318,6 +335,11 @@ pub fn call_paths(call: &str, near: &str) -> Vec<String> {
 /// Every registered [`DeclarativeFnEntry`].
 pub fn declarative_fns() -> impl Iterator<Item = &'static DeclarativeFnEntry> {
     inventory::iter::<DeclarativeFnEntry>()
+}
+
+/// Every registered [`ThemeEntry`].
+pub fn themes() -> impl Iterator<Item = &'static ThemeEntry> {
+    inventory::iter::<ThemeEntry>()
 }
 
 /// Every registered [`DeclarativeCallsEntry`].
@@ -958,6 +980,36 @@ impl LeakFromJson for DeclarativeSheetEntry {
             module_path: leak(v["module_path"].as_str()?),
             name: leak(v["name"].as_str()?),
             json: leak(&sheets.to_string()),
+        })))
+    }
+}
+
+impl CatalogSlice for ThemeEntry {
+    const KEY: &'static str = "themes";
+
+    fn registered() -> Vec<&'static Self> {
+        themes().collect()
+    }
+
+    fn sort(v: &mut [&'static Self]) {
+        v.sort_by_key(|e| (e.module_path, e.name));
+    }
+
+    /// The value is written as JSON, not as a string of it.
+    fn to_json(&self) -> Value {
+        let value = serde_json::from_str::<Value>(self.json).unwrap_or(Value::Null);
+        json!({ "module_path": self.module_path, "name": self.name, "file": self.file, "line": self.line, "theme": value })
+    }
+}
+
+impl LeakFromJson for ThemeEntry {
+    fn from_json(v: &Value) -> Option<&'static Self> {
+        Some(Box::leak(Box::new(ThemeEntry {
+            module_path: leak(v["module_path"].as_str()?),
+            name: leak(v["name"].as_str()?),
+            file: leak(v["file"].as_str().unwrap_or("")),
+            line: v["line"].as_u64().unwrap_or(0) as u32,
+            json: leak(&v["theme"].to_string()),
         })))
     }
 }

@@ -178,3 +178,45 @@ intent-warning-soft-bg-hover color rgba(183, 142, 79, 0.269)
 intent-warning-soft-bg-pressed color rgba(165, 137, 99, 0.353)
 intent-info-soft-bg-hover color rgba(69, 153, 174, 0.269)
 intent-info-soft-bg-pressed color rgba(88, 145, 163, 0.353)
+palette-primary-solid-bg color #6366f1
+palette-primary-solid-text color #ffffff
+palette-primary-soft-bg color rgba(99, 102, 241, 0.16)
+palette-primary-soft-text color #c7d2fe
+palette-primary-fg color #a5b4fc
+palette-primary-border color rgba(99, 102, 241, 0.42)
+palette-secondary-solid-bg color #737370
+palette-secondary-solid-text color #ffffff
+palette-secondary-soft-bg color rgba(163, 163, 160, 0.14)
+palette-secondary-soft-text color #d4d4d2
+palette-secondary-fg color #d4d4d2
+palette-secondary-border color rgba(163, 163, 160, 0.32)
+palette-neutral-solid-bg color #525250
+palette-neutral-solid-text color #ffffff
+palette-neutral-soft-bg color rgba(163, 163, 160, 0.12)
+palette-neutral-soft-text color #d4d4d2
+palette-neutral-fg color #d4d4d2
+palette-neutral-border color rgba(163, 163, 160, 0.26)
+palette-success-solid-bg color #22c55e
+palette-success-solid-text color #04210f
+palette-success-soft-bg color rgba(34, 197, 94, 0.15)
+palette-success-soft-text color #86efac
+palette-success-fg color #4ade80
+palette-success-border color rgba(34, 197, 94, 0.36)
+palette-danger-solid-bg color #ef4444
+palette-danger-solid-text color #ffffff
+palette-danger-soft-bg color rgba(239, 68, 68, 0.15)
+palette-danger-soft-text color #fca5a5
+palette-danger-fg color #f87171
+palette-danger-border color rgba(239, 68, 68, 0.36)
+palette-warning-solid-bg color #f59e0b
+palette-warning-solid-text color #231400
+palette-warning-soft-bg color rgba(245, 158, 11, 0.15)
+palette-warning-soft-text color #fcd34d
+palette-warning-fg color #fbbf24
+palette-warning-border color rgba(245, 158, 11, 0.36)
+palette-info-solid-bg color #06b6d4
+palette-info-solid-text color #04212a
+palette-info-soft-bg color rgba(6, 182, 212, 0.15)
+palette-info-soft-text color #67e8f9
+palette-info-fg color #22d3ee
+palette-info-border color rgba(6, 182, 212, 0.36)

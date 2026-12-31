@@ -90,7 +90,7 @@ pub struct GuideRequest {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct VocabularyRequest {
-    /// `primitive` (default), `style`, `type`, `token`, `component`,
+    /// `primitive` (default), `style`, `type`, `token`, `theme`, `component`,
     /// `declarative` or `icon`; `skill`, `recipe` and `rule` read the Rust design advice.
     pub kind: Option<String>,
     /// One entry in full (`pressable`, `padding_top`, `FlexDirection`,
@@ -193,7 +193,7 @@ fn op_example(kind: &str) -> &'static str {
     match kind {
         "tokens" => r#"{"op":"set_token","group":"color","token":"accent","kind":"color"}; also remove_token {group, token}, set_name {name}"#,
         "theme" => r##"{"op":"set_token","mode":"dark","token":"color-accent","value":{"color":"#7B93FF"}}; also unset_token, set_mode {mode, scheme}, remove_mode, set_tone_group {group, tokens}, remove_tone_group, set_tone {mode?, group, member, token, value}, unset_tone, remove_tone_member, set_derive {key, formula}, unset_derive, set_field {field: name|extends|default_mode, value?}"##,
-        "app" => r#"{"op":"set_route","route":{"id":"home","path":"/","label":"Home","screen":"design/home.screen.json"}}; also remove_route {id}, move_route {id, index}, add_theme {path}, remove_theme {path}, set_field {field: name|navigator|tokens|default_theme, value?}"#,
+        "app" => r#"{"op":"set_route","route":{"id":"home","path":"/","label":"Home","screen":"design/home.screen.json"}}; also remove_route {id}, move_route {id, index}, add_theme {path: a theme file or a Rust theme like app::acme}, remove_theme {path}, set_field {field: name|navigator|tokens|default_theme, value?}"#,
         _ => r#"{"op":"insert","parent":"body","node":{"id":"title","c":"text","props":{"content":{"text":"Hello"}}}}; also remove {id}, move {id, parent?, list?, index?}, wrap {ids, node}, set {id, prop, value}, unset {id, prop}, rename {id, to}, set_field {field: name|doc|uses, value}, set_prop_decl {decl}, remove_prop_decl {name}, set_sheet {name, sheet}, remove_sheet {name}, set_restyle {id, slot, restyle}"#,
     }
 }
@@ -445,9 +445,14 @@ impl DesignService {
         service
     }
 
-    /// The project's format-3 design files, read now.
+    /// The project's format-3 design files, read now, with the themes its
+    /// Rust has. The stock kit's are read only when a file names one.
     fn design(&self) -> anyhow::Result<format3::Project> {
-        Ok(format3::Project::load(&self.root()?))
+        let project = format3::Project::load(&self.root()?);
+        if !self.is_cargo() && !project.names_rust_theme() {
+            return Ok(project);
+        }
+        Ok(project.with_rust(&self.catalogued().0))
     }
 
     /// A format-3 design file; a format-2 one is refused by name.
@@ -661,7 +666,7 @@ impl DesignService {
         ok(tri!(design_mcp::guide::read(&req.kind, req.name.as_deref(), req.query.as_deref())))
     }
 
-    #[tool(description = "What a format-3 design can use, read from the framework and the project. kind primitive (default): the builtin primitives a node's c names; with name, one primitive's props (each with its value kind), events and what isn't data. style: every style property a sheet's rules set, the states and breakpoints; with name, one property's value shape. type: an enum's variants or a struct's fields (name required). token: the project's token set (design/tokens.json) and tone groups, as the {\"token\": name} a value takes. component: every component a design can place, by namespace: the project's (app::<Name>) and each crate's it depends on (idea_ui::Divider), read from source with no build; a declarative one is placed by its path, one in Rust with \"native\": true; with name, its props and where it is. declarative: every declarative component of the project and of any crate it depends on, directly or not, with its file:line and doc. icon: icon names. skill, recipe, rule: the Rust design advice.")]
+    #[tool(description = "What a format-3 design can use, read from the framework and the project. kind primitive (default): the builtin primitives a node's c names; with name, one primitive's props (each with its value kind), events and what isn't data. style: every style property a sheet's rules set, the states and breakpoints; with name, one property's value shape. type: an enum's variants or a struct's fields (name required). token: the project's token set (design/tokens.json) and tone groups, as the {\"token\": name} a value takes. theme: the themes an app starts in or a theme extends, with their modes: the theme files by name, and those written in Rust (#[theme] fns, the project's or any crate's) by path (app::acme, idea_theme::idea), read only here. component: every component a design can place, by namespace: the project's (app::<Name>) and each crate's it depends on (idea_ui::Divider), read from source with no build; a declarative one is placed by its path, one in Rust with \"native\": true; with name, its props and where it is. declarative: every declarative component of the project and of any crate it depends on, directly or not, with its file:line and doc. icon: icon names. skill, recipe, rule: the Rust design advice.")]
     async fn vocabulary(&self, Parameters(req): Parameters<VocabularyRequest>) -> Result<CallToolResult, McpError> {
         let kind = req.kind.as_deref().unwrap_or("primitive");
         if let "recipe" | "skill" | "rule" = kind {
@@ -756,16 +761,23 @@ impl DesignService {
             }
             "token" => {
                 let project = tri!(self.design());
-                let Some((path, set)) = project.token_set() else {
-                    return ok("No token set yet. design_new with kind tokens writes a starter design/tokens.json (design_new for a screen or component writes one too).");
+                let (path, view, tokens) = match project.token_set() {
+                    Some((path, set)) => (path, project.theme_view(path), set.tokens()),
+                    // A theme written in Rust brings its own.
+                    None => {
+                        let view = project.theme_view("");
+                        let tokens = view.kinds.iter().filter(|(name, _)| !view.is_tone(name)).map(|(name, kind)| (name.clone(), kind.clone())).collect();
+                        ("", view, tokens)
+                    }
                 };
-                let mut lines: Vec<String> = set
-                    .tokens()
+                if path.is_empty() && view.kinds.is_empty() {
+                    return ok("No token set yet. design_new with kind tokens writes a starter design/tokens.json (design_new for a screen or component writes one too).");
+                }
+                let mut lines: Vec<String> = tokens
                     .into_iter()
                     .filter(|(n, _)| keep(n) && req.name.as_ref().is_none_or(|want| want == n))
                     .map(|(n, k)| format!("{n} ({k})"))
                     .collect();
-                let view = project.theme_view(path);
                 for (group, g) in &view.groups {
                     if keep(group) {
                         lines.push(format!(
@@ -775,8 +787,26 @@ impl DesignService {
                         ));
                     }
                 }
-                lines.push(format!("From {path}; tone groups from {}.", view.note));
+                lines.push(match path {
+                    "" => format!("From {}.", view.note),
+                    path => format!("From {path}; tone groups from {}.", view.note),
+                });
                 ok(lines.join("\n"))
+            }
+            "theme" => {
+                let mut project = tri!(self.design());
+                if project.rust.is_empty() {
+                    project = project.with_rust(&self.catalogued().0);
+                }
+                let modes = |t: &v3::Theme| match (t.modes.is_empty(), &t.extends) {
+                    (true, Some(base)) => format!("the modes of `{base}`"),
+                    _ => t.modes.keys().collect::<Vec<_>>().join(", "),
+                };
+                let wanted = |name: &str| keep(name) && req.name.as_ref().is_none_or(|want| want == name);
+                let mut lines: Vec<String> =
+                    project.themes().filter(|(_, t)| wanted(&t.name)).map(|(path, t)| format!("{} ({path}): {}", t.name, modes(t))).collect();
+                lines.extend(project.rust.themes.iter().filter(|t| wanted(t.path())).map(|t| format!("{} (Rust, {}:{}): {}", t.path(), t.file, t.line, modes(&t.theme))));
+                ok(if lines.is_empty() { "No theme. design_new with kind theme writes a starter.".to_string() } else { lines.join("\n") })
             }
             "component" | "declarative" => {
                 let project = tri!(self.design());
@@ -833,7 +863,7 @@ impl DesignService {
                 let list: Vec<&str> = vocab.icons.iter().map(|i| i.path.as_str()).filter(|p| p.contains(&filter)).take(200).collect();
                 ok(if list.is_empty() { "No icon sets in this project's catalog.".to_string() } else { list.join("\n") })
             }
-            other => fail(format!("unknown kind `{other}`: primitive, style, type, token, component, declarative, icon, skill, recipe or rule")),
+            other => fail(format!("unknown kind `{other}`: primitive, style, type, token, theme, component, declarative, icon, skill, recipe or rule")),
         }
     }
 
@@ -853,7 +883,7 @@ impl DesignService {
         let mut project = tri!(self.design());
         let mut writes: Vec<(String, String)> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
-        let bare = project.token_set().is_none() && project.themes().next().is_none();
+        let bare = project.token_set().is_none() && project.theme_names().is_empty();
         if bare && req.from.is_none() && kind != "tokens" {
             let tokens = format3::starter_tokens();
             writes.push((format3::TOKENS_FILE.into(), tokens.save()));
@@ -902,6 +932,9 @@ impl DesignService {
                     let mut app = v3::App::new(&req.name, navigator, routes);
                     app.tokens = project.token_set().map(|(p, _)| p.to_owned());
                     app.themes = project.themes().map(|(p, _)| p.to_owned()).collect();
+                    if app.themes.is_empty() {
+                        app.themes = project.theme_names();
+                    }
                     File::App(app)
                 }
                 "tokens" => {
@@ -913,7 +946,7 @@ impl DesignService {
                     File::Tokens(set)
                 }
                 _ => {
-                    let base = project.apps().next().and_then(|(_, a)| a.starting_theme(&project)).or_else(|| project.themes().next().map(|(_, t)| t.name.clone()));
+                    let base = project.apps().next().and_then(|(_, a)| a.starting_theme(&project)).or_else(|| project.theme_names().into_iter().next());
                     match base {
                         Some(base) => {
                             notes.push(format!("{} extends `{base}`: set the values that differ with design_edit.", req.name));
@@ -1052,7 +1085,7 @@ impl DesignService {
         self.preview3(req)
     }
 
-    #[tool(description = "Generate Rust from a format-3 design file. A definition gives its #[component(declarative)] + component_styles! module and the modules of the project components it places; every generate also writes the token module (#[derive(Tokens)] and a constructor per theme mode, derived values as literals). A definition that calls navigate or hand-written fns gets, the first time, a slot stub (the functions, yours from then on). A token set or theme file generates the token module alone; an app generates its screens. write=true writes them under src/design/; check=true then runs cargo check and returns its errors.")]
+    #[tool(description = "Generate Rust from a format-3 design file. A definition gives its #[component(declarative)] + component_styles! module and the modules of the project components it places; every generate also writes the token module (#[derive(Tokens)] and a #[theme] fn per theme mode, a formula as derived!). A definition that calls navigate or hand-written fns gets, the first time, a slot stub (the functions, yours from then on). A token set or theme file generates the token module alone; an app generates its screens. write=true writes them under src/design/; check=true then runs cargo check and returns its errors.")]
     async fn design_generate(&self, Parameters(req): Parameters<GenerateRequest>) -> Result<CallToolResult, McpError> {
         // Format 2 is refused by name here.
         tri!(self.read3(&req.path));
@@ -1269,10 +1302,10 @@ const INSTRUCTIONS: &str = "design-mcp: design idealyst components, screens and 
 (docs/specs/3868-design-primitives.md).\n\
 A project's design files live under design/: one token set (design/tokens.json: groups of color, length and number \
 tokens, read as {\"token\": \"<group>-<token>\"}), themes (design/themes/*.theme.json: values per mode, light and dark \
-sharing the theme's tokens, extends, tone groups, derive formulas), definitions (*.component.json and *.screen.json: \
+sharing the theme's tokens, extends, tone groups, derive formulas; or a theme written in Rust, by path: app::acme, idea_theme::idea), definitions (*.component.json and *.screen.json: \
 typed props, sheets in the framework's own style properties, and a body of primitives, app::<Name> components, a \
 dependency's components (idea_ui::Divider), slots, if, match and for) and apps (*.app.json: routes to screens, navigator, token set, themes). Everything is the framework's \
-own vocabulary: vocabulary lists primitives, style properties, types, tokens and components, those written in Rust \
+own vocabulary: vocabulary lists primitives, style properties, types, tokens, themes and components, those written in Rust \
 read from source with no build. Raw lengths and colours \
 are allowed; the check warns on them (theme-only), as it does for hand-written Rust. Pass 1 has no local state: a \
 component is a pure function of its props, and an event emits to the caller ({\"emit\": \"on_change\"}). Workflow: \
@@ -1349,6 +1382,25 @@ mod namespace_tests {
         assert_eq!(lines, ["app (this project):", "  app::Card (declarative): a", "  native (Rust, placed with \"native\": true): app::Chart"]);
     }
 
+    /// Kind `theme` lists the theme files by name and the Rust themes by
+    /// path, each with its modes.
+    #[tokio::test]
+    async fn vocabulary_lists_the_themes_a_design_can_name() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("design/themes")).unwrap();
+        std::fs::write(dir.path().join("design/themes/default.theme.json"), format3::starter_theme().save()).unwrap();
+        let theme = v3::Theme::load(r#"{"format":3,"kind":"theme","name":"idea_theme::idea","tokens":{},"modes":{"light":{"scheme":"light"},"dark":{"scheme":"dark"}}}"#).unwrap();
+        let rust = design_model::vocab::SourceTheme { krate: "idea_theme".into(), file: "src/theme.rs".into(), line: 9, theme, tokens: format3::starter_tokens(), fns: Default::default() };
+        let vocab = Vocabulary { source: design_model::vocab::SourceCatalog { themes: vec![rust], ..Default::default() }, ..Default::default() };
+        let service = DesignService::with_vocab(dir.path().to_owned(), vocab);
+        let list = |filter: &str| Parameters(serde_json::from_value(json!({"kind": "theme", "filter": filter})).unwrap());
+        let text = |r: CallToolResult| r.content[0].as_text().unwrap().text.clone();
+        let all = text(service.vocabulary(list("")).await.unwrap());
+        assert_eq!(all.lines().collect::<Vec<_>>(), ["default (design/themes/default.theme.json): light, dark", "idea_theme::idea (Rust, src/theme.rs:9): light, dark"]);
+        assert_eq!(text(service.vocabulary(list("idea")).await.unwrap()).lines().count(), 1);
+    }
+
     #[test]
     fn vocabulary_lists_components_grouped_by_namespace() {
         let component = |krate: &str, name: &str, declarative: bool| design_model::vocab::SourceComponent {
@@ -1367,7 +1419,7 @@ mod namespace_tests {
             source: design_model::vocab::SourceCatalog {
                 crates: vec![krate("app", true), krate("base", false), krate("idea_ui", true)],
                 components: vec![component("app", "Row", true), component("base", "Rule", true), component("idea_ui", "Button", false), component("idea_ui", "Divider", true)],
-                functions: Vec::new(),
+                ..Default::default()
             },
             ..Default::default()
         };

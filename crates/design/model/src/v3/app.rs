@@ -10,8 +10,10 @@
 //!   "default_theme": "default" }
 //! ```
 //!
-//! `themes` are files; `default_theme` is a theme's `name` (the name
-//! `extends` uses too). Without `default_theme` the app starts in its
+//! `themes` are files, or themes written in Rust by the path a component
+//! has (`app::acme`, `idea_theme::idea`; §9.7), which bring their own token
+//! set. `default_theme` is a theme's `name` (the name `extends` uses too; a
+//! Rust theme's is its path). Without `default_theme` the app starts in its
 //! first listed theme.
 
 use std::collections::BTreeSet;
@@ -37,7 +39,8 @@ pub struct App {
     /// The token set file, project-relative.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<String>,
-    /// Theme files, project-relative.
+    /// Theme files, project-relative, and Rust themes by path
+    /// ([`is_rust_theme`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<String>,
     /// The `name` of the theme the app starts in; the first listed when
@@ -65,8 +68,21 @@ pub trait AppFiles {
     fn definition(&self, path: &str) -> Result<(DefKind, String), String>;
     /// Whether `path` holds a token set, or why not.
     fn token_set(&self, path: &str) -> Result<(), String>;
-    /// The `name` of the theme at `path`, or why it can't be read.
+    /// The `name` of the theme at `path`, a file or a Rust theme, or why it
+    /// can't be read.
     fn theme(&self, path: &str) -> Result<String, String>;
+    /// Whether the theme at `path` has tokens with no token set of the
+    /// project's: a Rust theme's own, or those of the one it extends.
+    fn brings_tokens(&self, path: &str) -> bool {
+        is_rust_theme(path)
+    }
+}
+
+/// Whether `path` names a theme written in Rust: `app::acme`,
+/// `idea_theme::idea`.
+pub fn is_rust_theme(path: &str) -> bool {
+    let ident = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    path.contains("::") && path.split("::").all(ident)
 }
 
 impl App {
@@ -178,8 +194,8 @@ impl App {
                 err(&mut out, "theme", &at, format!("`{path}` is listed twice"));
                 continue;
             }
-            if !file_path(path) {
-                err(&mut out, "theme", &at, format!("`{path}` must be a project-relative .json path"));
+            if !file_path(path) && !is_rust_theme(path) {
+                err(&mut out, "theme", &at, format!("`{path}` must be a project-relative .json path or a Rust theme's (`app::acme`)"));
                 continue;
             }
             match files.theme(path) {
@@ -192,8 +208,8 @@ impl App {
                 err(&mut out, "theme", "default_theme", format!("default theme `{name}` is not one of the app's themes ({})", names.join(", ")));
             }
         }
-        if !self.themes.is_empty() && self.tokens.is_none() {
-            err(&mut out, "tokens", "tokens", "an app with themes names its token set".into());
+        if self.tokens.is_none() && self.themes.iter().any(|t| !files.brings_tokens(t)) {
+            err(&mut out, "tokens", "tokens", "an app with theme files names its token set".into());
         }
         out
     }
@@ -239,7 +255,8 @@ pub enum AppOp {
     RemoveRoute { id: String },
     /// Move a route to `index` (0 makes it the root).
     MoveRoute { id: String, index: usize },
-    /// Add a theme file (at the end), or do nothing when listed.
+    /// Add a theme, a file or a Rust one (at the end), or do nothing when
+    /// listed.
     AddTheme { path: String },
     RemoveTheme { path: String },
     /// `name`, `navigator` (`swap` or `stack`), `tokens` or
@@ -429,6 +446,13 @@ mod tests {
         let mut themes_only = App::load(APP).unwrap();
         themes_only.tokens = None;
         assert!(errors(&themes_only.check(&files())).iter().any(|e| e.contains("names its token set")));
+        // A Rust theme has its own.
+        themes_only.themes = vec!["idea_theme::idea".into()];
+        themes_only.default_theme = None;
+        let found = errors(&themes_only.check(&files()));
+        assert_eq!(found, ["idea_theme::idea: no such file"]);
+        themes_only.themes = vec!["app::acme".into(), "app::".into(), "acme".into()];
+        assert_eq!(themes_only.check(&files()).iter().filter(|d| d.message.contains("or a Rust theme's")).count(), 2);
         let empty = App::new("Empty", Navigator::Stack, vec![]);
         assert!(errors(&empty.check(&files())).iter().any(|e| e.contains("root route")));
     }

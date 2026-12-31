@@ -106,7 +106,7 @@ fn library() -> Catalogued {
     let source = SourceCatalog {
         crates: vec![krate("base", false), krate("kit", true)],
         components: vec![component("base", "Gap", false, empty("Gap")), component("kit", "Dot", true, empty("Dot")), component("kit", "Rule", false, rule)],
-        functions: Vec::new(),
+        ..Default::default()
     };
     Catalogued::of(&Vocabulary { source, ..Default::default() })
 }

@@ -39,6 +39,10 @@ pub enum Kind<'a> {
     /// `fn`, `struct`, `enum`, `union` — what attribute macros and
     /// derives attach to.
     Decorable,
+    /// `impl … { … }`.
+    Impl,
+    /// `const NAME: …`.
+    Const,
     Other,
 }
 
@@ -74,6 +78,8 @@ impl TokItem {
                 Kind::Mod { name: name.strip_prefix("r#").unwrap_or(&name).to_string(), body }
             }
             Some("fn" | "struct" | "enum" | "union") => Kind::Decorable,
+            Some("impl") => Kind::Impl,
+            Some("const") => Kind::Const,
             _ => Kind::Other,
         }
     }
@@ -210,6 +216,8 @@ mod tests {
                 Kind::MacroRules { name, .. } => format!("macro_rules {name}"),
                 Kind::MacroCall { path, .. } => format!("call {}", quote::quote!(#path).to_string().replace(' ', "")),
                 Kind::Decorable => format!("decorable@{}", it.line),
+                Kind::Impl => "impl".to_string(),
+                Kind::Const => "const".to_string(),
                 Kind::Other => "other".to_string(),
             })
             .collect()
@@ -245,12 +253,12 @@ static T: &[u8] = &[1, 2];
                 "mod x;",
                 "mod y{}",
                 "decorable@6",
-                "other",
+                "const",
                 "decorable@9",
                 "decorable@10",
                 "decorable@11",
                 "decorable@12",
-                "other",
+                "impl",
                 "macro_rules m",
                 "call recipe",
                 "call doc_scope",

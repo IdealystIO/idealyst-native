@@ -1,0 +1,43 @@
+error: a theme's fn holds `let`s and its value; this is a statement that does something
+  --> tests/theme_ui/bodies.rs:13:5
+   |
+13 |     println!("a statement");
+   |     ^^^^^^^
+
+error: `.with(…)` changes a theme in code; write the fields that differ and take the rest with `..`
+  --> tests/theme_ui/bodies.rs:19:12
+   |
+19 |     acme().with(|t| t.ink = "#EEEEEE".into())
+   |            ^^^^
+
+error: a theme's value isn't chosen in code; give a value that depends on the mode in each mode's fn
+  --> tests/theme_ui/bodies.rs:24:5
+   |
+24 |     if cfg!(debug_assertions) { acme() } else { acme_dark() }
+   |     ^^
+
+error: a theme's fn holds `let`s and its value; this is a statement that does something
+  --> tests/theme_ui/bodies.rs:29:5
+   |
+29 |     return acme();
+   |     ^^^^^^
+
+error[E0599]: no method named `with` found for struct `Acme` in the current scope
+  --> tests/theme_ui/bodies.rs:19:12
+   |
+ 7 | pub struct Acme {
+   | --------------- method `with` not found for this struct
+...
+19 |     acme().with(|t| t.ink = "#EEEEEE".into())
+   |            ^^^^ method not found in `Acme`
+   |
+  ::: src/tokens.rs
+   |
+   |     fn with(&self, edit: impl FnOnce(&mut Self)) -> Self {
+   |        ---- the method is available for `Acme` here
+   |
+   = help: items from traits can only be used if the trait is in scope
+help: trait `Tokens` which provides `with` is implemented but not in scope; perhaps you want to import it
+   |
+ 2 + use runtime_vocabulary::glue::Tokens;
+   |

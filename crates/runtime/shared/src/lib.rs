@@ -121,6 +121,7 @@ pub mod session;
 pub mod time;
 #[doc(hidden)]
 pub mod sources;
+pub mod srgb8;
 #[doc(hidden)]
 pub mod sticky;
 pub mod transform_transition;

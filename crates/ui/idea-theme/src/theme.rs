@@ -25,7 +25,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use runtime_core::{watch, Color, FontFamily, Length, Subscription, Tokenized, Tokens};
+use runtime_core::{theme, watch, Color, FontFamily, Length, Subscription, Tokenized, Tokens};
 use crate::theme_runtime::{ThemeTokens, TokenEntry, TokenValue};
 
 runtime_tls::thread_local! {
@@ -149,7 +149,19 @@ pub struct IntentColors {
 /// All seven intent palettes a theme exposes. Accessed via the
 /// [`Intents`] getters so call sites don't need to know which fields
 /// the struct has.
+///
+/// A tone group (`t.intent.primary` in a sheet, `intent-{tone}-solid-bg` for
+/// a tone that varies), whose members also have the soft fill's hover and
+/// pressed steps: idea's overlays laid over `soft_bg`. A theme with overlays
+/// of its own installs its own steps ([`soft_state_entries`]).
 #[derive(Clone, Tokens)]
+#[tokens(
+    tones,
+    computed(
+        soft_bg_hover: Color = "over(alpha(#7F7F8C, 14.118%), self.soft_bg)",
+        soft_bg_pressed: Color = "over(alpha(#7F7F8C, 23.922%), self.soft_bg)",
+    )
+)]
 pub struct Intents {
     pub primary: IntentColors,
     pub secondary: IntentColors,
@@ -180,7 +192,11 @@ pub struct Intents {
 /// components as built-in tones (`tone::Blue`, …) and from a `stylesheet!`
 /// as `t.palette.blue.solid_bg()`. Token names are
 /// `palette-<hue>-<slot>`.
+///
+/// A tone group that has the seven intents too, under its own names
+/// (`palette-primary-solid-bg`), each with the intent's value.
 #[derive(Clone, Tokens)]
+#[tokens(tones, also = "intent")]
 pub struct Palette {
     pub red: IntentColors,
     pub orange: IntentColors,
@@ -800,7 +816,7 @@ pub const PALETTE_NAMES: [&str; 12] = [
 ///
 /// A `match` over the fixed combinations avoids `Box::leak`/`format!`
 /// allocation on the install hot path — the same compile-time-dedup
-/// rationale as `intent_colors!`'s `concat!`.
+/// rationale as [`canonicalize_swatch!`]'s `concat!`.
 fn intent_slot_token(intent: &str, slot: &str) -> &'static str {
     macro_rules! arm {
         ($i:literal, $s:literal) => {
@@ -1147,16 +1163,24 @@ impl ThemeTokens for IdeaThemeRef {
     /// nothing reads it and the override would silently no-op. The
     /// derived name is the one every sheet references.
     ///
-    /// Plus the soft fills' hover and press steps ([`soft_state_entries`]),
-    /// computed from this theme's own values, so a theme swap recomputes
-    /// them with everything else, and the theme's own
-    /// [`extension_tokens`](IdeaTheme::extension_tokens), and the tone
-    /// groups' extra members ([`tone_group_entries`]).
+    /// Then what the tone groups have beyond their fields: the soft fills'
+    /// hover and press steps, from this theme's own overlays
+    /// ([`soft_state_entries`]), and the intents under the palette's names
+    /// ([`CANONICAL_TONE_ALIAS_TOKENS`]). And the theme's own
+    /// [`extension_tokens`](IdeaTheme::extension_tokens) and the registered
+    /// tones' ([`registered_tone_entries`](crate::extensible::registered_tone_entries)).
     fn tokens(&self) -> Vec<TokenEntry> {
         let mut entries = IdeaThemeDefaults::from_theme(self).token_entries();
-        entries.extend(soft_state_entries(self));
-        entries.extend(self.extension_tokens());
-        entries.extend(tone_group_entries(self));
+        for step in soft_state_entries(self) {
+            match entries.iter_mut().find(|e| e.name == step.name) {
+                Some(held) => *held = step,
+                None => entries.push(step),
+            }
+        }
+        // Ahead of the aliases, which have always been last.
+        let aliases = entries.iter().position(|e| e.name == CANONICAL_TONE_ALIAS_TOKENS[0]).unwrap_or(entries.len());
+        entries.splice(aliases..aliases, self.extension_tokens());
+        entries.extend(crate::extensible::registered_tone_entries(self));
         entries
     }
 }
@@ -1178,37 +1202,15 @@ macro_rules! palette_alias_names {
 /// The seven intents under the `palette` tone group's names
 /// (`palette-primary-solid-bg` …), intents in [`INTENT_NAMES`] order, six
 /// slots each in [`INTENT_SLOTS`] order. Installed with the same values as
-/// the intent's own tokens ([`tone_group_entries`]); canonical, so
-/// [`canonical_color`] and the name predicates accept them.
-pub const CANONICAL_TONE_ALIAS_TOKENS: [&str; 42] =
-    palette_alias_names!("primary", "secondary", "neutral", "success", "danger", "warning", "info");
-
-/// The tokens that make the two tone groups complete, beyond idea's own
-/// fields: each intent's six colours again under the `palette` group's
-/// names (the same values), and every registered tone's group tokens
-/// ([`registered_tone_entries`](crate::extensible::registered_tone_entries)).
+/// the intent's own tokens (`#[tokens(tones, also = "intent")]` on
+/// [`Palette`]); canonical, so [`canonical_color`] and the name predicates
+/// accept them.
 ///
 /// Categorization components (Tag, Chip, Avatar) draw the intents, the
 /// twelve hues and the app's tones, so a template over the `palette` group
-/// (`palette-{tone}-solid-bg`) must find every one of them there, and one
-/// over `intent` must find an app tone. New names only: no token idea
-/// installed before changes value (`tests/installed_tokens.rs`). The data
-/// form (`design/themes/idea.theme.json`) derives the aliases from the
-/// intents, so a theme that retints an intent moves its alias with it.
-pub(crate) fn tone_group_entries(theme: &dyn IdeaTheme) -> Vec<TokenEntry> {
-    let i = theme.intents();
-    let blocks = [&i.primary, &i.secondary, &i.neutral, &i.success, &i.danger, &i.warning, &i.info];
-    let mut out: Vec<TokenEntry> = CANONICAL_TONE_ALIAS_TOKENS
-        .chunks(INTENT_SLOTS.len())
-        .zip(blocks)
-        .flat_map(|(names, b)| {
-            let values = [&b.solid_bg, &b.solid_text, &b.soft_bg, &b.soft_text, &b.fg, &b.border];
-            names.iter().zip(values).map(|(name, v)| TokenEntry { name, value: TokenValue::Color(v.value().clone()) })
-        })
-        .collect();
-    out.extend(crate::extensible::registered_tone_entries(theme));
-    out
-}
+/// (`palette-{tone}-solid-bg`) must find every one of them there.
+pub const CANONICAL_TONE_ALIAS_TOKENS: [&str; 42] =
+    palette_alias_names!("primary", "secondary", "neutral", "success", "danger", "warning", "info");
 
 // =============================================================================
 // Soft fills under the pointer
@@ -1261,8 +1263,10 @@ pub(crate) fn soft_state_token(
     Some(Tokenized::token(if press { pressed } else { hover }, fallback))
 }
 
-/// Every intent's soft hover and pressed fill for `theme`.
-fn soft_state_entries(theme: &dyn IdeaTheme) -> Vec<TokenEntry> {
+/// Every intent's soft hover and pressed fill for `theme`, from its own
+/// overlays: [`Intents`]' formulas have idea's, which a theme may replace
+/// ([`IdeaTheme::hover_overlay`]).
+pub(crate) fn soft_state_entries(theme: &dyn IdeaTheme) -> Vec<TokenEntry> {
     let i = theme.intents();
     let soft_of = |key: &str| -> &Tokenized<Color> {
         match key {
@@ -1422,51 +1426,17 @@ fn tok(name: &'static str, fallback: &str) -> Tokenized<Color> {
     Tokenized::token(name, Color(fallback.into()))
 }
 
-/// Build an `IntentColors` with token names auto-derived from the
-/// intent name (e.g. `"primary"` → tokens `intent-primary-solid-bg`,
-/// `intent-primary-solid-text`, …) at **compile time** via `concat!`.
-///
-/// Order: `solid_bg, solid_text, soft_bg, soft_text, fg, border`.
-///
-/// A macro rather than a `fn` building names with `format!`: the names
-/// must be `&'static str`, and leaking a fresh allocation per theme
-/// construction (hot-reload, fixture teardown, tests) would accumulate.
-macro_rules! intent_colors {
-    (
-        $name:literal,
-        $solid_bg:expr, $solid_text:expr,
-        $soft_bg:expr, $soft_text:expr,
-        $fg:expr, $border:expr $(,)?
-    ) => {
-        IntentColors {
-            solid_bg: tok(concat!("intent-", $name, "-solid-bg"), $solid_bg),
-            solid_text: tok(concat!("intent-", $name, "-solid-text"), $solid_text),
-            soft_bg: tok(concat!("intent-", $name, "-soft-bg"), $soft_bg),
-            soft_text: tok(concat!("intent-", $name, "-soft-text"), $soft_text),
-            fg: tok(concat!("intent-", $name, "-fg"), $fg),
-            border: tok(concat!("intent-", $name, "-border"), $border),
-        }
-    };
-}
-
-/// [`intent_colors!`] for a palette hue: tokens `palette-<hue>-<slot>`.
-/// Same slot order.
-macro_rules! palette_colors {
-    (
-        $name:literal,
-        $solid_bg:expr, $solid_text:expr,
-        $soft_bg:expr, $soft_text:expr,
-        $fg:expr, $border:expr $(,)?
-    ) => {
-        IntentColors {
-            solid_bg: tok(concat!("palette-", $name, "-solid-bg"), $solid_bg),
-            solid_text: tok(concat!("palette-", $name, "-solid-text"), $solid_text),
-            soft_bg: tok(concat!("palette-", $name, "-soft-bg"), $soft_bg),
-            soft_text: tok(concat!("palette-", $name, "-soft-text"), $soft_text),
-            fg: tok(concat!("palette-", $name, "-fg"), $fg),
-            border: tok(concat!("palette-", $name, "-border"), $border),
-        }
-    };
+/// An intent's or a palette hue's six colours. The field each lands in names
+/// its token, so the values carry no name.
+fn six(solid_bg: &str, solid_text: &str, soft_bg: &str, soft_text: &str, fg: &str, border: &str) -> IntentColors {
+    IntentColors {
+        solid_bg: Color(solid_bg.into()).into(),
+        solid_text: Color(solid_text.into()).into(),
+        soft_bg: Color(soft_bg.into()).into(),
+        soft_text: Color(soft_text.into()).into(),
+        fg: Color(fg.into()).into(),
+        border: Color(border.into()).into(),
+    }
 }
 
 /// The light palette, on the Tailwind hue scales.
@@ -1480,18 +1450,18 @@ macro_rules! palette_colors {
 /// 800 shade; `fg` (text on the page) is 700; `border` is 300.
 fn light_palette() -> Palette {
     Palette {
-        red: palette_colors!("red", "#dc2626", "#ffffff", "#fee2e2", "#991b1b", "#b91c1c", "#fca5a5"),
-        orange: palette_colors!("orange", "#c2410c", "#ffffff", "#ffedd5", "#9a3412", "#c2410c", "#fdba74"),
-        amber: palette_colors!("amber", "#fbbf24", "#451a03", "#fef3c7", "#92400e", "#b45309", "#fcd34d"),
-        yellow: palette_colors!("yellow", "#facc15", "#422006", "#fef9c3", "#854d0e", "#a16207", "#fde047"),
-        lime: palette_colors!("lime", "#a3e635", "#1a2e05", "#ecfccb", "#3f6212", "#4d7c0f", "#bef264"),
-        green: palette_colors!("green", "#15803d", "#ffffff", "#dcfce7", "#166534", "#15803d", "#86efac"),
-        teal: palette_colors!("teal", "#0f766e", "#ffffff", "#ccfbf1", "#115e59", "#0f766e", "#5eead4"),
-        cyan: palette_colors!("cyan", "#0e7490", "#ffffff", "#cffafe", "#155e75", "#0e7490", "#67e8f9"),
-        blue: palette_colors!("blue", "#2563eb", "#ffffff", "#dbeafe", "#1e40af", "#1d4ed8", "#93c5fd"),
-        indigo: palette_colors!("indigo", "#4f46e5", "#ffffff", "#e0e7ff", "#3730a3", "#4338ca", "#a5b4fc"),
-        violet: palette_colors!("violet", "#7c3aed", "#ffffff", "#ede9fe", "#5b21b6", "#6d28d9", "#c4b5fd"),
-        pink: palette_colors!("pink", "#db2777", "#ffffff", "#fce7f3", "#9d174d", "#be185d", "#f9a8d4"),
+        red: six("#dc2626", "#ffffff", "#fee2e2", "#991b1b", "#b91c1c", "#fca5a5"),
+        orange: six("#c2410c", "#ffffff", "#ffedd5", "#9a3412", "#c2410c", "#fdba74"),
+        amber: six("#fbbf24", "#451a03", "#fef3c7", "#92400e", "#b45309", "#fcd34d"),
+        yellow: six("#facc15", "#422006", "#fef9c3", "#854d0e", "#a16207", "#fde047"),
+        lime: six("#a3e635", "#1a2e05", "#ecfccb", "#3f6212", "#4d7c0f", "#bef264"),
+        green: six("#15803d", "#ffffff", "#dcfce7", "#166534", "#15803d", "#86efac"),
+        teal: six("#0f766e", "#ffffff", "#ccfbf1", "#115e59", "#0f766e", "#5eead4"),
+        cyan: six("#0e7490", "#ffffff", "#cffafe", "#155e75", "#0e7490", "#67e8f9"),
+        blue: six("#2563eb", "#ffffff", "#dbeafe", "#1e40af", "#1d4ed8", "#93c5fd"),
+        indigo: six("#4f46e5", "#ffffff", "#e0e7ff", "#3730a3", "#4338ca", "#a5b4fc"),
+        violet: six("#7c3aed", "#ffffff", "#ede9fe", "#5b21b6", "#6d28d9", "#c4b5fd"),
+        pink: six("#db2777", "#ffffff", "#fce7f3", "#9d174d", "#be185d", "#f9a8d4"),
     }
 }
 
@@ -1503,20 +1473,23 @@ fn light_palette() -> Palette {
 /// under AA (pinned by `palette_text_pairs_meet_wcag_aa`).
 fn dark_palette() -> Palette {
     Palette {
-        red: palette_colors!("red", "#dc2626", "#ffffff", "rgba(239, 68, 68, 0.16)", "#fca5a5", "#f87171", "rgba(239, 68, 68, 0.36)"),
-        orange: palette_colors!("orange", "#f97316", "#431407", "rgba(249, 115, 22, 0.16)", "#fdba74", "#fb923c", "rgba(249, 115, 22, 0.36)"),
-        amber: palette_colors!("amber", "#f59e0b", "#451a03", "rgba(245, 158, 11, 0.16)", "#fcd34d", "#fbbf24", "rgba(245, 158, 11, 0.36)"),
-        yellow: palette_colors!("yellow", "#eab308", "#422006", "rgba(234, 179, 8, 0.16)", "#fde047", "#facc15", "rgba(234, 179, 8, 0.36)"),
-        lime: palette_colors!("lime", "#84cc16", "#1a2e05", "rgba(132, 204, 22, 0.16)", "#bef264", "#a3e635", "rgba(132, 204, 22, 0.36)"),
-        green: palette_colors!("green", "#22c55e", "#052e16", "rgba(34, 197, 94, 0.16)", "#86efac", "#4ade80", "rgba(34, 197, 94, 0.36)"),
-        teal: palette_colors!("teal", "#14b8a6", "#042f2e", "rgba(20, 184, 166, 0.16)", "#5eead4", "#2dd4bf", "rgba(20, 184, 166, 0.36)"),
-        cyan: palette_colors!("cyan", "#06b6d4", "#083344", "rgba(6, 182, 212, 0.16)", "#67e8f9", "#22d3ee", "rgba(6, 182, 212, 0.36)"),
-        blue: palette_colors!("blue", "#2563eb", "#ffffff", "rgba(59, 130, 246, 0.16)", "#93c5fd", "#60a5fa", "rgba(59, 130, 246, 0.36)"),
-        indigo: palette_colors!("indigo", "#4f46e5", "#ffffff", "rgba(99, 102, 241, 0.16)", "#a5b4fc", "#818cf8", "rgba(99, 102, 241, 0.36)"),
-        violet: palette_colors!("violet", "#7c3aed", "#ffffff", "rgba(139, 92, 246, 0.16)", "#c4b5fd", "#a78bfa", "rgba(139, 92, 246, 0.36)"),
-        pink: palette_colors!("pink", "#db2777", "#ffffff", "rgba(236, 72, 153, 0.16)", "#f9a8d4", "#f472b6", "rgba(236, 72, 153, 0.36)"),
+        red: six("#dc2626", "#ffffff", "rgba(239, 68, 68, 0.16)", "#fca5a5", "#f87171", "rgba(239, 68, 68, 0.36)"),
+        orange: six("#f97316", "#431407", "rgba(249, 115, 22, 0.16)", "#fdba74", "#fb923c", "rgba(249, 115, 22, 0.36)"),
+        amber: six("#f59e0b", "#451a03", "rgba(245, 158, 11, 0.16)", "#fcd34d", "#fbbf24", "rgba(245, 158, 11, 0.36)"),
+        yellow: six("#eab308", "#422006", "rgba(234, 179, 8, 0.16)", "#fde047", "#facc15", "rgba(234, 179, 8, 0.36)"),
+        lime: six("#84cc16", "#1a2e05", "rgba(132, 204, 22, 0.16)", "#bef264", "#a3e635", "rgba(132, 204, 22, 0.36)"),
+        green: six("#22c55e", "#052e16", "rgba(34, 197, 94, 0.16)", "#86efac", "#4ade80", "rgba(34, 197, 94, 0.36)"),
+        teal: six("#14b8a6", "#042f2e", "rgba(20, 184, 166, 0.16)", "#5eead4", "#2dd4bf", "rgba(20, 184, 166, 0.36)"),
+        cyan: six("#06b6d4", "#083344", "rgba(6, 182, 212, 0.16)", "#67e8f9", "#22d3ee", "rgba(6, 182, 212, 0.36)"),
+        blue: six("#2563eb", "#ffffff", "rgba(59, 130, 246, 0.16)", "#93c5fd", "#60a5fa", "rgba(59, 130, 246, 0.36)"),
+        indigo: six("#4f46e5", "#ffffff", "rgba(99, 102, 241, 0.16)", "#a5b4fc", "#818cf8", "rgba(99, 102, 241, 0.36)"),
+        violet: six("#7c3aed", "#ffffff", "rgba(139, 92, 246, 0.16)", "#c4b5fd", "#a78bfa", "rgba(139, 92, 246, 0.36)"),
+        pink: six("#db2777", "#ffffff", "rgba(236, 72, 153, 0.16)", "#f9a8d4", "#f472b6", "rgba(236, 72, 153, 0.36)"),
     }
 }
+
+/// A glow no component shows.
+const NO_GLOW: &str = "rgba(0, 0, 0, 0)";
 
 /// The built-in themes' effects: no glow (every glow slot fully transparent —
 /// the components still declare the glow, so a theme that sets these colors
@@ -1525,7 +1498,6 @@ fn dark_palette() -> Palette {
 /// accent gradient on the 600 shades, each of which carries white text at
 /// WCAG AA (pinned by `effect_gradient_text_meets_wcag_aa`).
 fn default_effects() -> Effects {
-    const NO_GLOW: &str = "rgba(0, 0, 0, 0)";
     Effects {
         shadow: tok("effect-shadow", "rgba(23, 23, 23, 0.10)"),
         glow_primary: tok("effect-glow-primary", NO_GLOW),
@@ -1542,6 +1514,12 @@ fn default_effects() -> Effects {
     }
 }
 
+/// idea's light theme, and every token's fallback.
+///
+/// This and [`dark_theme`] are the modes of the theme `idea`
+/// (`idea_theme::idea` in a design): data the design tools read from this
+/// source (`docs/styling.md`).
+#[theme(name = "idea", mode = "light", scheme = "light")]
 pub fn light_theme() -> IdeaThemeDefaults {
     IdeaThemeDefaults {
         colors: Colors {
@@ -1590,16 +1568,14 @@ pub fn light_theme() -> IdeaThemeDefaults {
         },
         intents: Intents {
             // primary: indigo
-            primary: intent_colors!(
-                "primary",
+            primary: six(
                 "#4f46e5", "#ffffff",
                 "#eef2ff", "#3730a3",
                 "#4f46e5", "#c7d2fe",
             ),
             // secondary: gray. Its soft fill is a translucent gray, like
             // neutral's below, one step stronger.
-            secondary: intent_colors!(
-                "secondary",
+            secondary: six(
                 "#525250", "#ffffff",
                 "rgba(82, 82, 80, 0.14)", "#404040",
                 "#525250", "#d4d4d2",
@@ -1611,33 +1587,28 @@ pub fn light_theme() -> IdeaThemeDefaults {
             // a theme that recolours either. An opaque wash a shade off
             // `surface` vanishes on `surface` and reads lighter than the
             // `background` ground.
-            neutral: intent_colors!(
-                "neutral",
+            neutral: six(
                 "#404040", "#ffffff",
                 "rgba(82, 82, 80, 0.12)", "#404040",
                 "#525250", "#e5e5e3",
             ),
-            success: intent_colors!(
-                "success",
+            success: six(
                 "#15803d", "#ffffff",
                 "#f0fdf4", "#15803d",
                 "#16a34a", "#bbf7d0",
             ),
-            danger: intent_colors!(
-                "danger",
+            danger: six(
                 "#dc2626", "#ffffff",
                 "#fef2f2", "#b91c1c",
                 "#dc2626", "#fecaca",
             ),
-            warning: intent_colors!(
-                "warning",
+            warning: six(
                 "#b45309", "#ffffff",
                 "#fffbeb", "#92400e",
                 "#b45309", "#fde68a",
             ),
             // info: cyan — visually distinct from primary's indigo.
-            info: intent_colors!(
-                "info",
+            info: six(
                 "#0e7490", "#ffffff",
                 "#ecfeff", "#155e75",
                 "#0891b2", "#a5f3fc",
@@ -1652,6 +1623,8 @@ pub fn light_theme() -> IdeaThemeDefaults {
     }
 }
 
+/// idea's dark theme. See [`light_theme`].
+#[theme(name = "idea", mode = "dark", scheme = "dark")]
 pub fn dark_theme() -> IdeaThemeDefaults {
     IdeaThemeDefaults {
         colors: Colors {
@@ -1692,44 +1665,37 @@ pub fn dark_theme() -> IdeaThemeDefaults {
             table_row_danger_hover: tok("color-table-row-danger-hover", "#4b2221"),
         },
         intents: Intents {
-            primary: intent_colors!(
-                "primary",
+            primary: six(
                 "#6366f1", "#ffffff",
                 "rgba(99, 102, 241, 0.16)", "#c7d2fe",
                 "#a5b4fc", "rgba(99, 102, 241, 0.42)",
             ),
-            secondary: intent_colors!(
-                "secondary",
+            secondary: six(
                 "#737370", "#ffffff",
                 "rgba(163, 163, 160, 0.14)", "#d4d4d2",
                 "#d4d4d2", "rgba(163, 163, 160, 0.32)",
             ),
-            neutral: intent_colors!(
-                "neutral",
+            neutral: six(
                 "#525250", "#ffffff",
                 "rgba(163, 163, 160, 0.12)", "#d4d4d2",
                 "#d4d4d2", "rgba(163, 163, 160, 0.26)",
             ),
-            success: intent_colors!(
-                "success",
+            success: six(
                 "#22c55e", "#04210f",
                 "rgba(34, 197, 94, 0.15)", "#86efac",
                 "#4ade80", "rgba(34, 197, 94, 0.36)",
             ),
-            danger: intent_colors!(
-                "danger",
+            danger: six(
                 "#ef4444", "#ffffff",
                 "rgba(239, 68, 68, 0.15)", "#fca5a5",
                 "#f87171", "rgba(239, 68, 68, 0.36)",
             ),
-            warning: intent_colors!(
-                "warning",
+            warning: six(
                 "#f59e0b", "#231400",
                 "rgba(245, 158, 11, 0.15)", "#fcd34d",
                 "#fbbf24", "rgba(245, 158, 11, 0.36)",
             ),
-            info: intent_colors!(
-                "info",
+            info: six(
                 "#06b6d4", "#04212a",
                 "rgba(6, 182, 212, 0.15)", "#67e8f9",
                 "#22d3ee", "rgba(6, 182, 212, 0.36)",
@@ -2317,20 +2283,17 @@ mod tests {
         }
     }
 
-    /// Regression test for the `intent_colors` `Box::leak` audit finding.
-    /// Token names produced by `light_theme()` / `dark_theme()` must be
-    /// compile-time `&'static str`s — repeated calls hand back the same
-    /// pointer, not a freshly leaked allocation each time.
-    ///
-    /// 42 leaked strings per theme call × N theme constructions adds up
-    /// over hot-reload / fixture-driven runs; with `concat!` the names
-    /// are deduplicated by the compiler.
+    /// Regression test for a `Box::leak` audit finding. The intents' token
+    /// names are compile-time `&'static str`s: repeated reads hand back the
+    /// same pointer, not a freshly leaked allocation each time. 42 leaked
+    /// strings per theme × N theme constructions adds up over hot-reload /
+    /// fixture-driven runs.
     #[test]
     fn intent_token_names_are_compile_time_constants() {
-        let a = light_theme();
-        let b = light_theme();
-        let a_name = a.intents.primary.solid_bg.name().expect("token");
-        let b_name = b.intents.primary.solid_bg.name().expect("token");
+        let a = IdeaThemeRef::new(light_theme());
+        let b = IdeaThemeRef::new(light_theme());
+        let a_name = a.intents().primary.solid_bg.name().expect("token");
+        let b_name = b.intents().primary.solid_bg.name().expect("token");
         assert_eq!(a_name, "intent-primary-solid-bg");
         assert_eq!(
             a_name.as_ptr(),
@@ -2341,8 +2304,8 @@ mod tests {
 
         // Dark theme uses the same intent names — must share pointers
         // with light theme.
-        let d = dark_theme();
-        let d_name = d.intents.primary.solid_bg.name().expect("token");
+        let d = IdeaThemeRef::new(dark_theme());
+        let d_name = d.intents().primary.solid_bg.name().expect("token");
         assert_eq!(
             a_name.as_ptr(),
             d_name.as_ptr(),
@@ -2464,11 +2427,6 @@ mod tests {
             (&plain.colors.text, &r.colors().text, "color-text"),
             (&plain.colors.background, &r.colors().background, "color-background"),
             (&plain.colors.overlay, &r.colors().overlay, "color-overlay"),
-            (
-                &plain.intents.danger.soft_bg,
-                &r.intents().danger.soft_bg,
-                "intent-danger-soft-bg",
-            ),
         ] {
             assert_eq!(a.name(), b.name(), "{label}: token name must be unchanged");
             assert_eq!(a.value().0, b.value().0, "{label}: value must be unchanged");

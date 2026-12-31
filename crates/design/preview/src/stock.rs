@@ -9,7 +9,8 @@ use std::path::Path;
 use design_model::vocab::{SourceCatalog, SourceComponent, KIT_CRATES};
 
 /// The kit's components, and those of other crates its definitions place.
-/// Only a kit crate can be placed from. Each file is written from its
+/// Only a kit crate can be placed from. With them come the themes of every
+/// crate read, which a design may start in or extend. Each file is written from its
 /// package's folder: where this was built says nothing to who reads it.
 ///
 /// Panics when something of the kit doesn't read: the release would ship
@@ -29,17 +30,20 @@ pub fn kit() -> SourceCatalog {
         }
     }
     let components: Vec<SourceComponent> = all.components.iter().filter(|c| kept.contains(c.path.as_str())).cloned().collect();
-    let mut crates: Vec<_> = all.crates.iter().filter(|k| components.iter().any(|c| c.krate == k.name)).cloned().collect();
+    let mut crates: Vec<_> = all.crates.iter().filter(|k| components.iter().any(|c| c.krate == k.name) || all.themes.iter().any(|t| t.krate == k.name)).cloned().collect();
     for krate in &mut crates {
         krate.direct = KIT_CRATES.contains(&krate.name.as_str());
     }
     let functions = all.functions.iter().filter(|f| crates.iter().any(|k| f.path.split("::").next() == Some(&k.name))).cloned().collect();
-    let mut out = SourceCatalog { crates, components, functions };
-    for c in &mut out.components {
-        let package = out.crates.iter().find(|k| k.name == c.krate).map_or("", |k| k.package.as_str());
-        if let Some(at) = c.file.rfind("/src/") {
-            c.file = format!("{package}{}", &c.file[at..]);
+    let mut out = SourceCatalog { crates, components, functions, themes: all.themes.clone() };
+    let crates = &out.crates;
+    let in_package = |krate: &str, file: &mut String| {
+        let package = crates.iter().find(|k| k.name == krate).map_or("", |k| k.package.as_str());
+        if let Some(at) = file.rfind("/src/") {
+            *file = format!("{package}{}", &file[at..]);
         }
-    }
+    };
+    out.components.iter_mut().for_each(|c| in_package(&c.krate, &mut c.file));
+    out.themes.iter_mut().for_each(|t| in_package(&t.krate, &mut t.file));
     out
 }

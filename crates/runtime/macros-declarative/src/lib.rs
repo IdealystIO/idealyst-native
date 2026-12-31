@@ -60,9 +60,11 @@ pub use design_manifest;
 
 pub mod action;
 pub mod body;
+pub mod formula;
 pub mod not_data;
 pub mod props;
 pub mod sheet;
+pub mod theme;
 pub mod value;
 
 #[cfg(test)]

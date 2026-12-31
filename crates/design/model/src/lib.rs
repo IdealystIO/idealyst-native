@@ -12,7 +12,7 @@
 //! holds the findings every check reports, and [`stock`] the limits and the
 //! kit release the preview and the server share.
 //!
-//! Data only (serde): the crate builds for wasm32.
+//! Data and its checks, with no rendering: the crate builds for wasm32.
 
 pub mod app;
 pub mod check;

@@ -28,7 +28,9 @@ extension's completions, and AI-assisted authoring. Design:
   its token vocabulary), a `DeclarativeFnEntry` per `#[declarative_fn]`
   (`"declarative_fns"`: a function handlers may call, its doc, dotted
   action name and argument types) and a `DeclarativeCallsEntry` per
-  component whose handlers call functions (`"declarative_calls"`);
+  component whose handlers call functions (`"declarative_calls"`), and a
+  `ThemeEntry` per `#[theme]` fn (`"themes"`: its theme, mode and values as
+  written, which `design-source` resolves);
   `ResolvedCatalog::declarative_verdict` and
   `declarative_definition` resolve choice and record types and called
   functions' paths, mark native

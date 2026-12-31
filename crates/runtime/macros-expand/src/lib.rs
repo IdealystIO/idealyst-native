@@ -131,6 +131,7 @@ mod robot_fn;
 mod declarative_fn;
 mod key_derive;
 mod stylesheet;
+mod theme;
 mod tokens_derive;
 mod ui;
 mod ui_overlay;
@@ -528,6 +529,43 @@ pub fn declarative_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
         Ok(out) => finish(out),
         Err(e) => e.to_compile_error(),
     }
+}
+
+/// `#[theme]`. See `theme`.
+pub fn theme(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let func = parse_or_return!(item => ItemFn);
+    match theme::expand(attr, func) {
+        Ok(out) => finish(out),
+        Err(e) => e.to_compile_error(),
+    }
+}
+
+/// What a `#[theme]` fn registers, as data: for a tool that reads it from
+/// source, where [`theme`]'s expansion puts it inside the fn. A value the
+/// macro refuses is in it as such, and any other error is returned.
+pub fn theme_data(attr: TokenStream, item: &ItemFn) -> syn::Result<serde_json::Value> {
+    let args = runtime_macros_declarative::theme::ThemeArgs::parse(attr)?;
+    Ok(runtime_macros_declarative::theme::lower_theme(&args, item)?.json)
+}
+
+/// `derived!`: a colour computed from a theme's others, when it installs.
+pub fn derived(input: TokenStream) -> TokenStream {
+    match runtime_macros_declarative::formula::Formula::from_tokens(input) {
+        Ok(f) => {
+            let f = f.to_rust();
+            finish(quote!(::runtime_vocabulary::tokens::Derived::Formula(#f)))
+        }
+        Err(e) => {
+            let message = format!("`derived!`: {e}");
+            quote!(::core::compile_error!(#message))
+        }
+    }
+}
+
+/// A `#[derive(Tokens)]` struct as data, for a tool that reads a theme from
+/// source; `Err` for one the derive refuses. See `tokens_derive::shape`.
+pub fn token_set_shape(item: TokenStream) -> syn::Result<serde_json::Value> {
+    tokens_derive::shape(&syn::parse2(item)?)
 }
 
 /// `#[props]`. See [`props_attr`].

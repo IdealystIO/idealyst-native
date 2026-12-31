@@ -118,7 +118,7 @@ impl std::error::Error for ScanError {}
 
 /// The attribute macros the scan expands, by the last segment of the
 /// path they are written with (`#[component]`, `#[runtime_core::props]`).
-const ATTR_MACROS: &[&str] = &["component", "lazy_component", "props", "idealyst_tool", "declarative_fn"];
+const ATTR_MACROS: &[&str] = &["component", "lazy_component", "props", "idealyst_tool", "declarative_fn", "theme"];
 
 /// Every catalog entry type. A macro body naming one registers catalog
 /// entries by hand (`register_style_token!`, a recipe table), so it is
@@ -149,6 +149,7 @@ pub(crate) const CATALOG_TYPES: &[&str] = &[
     "DeclarativeSheetEntry",
     "DeclarativeFnEntry",
     "DeclarativeCallsEntry",
+    "ThemeEntry",
     "StylePropertySetEntry",
     "GuideEntry",
     "SdkEntry",
@@ -726,6 +727,11 @@ struct Lenient {
     problems: Vec<ScanError>,
     /// Items the scan can't reproduce, which the source has a right to.
     skipped: Vec<ScanError>,
+    /// What themes are written with ([`read::ThemeItem`]).
+    themes: Vec<read::ThemeItem>,
+    /// Whether the file holds a theme or a token set, so that its private
+    /// fns may be a theme's.
+    themed: bool,
     /// Whether an item macro was looked up in the table: the entries then
     /// depend on macros defined elsewhere.
     used_table: bool,
@@ -755,6 +761,11 @@ impl Ctx {
         Ctx { line: Some(self.line.unwrap_or(line)), depth: self.depth + 1, ..self.clone() }
     }
 
+    /// The line of `span`, or of the macro invocation being expanded.
+    fn at(&self, span: proc_macro2::Span) -> usize {
+        self.line.map_or(span.start().line, |l| l as usize)
+    }
+
     fn err(&self, line: usize, message: impl Into<String>) -> ScanError {
         ScanError { file: self.file.clone(), line: self.line.map_or(line, |l| l as usize), message: message.into() }
     }
@@ -766,6 +777,8 @@ enum Action {
     Module(String, TokenStream),
     Call(syn::Path, TokenStream, u32),
     Decorated,
+    Impl,
+    Const,
 }
 
 impl Scanner<'_> {
@@ -800,7 +813,9 @@ impl Scanner<'_> {
             Kind::Mod { name, body: Some(g) } => Action::Module(name, g.stream()),
             Kind::MacroCall { path, args, line } => Action::Call(path, args.stream(), line),
             Kind::Decorable => Action::Decorated,
-            Kind::Mod { body: None, .. } | Kind::MacroRules { .. } | Kind::Other => Action::Skip,
+            Kind::Impl => Action::Impl,
+            Kind::Const if self.lenient.is_some() => Action::Const,
+            Kind::Const | Kind::Mod { body: None, .. } | Kind::MacroRules { .. } | Kind::Other => Action::Skip,
         };
         match action {
             Action::Skip => Ok(()),
@@ -810,6 +825,13 @@ impl Scanner<'_> {
             }
             Action::Call(path, tokens, line) => self.item_macro(&path, tokens, line, ctx),
             Action::Decorated => self.decorated(item, ctx),
+            Action::Impl => self.themes_of_impl(item, ctx),
+            Action::Const => {
+                if let Some(l) = &mut self.lenient {
+                    l.themes.extend(read::ThemeItem::of_const(&item, ctx));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -828,6 +850,12 @@ impl Scanner<'_> {
             if self.lenient.is_some() && NOT_READ.contains(&name.as_str()) {
                 return Ok(());
             }
+            if name == "theme" {
+                return match syn::parse2::<syn::ItemFn>(item.tokens()) {
+                    Ok(func) => self.theme(args, &func, line, None, ctx),
+                    Err(e) => Err(ctx.err(line as usize, format!("`#[theme]` goes on a fn: {e}"))),
+                };
+            }
             let input = item.tokens();
             let out = match name.as_str() {
                 "component" => runtime_macros_expand::component(args, input),
@@ -845,6 +873,9 @@ impl Scanner<'_> {
                 }
             }
             return self.expansion(out, &ctx.inside(line));
+        }
+        if let Some(l) = &mut self.lenient {
+            l.themes.extend(read::ThemeItem::of_item(&item, l.themed, ctx));
         }
         // A type may derive both; each derive sees the item as written.
         let schema = derives(&item.attrs, "IdealystSchema");
@@ -871,6 +902,70 @@ impl Scanner<'_> {
                  names come from const evaluation over nested token sets and whose defaults come \
                  from calling the theme's default fn — neither is readable from source",
             ));
+        }
+        Ok(())
+    }
+
+    /// The `#[theme]` fns of an `impl`, and in a lenient scan its other fns,
+    /// which a token set's `computed` may name.
+    fn themes_of_impl(&mut self, item: TokItem, ctx: &Ctx) -> Result<(), ScanError> {
+        let named = matches!(item.rest.last(), Some(TokenTree::Group(g)) if read::holds_theme(&g.stream()));
+        if !named && !self.lenient.as_ref().is_some_and(|l| l.themed) {
+            return Ok(());
+        }
+        let Ok(block) = syn::parse2::<syn::ItemImpl>(item.tokens()) else { return Ok(()) };
+        let of = runtime_macros_declarative::theme::type_path(&block.self_ty);
+        for f in block.items {
+            let syn::ImplItem::Fn(mut f) = f else { continue };
+            let cfg = &self.crates[ctx.krate].cfg;
+            cfg.expand_cfg_attr(&mut f.attrs);
+            if !cfg.enabled(&f.attrs) {
+                continue;
+            }
+            let theme = f.attrs.iter().position(|a| last_ident(a.path()).is_some_and(|n| n == "theme")).map(|at| f.attrs.remove(at));
+            let func = syn::ItemFn { attrs: f.attrs, vis: f.vis, sig: f.sig, block: Box::new(f.block) };
+            match (theme, &mut self.lenient) {
+                (Some(attr), _) => {
+                    let args = match &attr.meta {
+                        syn::Meta::List(l) => l.tokens.clone(),
+                        _ => TokenStream::new(),
+                    };
+                    self.theme(args, &func, attr.pound_token.span.start().line as u32, of.as_deref(), ctx)?;
+                }
+                (None, Some(l)) if block.trait_.is_none() => l.themes.extend(read::ThemeItem::of_fn(&func, of.as_deref(), ctx)),
+                (None, _) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// A `#[theme]` fn, of the type `of` when it is an associated one.
+    fn theme(&mut self, args: TokenStream, func: &syn::ItemFn, line: u32, of: Option<&str>, ctx: &Ctx) -> Result<(), ScanError> {
+        let json = match runtime_macros_expand::theme_data(args, func) {
+            Ok(json) => json,
+            Err(e) => {
+                // An error about the attribute as a whole has no place in the
+                // source, which reads as line 1: it is on the attribute.
+                let at = e.span().start().line.max(line as usize);
+                let error = ctx.err(at, e.to_string());
+                return match &mut self.lenient {
+                    Some(l) => {
+                        l.problems.push(error);
+                        Ok(())
+                    }
+                    None => Err(error),
+                };
+            }
+        };
+        match &mut self.lenient {
+            Some(l) => l.themes.push(read::ThemeItem::new(read::ThemeItemKind::Theme, func, of, json, ctx)),
+            None => self.parts.themes.push(entries::leak(mcp_catalog::ThemeEntry {
+                module_path: entries::leak_str(ctx.module_path.clone()),
+                name: entries::leak_str(func.sig.ident.to_string()),
+                file: entries::leak_str(ctx.file.to_string_lossy().into_owned()),
+                line: ctx.line.unwrap_or(line),
+                json: entries::leak_str(runtime_macros_declarative::theme::without_lines(json).to_string()),
+            })),
         }
         Ok(())
     }
@@ -939,6 +1034,8 @@ fn derives_token_theme(attrs: &[Attribute]) -> bool {
                 // Consume a `= value` so the parser moves on to the next item.
                 if meta.input.peek(syn::Token![=]) {
                     let _: syn::Expr = meta.value()?.parse()?;
+                } else if meta.input.peek(syn::token::Paren) {
+                    let _: proc_macro2::Group = meta.input.parse()?;
                 }
                 Ok(())
             });

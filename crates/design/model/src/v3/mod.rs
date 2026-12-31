@@ -13,13 +13,16 @@
 //!   other, which generated Rust declares once.
 //! - [`theme`]: the token set and themes (§4): modes, `extends`, tone
 //!   groups and `derive`. [`theme::resolve`] checks a theme and gives the
-//!   [`ResolvedTheme`] the definition check reads tokens from.
+//!   [`ResolvedTheme`] the definition check reads tokens from. A theme
+//!   written in Rust (§9.7) takes the same form, read by design-source and
+//!   named by its path (`app::acme`).
 //! - [`library`]: the tokens a library's own definitions read, and the
 //!   values they draw with where the design's theme has none.
 //! - [`app`]: the format-3 app file: routes, navigator, the token set and
 //!   the themes the app names, its check and edit ops.
 //! - [`derive`]: the closed formula language (`mix`, `alpha`, `lighten`,
-//!   `darken`, `over`) and its sRGB byte arithmetic, defined once here.
+//!   `darken`, `over`), computed by `runtime_shared::srgb8` as an app's own
+//!   `derived!` colours are.
 
 pub mod app;
 pub mod check;
@@ -34,7 +37,7 @@ pub mod theme;
 pub mod theme_only;
 pub mod value;
 
-pub use app::{apply_app, App, AppFiles, AppOp, Route};
+pub use app::{apply_app, is_rust_theme, App, AppFiles, AppOp, Route};
 pub use check::{check, could_mean, used_actions, Scope, ToneGroup, NEEDS_SIGNALS};
 pub use def::{
     Arm, Axis, Compound, DefKind, Definition, Literal, Node, NodeKind, PropDecl, PropType, Restyle, Rules, Sheet,

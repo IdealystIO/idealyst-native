@@ -1,0 +1,186 @@
+error[E0080]: evaluation panicked: `color.chosen`: a theme's value isn't chosen in code; give a value that depends on the mode in each mode's fn
+  --> tests/theme_ui/values.rs:47:21
+   |
+47 |             chosen: if RAMP.len() == 1 { "#111111" } else { "#222222" }.into(),
+   |                     ^^ evaluation of `acme::{constant#1}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `color.matched`: a theme's value isn't chosen in code; give a value that depends on the mode in each mode's fn
+  --> tests/theme_ui/values.rs:48:22
+   |
+48 |             matched: match RAMP.len() { _ => "#111111" }.into(),
+   |                      ^^^^^ evaluation of `acme::{constant#3}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `color.formatted`: a macro's value isn't known here (`format!`); write a private fn in this file
+  --> tests/theme_ui/values.rs:49:24
+   |
+49 |             formatted: format!("#{}", 111111).into(),
+   |                        ^^^^^^ evaluation of `acme::{constant#5}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `color.built`: `.to_uppercase(…)` is code: a theme's value is data
+  --> tests/theme_ui/values.rs:50:30
+   |
+50 |             built: "#111111".to_uppercase().into(),
+   |                              ^^^^^^^^^^^^ evaluation of `acme::{constant#7}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `color.indexed`: a theme's value is data, not code
+  --> tests/theme_ui/values.rs:51:22
+   |
+51 |             indexed: RAMP[0].into(),
+   |                      ^^^^ evaluation of `acme::{constant#9}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `color.closed`: a theme calls only fns by name
+  --> tests/theme_ui/values.rs:52:21
+   |
+52 |             closed: (|| "#111111")().into(),
+   |                     ^^^^^^^^^^^^^^ evaluation of `acme::{constant#11}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `space.sum`: a theme's value isn't computed here; write the result, or `derived!(…)` for a colour made from others
+  --> tests/theme_ui/values.rs:55:19
+   |
+55 |             sum: (4.0 * 3.0).into(),
+   |                   ^^^ evaluation of `acme::{constant#13}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `space.cast`: a theme's value isn't computed here; write the result, or `derived!(…)` for a colour made from others
+  --> tests/theme_ui/values.rs:56:20
+   |
+56 |             cast: (4 as f32).into(),
+   |                    ^ evaluation of `acme::{constant#15}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `space.vw`: a length token is `Length::Px`, `Length::Percent` or `Length::Full`, not `Length::Vw`
+  --> tests/theme_ui/values.rs:57:17
+   |
+57 |             vw: Length::Vw(10.0),
+   |                 ^^^^^^ evaluation of `acme::{constant#17}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `chosen`: a theme's value is data, not code
+  --> tests/theme_ui/values.rs:59:17
+   |
+59 |         chosen: { let mut c = "#111111"; c = "#222222"; c }.into(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `acme::{constant#19}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation
+
+error[E0080]: evaluation panicked: `intent`: a tone's key is a literal (`.tone("primary", …)`): it is part of the tokens' names
+  --> tests/theme_ui/values.rs:61:19
+   |
+61 |             .tone(&"primary".to_lowercase(), Tone { bg: "#336699".into() }),
+   |                   ^ evaluation of `acme::{constant#21}` failed inside this call
+   |
+note: inside `runtime_vocabulary::tokens::__theme_value`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/tokens.rs
+   |
+   |     panic!("{}", message)
+   |     --------------------- in this macro invocation

@@ -59,12 +59,15 @@ pub use runtime_vocabulary::caps::{AllCaps, HostOutput};
 
 // The proc-macro set.
 pub use runtime_macros::{
-    axis_values, component, component_styles, declarative_fn, doc_scope, handler, host_fn, idealyst_tool, implements, jsx, lazy_component, plugin_point, prop_control, props, PropControl, recipe, robot_fn, stylesheet, ui,
+    axis_values, component, component_styles, declarative_fn, derived, doc_scope, handler, host_fn, idealyst_tool, implements, jsx, lazy_component, plugin_point, prop_control, props, PropControl, recipe, robot_fn, stylesheet, theme, ui,
     Remote,
     IdealystSchema,
     Key,
     Tokens,
 };
+
+/// A colour field that may hold a `derived!` formula.
+pub use runtime_vocabulary::tokens::Derived;
 
 /// Not an API: idea-theme's `tone!` registers keyed values through it.
 #[doc(hidden)]

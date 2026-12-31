@@ -28,10 +28,10 @@ pub(crate) fn install_idea(theme: crate::theme::IdeaThemeRef) {
     let tokens = runtime_core::Tokens::token_entries(&data);
     let theme_ext = crate::theme::IdeaTheme::extension_tokens(&theme);
     crate::extensible::register_theme_tones(&theme);
-    // The tone groups' extra members (the intents' palette aliases,
-    // registered tones), valued for this theme. Installed beside the
-    // derived set, which keeps owning its own names.
-    let groups = crate::theme::tone_group_entries(&theme);
+    // What this theme says of the tone groups that its data can't: the soft
+    // steps from its own overlays, and the registered tones.
+    let mut groups = crate::theme::soft_state_entries(&theme);
+    groups.extend(crate::extensible::registered_tone_entries(&theme));
     runtime_core::stash_active_theme(Rc::new(theme));
     <crate::theme::IdeaThemeDefaults as runtime_core::Tokens>::install(data);
     install_extension_tokens(&theme_ext, false);
@@ -46,10 +46,10 @@ pub(crate) fn set_idea(theme: crate::theme::IdeaThemeRef) {
     let tokens = runtime_core::Tokens::token_entries(&data);
     let theme_ext = crate::theme::IdeaTheme::extension_tokens(&theme);
     crate::extensible::register_theme_tones(&theme);
-    // The tone groups' extra members (the intents' palette aliases,
-    // registered tones), valued for this theme. Installed beside the
-    // derived set, which keeps owning its own names.
-    let groups = crate::theme::tone_group_entries(&theme);
+    // What this theme says of the tone groups that its data can't: the soft
+    // steps from its own overlays, and the registered tones.
+    let mut groups = crate::theme::soft_state_entries(&theme);
+    groups.extend(crate::extensible::registered_tone_entries(&theme));
     runtime_core::stash_active_theme(Rc::new(theme));
     <crate::theme::IdeaThemeDefaults as runtime_core::Tokens>::set(data);
     install_extension_tokens(&theme_ext, true);

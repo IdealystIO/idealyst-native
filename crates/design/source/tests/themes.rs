@@ -1,30 +1,19 @@
-//! T-11 of docs/specs/3868-design-primitives.md: idea-theme as data equals
-//! Rust.
-//!
-//! - The files in `design/` are what [`design_data`] writes from the Rust
-//!   themes (regenerate with `IDEA_THEME_BLESS_DATA=1`).
-//! - Resolved through the design model (`extends`, modes, tone groups,
-//!   `derive`), every token and tone token of the light and dark modes
-//!   equals, byte for byte, the value idea-theme's Rust installs for the
-//!   stock light and dark themes, and the two sides name the same tokens.
-//!   That covers the 28 soft-fill hover and pressed steps, which the data
-//!   derives with `over` (D-21).
-//! - An app tone registered with `register_tone` installs its colours
-//!   under both groups' names, and a data theme extending `idea` with the
-//!   same tone resolves those names to the same colours: a component's
-//!   tone template (`intent-{tone}-solid-bg`) reads one value whichever
-//!   side installed it.
+//! T-30 points 1 and 2 (docs/specs/3868-design-primitives.md §12): idea's
+//! themes, read from their source, equal what an app installs, token by
+//! token and byte for byte.
 
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use design_manifest::Manifest;
-use design_model::check::Severity;
-use design_model::v3::theme::{resolve, Library, ResolvedTheme, Theme, TokenSet};
-use idea_theme::design_data::{self, THEME_PATH, TOKEN_SET_PATH};
+use design_model::v3::{resolve, Library, ResolvedTheme, Theme, TokenSet};
+use design_model::vocab::{SourceCatalog, SourceTheme};
+use design_source::Reader;
 use idea_theme::extensible::{register_tone, ToneRef};
-use idea_theme::{color_token, dark_theme, install_idea_theme, light_theme, tone, IdeaThemeRef, ThemeTokens, TokenValue};
+use idea_theme::{color_token, dark_theme, install_idea_theme, light_theme, tone, IdeaThemeRef, ThemeTokens, TokenEntry, TokenValue};
 use runtime_core::color::{parse, Rgba};
-use runtime_core::Length;
+use runtime_core::{Length, Tokens};
 use serde_json::{json, Value as Json};
 
 fn manifest() -> &'static Manifest {
@@ -32,42 +21,30 @@ fn manifest() -> &'static Manifest {
     M.get_or_init(design_manifest::generate)
 }
 
-fn path(rel: &str) -> String {
-    format!("{}/{rel}", env!("CARGO_MANIFEST_DIR"))
+/// The stock preview's crate depends on the kit, under its own names.
+fn kit() -> &'static SourceCatalog {
+    static KIT: OnceLock<SourceCatalog> = OnceLock::new();
+    KIT.get_or_init(|| {
+        let s = Reader::new(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../preview").canonicalize().unwrap(), manifest().clone()).read();
+        assert_eq!(s.problems, Vec::new());
+        s.catalog.clone()
+    })
 }
 
-/// The checked-in files, after checking they are the export's output.
-/// Once per test binary, so the tests (run in parallel) don't race on the
-/// regenerate path.
-fn files() -> (TokenSet, Theme) {
-    static FILES: OnceLock<(TokenSet, Theme)> = OnceLock::new();
-    FILES.get_or_init(load_files).clone()
+fn theme<'a>(catalog: &'a SourceCatalog, path: &str) -> &'a SourceTheme {
+    catalog.theme(path).unwrap_or_else(|| panic!("no {path} in {:?}", catalog.themes.iter().map(SourceTheme::path).collect::<Vec<_>>()))
 }
 
-fn load_files() -> (TokenSet, Theme) {
-    let pairs = [(TOKEN_SET_PATH, design_data::token_set_json()), (THEME_PATH, design_data::theme_json())];
-    for (rel, want) in &pairs {
-        if std::env::var_os("IDEA_THEME_BLESS_DATA").is_some() {
-            let p = path(rel);
-            std::fs::create_dir_all(std::path::Path::new(&p).parent().unwrap()).unwrap();
-            std::fs::write(&p, want).unwrap();
-        }
-        let got = std::fs::read_to_string(path(rel)).unwrap_or_default();
-        assert!(got == *want, "{rel} is not what design_data writes; regenerate with IDEA_THEME_BLESS_DATA=1");
-    }
-    (TokenSet::load(&pairs[0].1).expect("token set loads"), Theme::load(&pairs[1].1).expect("theme loads"))
-}
-
-fn resolved(extra: Option<Theme>, name: &str) -> ResolvedTheme {
-    let (set, theme) = files();
+fn resolved(themes: &[SourceTheme], extra: Option<(Theme, TokenSet)>, name: &str) -> ResolvedTheme {
     let mut lib = Library::new();
-    lib.add(theme, set.clone());
-    if let Some(t) = extra {
-        lib.add(t, set);
+    for t in themes {
+        lib.add(t.theme.clone(), t.tokens.clone());
     }
-    let (r, diags) = resolve(name, &lib, manifest());
-    let errors: Vec<_> = diags.iter().filter(|d| matches!(d.severity, Severity::Error)).collect();
-    assert!(errors.is_empty(), "{name}: {errors:#?}");
+    if let Some((theme, tokens)) = extra {
+        lib.add(theme, tokens);
+    }
+    let (r, found) = resolve(name, &lib, manifest());
+    assert!(!design_model::has_errors(&found), "{name}: {found:#?}");
     r.expect("resolves")
 }
 
@@ -89,58 +66,62 @@ fn rust_meaning(v: &TokenValue) -> Meaning {
 }
 
 fn data_meaning(v: &Json) -> Meaning {
-    if let Some(c) = v.get("color").and_then(Json::as_str) {
+    if let Some(c) = v["color"].as_str() {
         return Meaning::Color(parse(c).unwrap_or_else(|e| panic!("`{c}`: {e:?}")));
     }
-    if let Some(px) = v.get("px").and_then(Json::as_f64) {
+    if let Some(px) = v["px"].as_f64() {
         return Meaning::Length(Length::Px(px as f32));
     }
-    if v.get("full") == Some(&json!(true)) {
+    if v["full"] == json!(true) {
         return Meaning::Length(Length::Full);
     }
-    if let Some(n) = v.get("number").and_then(Json::as_f64) {
+    if let Some(n) = v["number"].as_f64() {
         return Meaning::Number(n as f32);
     }
     panic!("unexpected value {v}");
 }
 
-fn compare(mode: &str, rust: Vec<idea_theme::TokenEntry>, data: &ResolvedTheme) {
+/// Every token `rust` installs has its value in `data`'s mode, and the two
+/// name the same ones.
+fn compare(mode: &str, rust: &[TokenEntry], data: &ResolvedTheme) {
     let values = &data.mode(mode).unwrap_or_else(|| panic!("no mode `{mode}`")).values;
     let mut failures = Vec::new();
-    for e in &rust {
+    for e in rust {
         match values.get(e.name) {
-            None => failures.push(format!("{}: Rust installs it, the data has none", e.name)),
+            None => failures.push(format!("{}: Rust installs it, its source gives none", e.name)),
             Some(v) if data_meaning(v) != rust_meaning(&e.value) => {
-                failures.push(format!("{}: Rust {:?}, data {v}", e.name, e.value))
+                failures.push(format!("{}: Rust {:?}, its source {v}", e.name, e.value))
             }
             Some(_) => {}
         }
     }
-    for name in values.keys() {
-        if !rust.iter().any(|e| e.name == name) {
-            failures.push(format!("{name}: in the data, not installed by Rust"));
-        }
+    for name in values.keys().filter(|name| !rust.iter().any(|e| e.name == **name)) {
+        failures.push(format!("{name}: in the source, not installed by Rust"));
     }
     assert!(failures.is_empty(), "{mode}: {} differences:\n{}", failures.len(), failures.join("\n"));
 }
 
 #[test]
-fn every_token_of_the_data_equals_the_rust_install_light_and_dark() {
-    let data = resolved(None, "idea");
-    compare("light", IdeaThemeRef::new(light_theme()).tokens(), &data);
-    compare("dark", IdeaThemeRef::new(dark_theme()).tokens(), &data);
+fn ideas_theme_reads_from_source_as_it_installs_light_and_dark() {
+    let data = resolved(&kit().themes, None, "idea_theme::idea");
+    compare("light", &IdeaThemeRef::new(light_theme()).tokens(), &data);
+    compare("dark", &IdeaThemeRef::new(dark_theme()).tokens(), &data);
     assert_eq!(data.mode("light").unwrap().scheme.as_deref(), Some("light"));
     assert_eq!(data.mode("dark").unwrap().scheme.as_deref(), Some("dark"));
-    // The two tone groups, as idea names them.
     assert_eq!(data.groups["intent"].members, ["primary", "secondary", "neutral", "success", "danger", "warning", "info"]);
     assert_eq!(data.groups["palette"].members.len(), 12 + 7, "the hues and the intents");
+    // The derive's own install says the same as idea's, whose soft steps it
+    // makes from each theme's overlays.
+    for (mode, theme) in [("light", light_theme()), ("dark", dark_theme())] {
+        compare(mode, &theme.token_entries(), &data);
+    }
 }
 
 /// D-21's table: the soft fills' hover and pressed steps, every one, as
 /// `over` derives them and as idea's Rust composite installs them.
 #[test]
 fn the_soft_fill_steps_derive_byte_exact() {
-    let data = resolved(None, "idea");
+    let data = resolved(&kit().themes, None, "idea_theme::idea");
     let mut seen = 0;
     for (mode, theme) in [("light", light_theme()), ("dark", dark_theme())] {
         let rust = IdeaThemeRef::new(theme).tokens();
@@ -155,8 +136,23 @@ fn the_soft_fill_steps_derive_byte_exact() {
         }
     }
     assert_eq!(seen, 28);
+    let steps: Vec<_> = theme(kit(), "idea_theme::idea").theme.derive.keys().filter(|k| k.starts_with("intent.")).map(str::to_string).collect();
+    assert_eq!(steps, ["intent.*.soft-bg-hover", "intent.*.soft-bg-pressed"], "one formula for every intent");
 }
 
+#[test]
+fn idea_ui_layouts_theme_reads_with_its_prefix() {
+    let layout = theme(kit(), "idea_ui_layout::layout");
+    assert_eq!(layout.fns, BTreeMap::from([("standard".to_string(), "idea_ui_layout::LayoutTheme::standard".to_string())]));
+    let data = resolved(&kit().themes, None, "idea_ui_layout::layout");
+    compare("standard", &idea_ui_layout::LayoutTheme::standard().token_entries(), &data);
+    assert!(data.kinds.keys().all(|name| name.starts_with("layout-")), "{:?}", data.kinds);
+}
+
+// An app tone registered with `register_tone` installs its colours under
+// both groups' names, and a theme file extending idea's with the same tone
+// resolves those names to the same colours: a component's tone template
+// (`intent-{tone}-solid-bg`) reads one value whichever side installed it.
 tone! {
     Hype using self, theme {
         key = "hype",
@@ -181,7 +177,7 @@ fn hype_theme() -> Theme {
         "fg": {"color": "#CC0088"}, "border": {"color": "#FF66CC"}
     });
     serde_json::from_value(json!({
-        "format": 3, "kind": "theme", "name": "hype", "extends": "idea",
+        "format": 3, "kind": "theme", "name": "hype", "extends": "idea_theme::idea",
         "tones": { "intent": { "members": { "hype": six } }, "palette": { "members": { "hype": six } } }
     }))
     .expect("a theme")
@@ -196,7 +192,8 @@ fn a_registered_tone_installs_the_group_tokens_its_data_form_resolves() {
         register_tone(Hype);
     });
     world.flush();
-    let data = resolved(Some(hype_theme()), "hype");
+    let tokens = theme(kit(), "idea_theme::idea").tokens.clone();
+    let data = resolved(&kit().themes, Some((hype_theme(), tokens)), "hype");
     let values = &data.mode("light").unwrap().values;
     let names: Vec<String> = ["solid-bg", "solid-text", "soft-bg", "soft-text", "fg", "border", "soft-bg-hover", "soft-bg-pressed"]
         .iter()

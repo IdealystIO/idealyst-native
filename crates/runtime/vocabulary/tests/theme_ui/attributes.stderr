@@ -1,0 +1,37 @@
+error: `#[theme]` needs `mode`: `#[theme(name = "acme", mode = "light", scheme = "light")]`
+  --> tests/theme_ui/attributes.rs:15:1
+   |
+15 | #[theme(name = "acme")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the attribute macro `theme` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: a mode's scheme is "light" or "dark"; leave it out for a mode only chosen by name
+  --> tests/theme_ui/attributes.rs:20:49
+   |
+20 | #[theme(name = "acme", mode = "light", scheme = "bright")]
+   |                                                 ^^^^^^^^
+
+error: a theme's `name` is lower case letters, digits, `-` and `_`, from a letter
+  --> tests/theme_ui/attributes.rs:25:16
+   |
+25 | #[theme(name = "Acme Corp", mode = "light")]
+   |                ^^^^^^^^^^^
+
+error: unknown `theme` argument; expected `name`, `mode`, `scheme` or `default_mode`, each `= "…"`
+  --> tests/theme_ui/attributes.rs:30:40
+   |
+30 | #[theme(name = "acme", mode = "light", palette = "blue")]
+   |                                        ^^^^^^^
+
+error: a `#[theme]` fn takes no arguments: its value is the mode's
+  --> tests/theme_ui/attributes.rs:36:20
+   |
+36 | pub fn an_argument(ink: Color) -> Acme {
+   |                    ^^^
+
+error: a `#[theme]` fn returns its token set, a `#[derive(Tokens)]` struct
+  --> tests/theme_ui/attributes.rs:41:5
+   |
+41 | pub fn nothing_returned() {}
+   |     ^^

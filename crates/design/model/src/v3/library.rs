@@ -264,7 +264,7 @@ impl ResolvedTheme {
             name: String::new(),
             kinds: BTreeMap::new(),
             groups: BTreeMap::new(),
-            modes: vec![ResolvedMode { name: ONLY.into(), scheme: None, values: Values::new() }],
+            modes: vec![ResolvedMode { name: ONLY.into(), scheme: None, values: Values::new(), formulas: BTreeMap::new() }],
             default_mode: DefaultMode::Mode(ONLY.into()),
         }
     }

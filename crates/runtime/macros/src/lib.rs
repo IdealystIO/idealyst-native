@@ -60,6 +60,67 @@ pub fn derive_tokens(input: TokenStream) -> TokenStream {
     expand::derive_tokens(input.into()).into()
 }
 
+/// `#[theme(name = "acme", mode = "light", scheme = "light")]`: a fn that
+/// returns a theme's values for one mode, which the design tools read from
+/// source.
+///
+/// ```ignore
+/// #[theme(name = "acme", mode = "light", scheme = "light")]
+/// pub fn acme_light() -> AppTokens {
+///     AppTokens {
+///         color: AppTokensColor {
+///             background: Color("#F7F8FA".into()),
+///             border: Color("#DADDE3".into()),
+///             border_strong: derived!(mix(color.border, black, 10%)),
+///         },
+///         spacing: SPACING,
+///     }
+/// }
+///
+/// #[theme(name = "acme", mode = "dark", scheme = "dark")]
+/// pub fn acme_dark() -> AppTokens {
+///     let light = acme_light();
+///     AppTokens {
+///         color: AppTokensColor { background: Color("#0F1115".into()), ..light.color },
+///         ..light
+///     }
+/// }
+/// ```
+///
+/// The fn is kept as written and installs like any other
+/// (`AppTokens::install(acme_light())`). Fns of one crate with the same
+/// `name` are the modes of one theme, which a design names `app::acme`.
+/// `scheme` is the OS scheme the mode is for; without it the mode is only
+/// chosen by name. `default_mode` on one of them is the mode an app starts
+/// in, or `"system"`.
+///
+/// Its body is data: `let`s, then a struct literal of the token set, whose
+/// fields hold `Color("#…".into())`, `Length::Px`/`Percent`/`Full`, a
+/// number, a string or number `.into()`, a const, [`derived!`],
+/// `ToneGroup::new().tone("primary", …)`, or a call to a private fn of the
+/// same file whose body is such a value. `..` takes the rest from another
+/// `#[theme]` fn. Anything else is a compile error at its place, except in a
+/// `#[tokens(skip)]` field.
+#[proc_macro_attribute]
+pub fn theme(attr: TokenStream, item: TokenStream) -> TokenStream {
+    expand::theme(attr.into(), item.into()).into()
+}
+
+/// `derived!(mix(color.border, black, 10%))`: a colour computed from a
+/// theme's others when it installs, for a `Derived<Color>` field. A theme
+/// that recolours `border` moves it too.
+///
+/// - `mix(a, b, 10%)` is `a` with 10% of `b`; `lighten(a, 10%)` and
+///   `darken(a, 10%)` mix in white and black;
+/// - `alpha(a, 50%)` is `a` at half its opacity; `over(a, b)` is `a` drawn
+///   on `b`;
+/// - a colour is a token as a sheet names it (`color.border`), one of the
+///   same tone (`self.soft_bg`), `"#7F7F8C"`, `black` or `white`.
+#[proc_macro]
+pub fn derived(input: TokenStream) -> TokenStream {
+    expand::derived(input.into()).into()
+}
+
 /// `#[derive(IdealystSchema)]` — registers a props struct's per-field
 /// information into the MCP catalog. Used alongside `#[component]`
 /// on the struct that the component takes as its props parameter.

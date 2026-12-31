@@ -1913,3 +1913,37 @@ fn bug_4238_4239_styles_and_test_id_leave_the_verdict_declarative() {
     assert_eq!(root["style"]["sheet"], "root");
     assert_eq!(root["style"].as_object().unwrap().len(), 2, "the sheet and its axes: {root}");
 }
+
+/// A theme's token set and its two modes: each `#[theme]` fn registers a
+/// `ThemeEntry` with its values as data.
+#[allow(dead_code)]
+mod demo_theme {
+    use runtime_core::{derived, theme, Color, Derived, Tokens};
+
+    #[derive(Tokens, Clone)]
+    pub struct DemoTokens {
+        pub ink: Color,
+        pub edge: Derived<Color>,
+    }
+
+    #[theme(name = "demo", mode = "light", scheme = "light", default_mode = "system")]
+    pub fn demo_light() -> DemoTokens {
+        DemoTokens { ink: "#111111".into(), edge: derived!(alpha(ink, 50%)) }
+    }
+
+    #[theme(name = "demo", mode = "dark", scheme = "dark")]
+    pub fn demo_dark() -> DemoTokens {
+        DemoTokens { ink: "#EEEEEE".into(), ..demo_light() }
+    }
+}
+
+#[test]
+fn a_theme_fn_registers_its_values() {
+    let themes: Vec<_> = catalog::declarative::themes().filter(|t| t.module_path.ends_with("::demo_theme")).collect();
+    let json = |name: &str| themes.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no {name}")).json;
+    assert_eq!(themes.len(), 2);
+    for part in [r#""theme":"demo""#, r#""mode":"light""#, r#""default_mode":"system""#, r#""returns":"DemoTokens""#, "alpha(ink, 50%)"] {
+        assert!(json("demo_light").contains(part), "{part}: {}", json("demo_light"));
+    }
+    assert!(json("demo_dark").contains(r#""call":"demo_light""#), "{}", json("demo_dark"));
+}

@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`idea_theme::design_data` and idea-theme's shipped design files are gone,
+  and `design_generate` writes themes as `#[theme]` fns** (`idea-theme` major,
+  `design-codegen` and `design-model` major, `design-mcp` minor; #4320). The
+  design tools read idea's theme from its source instead (below).
+  - A design theme that extended a copy of `idea.theme.json` extends
+    `idea_theme::idea`.
+  - The generated token module has a `#[theme]` fn per mode that takes shared
+    values with `..`, and a `derive` formula is `derived!(…)` in a
+    `Derived<Color>` field, not a computed literal. Regenerate it; code that
+    sets such a field writes `"#…".into()`.
+  - `design_codegen::v3::generate_tokens` takes `ThemeFile`s, and
+    `ResolvedMode` has a `formulas` field.
+
 - **Opening the `AppShell` drawer puts the soft keyboard away, and pressing a
   control does not, on iOS or Android** (`idea-ui-nav`, `backend-ios-mobile`
   and `backend-android-mobile` minor; #4314). See
@@ -2871,6 +2884,32 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **The design tools read themes from Rust, dark mode included, with no
+  build** (`runtime-macros`, `runtime-macros-declarative`,
+  `runtime-macros-expand`, `runtime-vocabulary`, `runtime-shared`,
+  `runtime-core`, `mcp-catalog`, `catalog-scan`, `design-model`,
+  `design-source`, `design-mcp`, `design-preview`, `design-host`: minor;
+  `idea-ui-layout` patch; released together; #4320). See
+  [Styling](docs/styling.md).
+  - `#[theme(name = "acme", mode = "light", scheme = "light")]` marks a fn that
+    returns a `#[derive(Tokens)]` theme for one mode. Its body is data, and
+    anything else is a compile error at its place. It installs as before, and
+    an unmarked theme keeps working.
+  - `derived!(mix(color.border, black, 10%))` in a `Derived<Color>` field is a
+    colour computed when the theme installs, so a theme that recolours
+    `border` moves it too. `#[tokens(computed(name: Color = "…"))]` takes the
+    same formulas.
+  - `#[tokens(tones)]` on a namespace whose fields have one type makes it a
+    tone group, and `also = "intent"` gives it another group's members.
+  - A design names a Rust theme by path, in an app's `themes` or a theme's
+    `extends`: `app::acme`, `idea_theme::idea`. `vocabulary` has a new kind,
+    `theme`.
+  - idea-theme's and idea-ui-layout's themes are written this way and install
+    what they did, so idea-ui-layout's `layout-*` tokens have values in a
+    design.
+  - `runtime_shared::srgb8` holds the colour arithmetic, which was
+    design-model's.
 
 - **The design tools read declarative components from Rust, with no build**
   (`design-mcp`, `design-studio`, `design-preview`, `design-model`,

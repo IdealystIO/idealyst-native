@@ -92,8 +92,6 @@ fn every_kit_definition_passes_the_check_with_its_librarys_tokens() {
         let errors: Vec<_> = v3::check_rust(def, &manifest, &scope).into_iter().filter(|d| d.severity == design_model::Severity::Error).collect();
         assert!(errors.is_empty(), "{}: {errors:#?}", c.path);
     }
-    // idea-ui-layout's own theme ships no design data (WP-X8c reads it).
-    unread.retain(|token, _| !token.starts_with("layout-"));
     assert!(unread.is_empty(), "{unread:?}");
 }
 

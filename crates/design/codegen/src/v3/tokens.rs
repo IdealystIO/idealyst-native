@@ -1,11 +1,11 @@
-//! A token set and its themes as `#[derive(Tokens)]` (§4.2, §4.3, §9.4
-//! "Tokens and themes").
+//! A token set and its themes as `#[derive(Tokens)]` and `#[theme]` fns (§4.2,
+//! §4.3, §9.4 "Tokens and themes", §9.7).
 //!
 //! For a set `AppTokens` with groups `color` and `spacing`, and a theme
 //! `brand` with modes `light` and `dark` and a tone group `intent`:
 //!
 //! ```text
-//! #[derive(Tokens, Clone)] pub struct AppTokensColor { pub surface: Color, … }
+//! #[derive(Tokens, Clone)] pub struct AppTokensColor { pub surface: Color, pub edge: Derived<Color>, … }
 //! #[derive(Tokens, Clone)] pub struct AppTokensSpacing { pub md: Length, … }
 //! #[derive(Tokens, Clone)] pub struct AppTokensIntent { pub solid_bg: Color, … }
 //! #[derive(Tokens, Clone)]
@@ -16,8 +16,13 @@
 //!     #[tokens(tones)]
 //!     pub intent: ToneGroup<AppTokensIntent>,
 //! }
-//! pub fn brand_light() -> AppTokens { … }   // every value a literal
-//! pub fn brand_dark() -> AppTokens { … }
+//! #[theme(name = "brand", mode = "light", scheme = "light")]
+//! pub fn brand_light() -> AppTokens { … }   // every value
+//! #[theme(name = "brand", mode = "dark", scheme = "dark")]
+//! pub fn brand_dark() -> AppTokens {        // what differs, the rest from light
+//!     let base = brand_light();
+//!     AppTokens { color: AppTokensColor { surface: …, ..base.color }, ..base }
+//! }
 //! pub fn install_brand() { AppTokens::follow_system(brand_light(), brand_dark()); }
 //! ```
 //!
@@ -27,30 +32,43 @@
 //! tokens. A group or token named after a Rust keyword is a raw field
 //! (`pub r#type: AppTokensType`), which the derive names without the `r#`
 //! (`type-body-size`) and sheets read as `t.r#type.body_size()`
-//! ([`names::token_field`]). Each constructor is one resolved mode
-//! ([`design_model::v3::resolve`]): `extends` merged, mode overrides
-//! applied and `derive` formulas computed by `design_model::v3::derive`, so
-//! the generated Rust holds plain literals and no formula. The tone groups
-//! are the union over the themes given, as the resolver unions an
-//! extension's token list with its base's.
+//! ([`names::token_field`]).
+//!
+//! Each fn is one mode of a theme, and writes only what it doesn't take from
+//! another's ([`Source`]): a mode of a theme that `extends` another takes the
+//! rest from that theme's fn of the same mode, and any other mode but the
+//! first from the first. A `derive` formula is a `derived!`, its field a
+//! `Derived<Color>`, so an app that recolours what it reads moves it. The
+//! tone groups are the union over the themes given, as the resolver unions
+//! an extension's token list with its base's. `design_source` reads the
+//! module back to the same themes
+//! (`crates/design/fixture/tests/round_trip.rs`).
 //!
 //! The install fn follows the theme's default mode: `system` installs with
 //! `follow_system` between its light- and dark-scheme modes (which also
 //! declares both palettes for a static render); a named mode installs that
 //! mode and declares every mode with a scheme as a palette.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use design_model::v3::{DefaultMode, ResolvedMode, ResolvedTheme, TokenSet};
+use design_model::v3::{derive::tone_token, theme::set_token, DefaultMode, ResolvedMode, ResolvedTheme, Theme, TokenSet};
 
 use super::value::{token_value, TokenNames, ValueCx};
 use super::{header, names, File, Imports, Options};
 
+/// A theme to write: its file, for what it extends, and what it resolves to.
+#[derive(Clone, Copy, Debug)]
+pub struct ThemeFile<'a> {
+    pub theme: &'a Theme,
+    pub resolved: &'a ResolvedTheme,
+}
+
 /// Generate the token module for `set` and `themes` (the app's themes, the
-/// default first). `sources` name the design files in the header.
+/// default first). A theme that `extends` one not among them has its values
+/// written out. `sources` name the design files in the header.
 pub fn generate_tokens(
     set: &TokenSet,
-    themes: &[ResolvedTheme],
+    themes: &[ThemeFile],
     manifest: &design_manifest::Manifest,
     options: &Options,
     sources: &[&str],
@@ -59,10 +77,17 @@ pub fn generate_tokens(
     if !names::is_ident(name) || !name.starts_with(|c: char| c.is_ascii_uppercase()) {
         return Err(format!("the token set's name `{name}` must be a PascalCase Rust identifier"));
     }
-    let first = themes.first().ok_or("a token module needs at least one theme to take its values from")?;
+    if let Some((token, _)) = set.groups.get("").and_then(|g| g.iter().next()) {
+        return Err(format!("the token `{token}` is in no group, which a generated token set can't have"));
+    }
+    let first = themes.first().ok_or("a token module needs at least one theme to take its values from")?.resolved;
+    let extends: Vec<(&ResolvedTheme, Option<&str>)> = themes.iter().map(|t| (t.resolved, t.theme.extends.as_deref())).collect();
+    let themes: Vec<&ResolvedTheme> = themes.iter().map(|t| t.resolved).collect();
+    let themes = themes.as_slice();
     let mut imports = Imports::default();
     let surface = options.surface.as_str();
     imports.add(&format!("{surface}::Tokens"));
+    imports.add(&format!("{surface}::theme"));
 
     // Tone groups: union of members' token lists, in first-seen order.
     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -82,6 +107,14 @@ pub fn generate_tokens(
         }
     }
 
+    // The tokens a formula gives in some mode of some theme: a tone's by its
+    // group and token, since every member has the same fields.
+    let modes = || themes.iter().flat_map(|t| &t.modes);
+    let derived: BTreeSet<&str> = modes().flat_map(|m| m.formulas.keys()).map(String::as_str).collect();
+    let tone_derived = |group: &str, token: &str| {
+        themes.iter().filter_map(|t| t.groups.get(group)).flat_map(|g| &g.members).any(|m| derived.contains(tone_token(group, m, token).as_str()))
+    };
+
     let mut out = header(sources);
     let mut items = Vec::new();
 
@@ -91,8 +124,8 @@ pub fn generate_tokens(
         let ty = format!("{name}{}", names::pascal_case(group));
         let mut fields = Vec::new();
         for (token, kind) in tokens.iter() {
-            let token = field(token, "token")?;
-            fields.push(format!("    pub {token}: {},", leaf(kind, &mut imports, surface)?));
+            let is_derived = derived.contains(set_token(group, token).as_str());
+            fields.push(format!("    pub {}: {},", field(token, "token")?, leaf(kind, is_derived, &mut imports, surface)?));
         }
         items.push(format!(
             "/// The `{group}` tokens of [`{name}`].\n#[derive(Tokens, Clone)]\npub struct {ty} {{\n{}\n}}",
@@ -107,7 +140,7 @@ pub fn generate_tokens(
         for token in tokens {
             let f = field(&names::field_of_kebab(token), "tone token")?;
             let kind = tone_kind(themes, group, token)?;
-            fields.push(format!("    pub {f}: {},", leaf(&kind, &mut imports, surface)?));
+            fields.push(format!("    pub {f}: {},", leaf(&kind, tone_derived(group, token), &mut imports, surface)?));
         }
         items.push(format!(
             "/// What every `{group}` tone defines, in [`{name}`].\n#[derive(Tokens, Clone)]\npub struct {ty} {{\n{}\n}}",
@@ -131,14 +164,22 @@ pub fn generate_tokens(
         fields.join("\n")
     ));
 
-    // A constructor per theme mode, and an install fn per theme.
+    // A fn per theme mode, and an install fn per theme.
     let tokens = TokenNames::default();
-    for theme in themes {
+    let paths = paths(set, &groups, themes);
+    for (theme, extends) in extends {
         check_ident(&theme.name, "theme")?;
-        for mode in &theme.modes {
+        let base = extends.and_then(|base| themes.iter().find(|t| t.name == base));
+        for (i, mode) in theme.modes.iter().enumerate() {
             check_ident(&mode.name, "mode")?;
-            let mut cx = ValueCx { m: manifest, tokens: &tokens, imports: &mut imports, surface, used_t: false };
-            items.push(mode_fn(name, set, &groups, theme, mode, &mut cx)?);
+            let taken = match base.and_then(|b| Some((*b, b.mode(&mode.name)?))) {
+                Some((theme, mode)) => Some(Source { theme, mode }),
+                None if i > 0 => Some(Source { theme, mode: &theme.modes[0] }),
+                None => None,
+            };
+            let cx = ValueCx { m: manifest, tokens: &tokens, imports: &mut imports, surface, used_t: false };
+            let mut w = ModeFn { set_name: name, set, groups: &groups, theme, mode, taken, paths: &paths, derived: &derived, tone_derived: &tone_derived, cx };
+            items.push(w.write()?);
         }
         items.push(install_fn(name, theme, &mut imports, surface)?);
     }
@@ -165,8 +206,13 @@ fn check_ident(s: &str, what: &str) -> Result<(), String> {
     }
 }
 
-fn leaf(kind: &str, imports: &mut Imports, surface: &str) -> Result<String, String> {
+fn leaf(kind: &str, derived: bool, imports: &mut Imports, surface: &str) -> Result<String, String> {
     Ok(match kind {
+        "color" if derived => {
+            imports.add(&format!("{surface}::Derived"));
+            imports.add(&format!("{surface}::Color"));
+            "Derived<Color>".into()
+        }
         "color" => {
             imports.add(&format!("{surface}::Color"));
             "Color".into()
@@ -181,11 +227,11 @@ fn leaf(kind: &str, imports: &mut Imports, surface: &str) -> Result<String, Stri
 }
 
 /// A tone token's kind, from the first theme that has a member defining it.
-fn tone_kind(themes: &[ResolvedTheme], group: &str, token: &str) -> Result<String, String> {
+fn tone_kind(themes: &[&ResolvedTheme], group: &str, token: &str) -> Result<String, String> {
     for theme in themes {
         if let Some(g) = theme.groups.get(group) {
             for member in &g.members {
-                if let Some(k) = theme.kinds.get(&design_model::v3::derive::tone_token(group, member, token)) {
+                if let Some(k) = theme.kinds.get(&tone_token(group, member, token)) {
                     return Ok(k.clone());
                 }
             }
@@ -212,49 +258,210 @@ fn constructor(theme: &str, mode: &str) -> String {
     format!("{theme}_{mode}")
 }
 
-fn mode_fn(
-    set_name: &str,
-    set: &TokenSet,
-    groups: &BTreeMap<String, Vec<String>>,
-    theme: &ResolvedTheme,
-    mode: &ResolvedMode,
-    cx: &mut ValueCx,
-) -> Result<String, String> {
-    let value = |runtime: &str, kind: &str, cx: &mut ValueCx| -> Result<String, String> {
-        let v = mode.values.get(runtime).ok_or_else(|| format!("theme `{}` mode `{}` has no value for `{runtime}`", theme.name, mode.name))?;
-        token_value(v, kind, cx).map_err(|e| format!("theme `{}` mode `{}`, `{runtime}`: {e}", theme.name, mode.name))
-    };
-    let mut fields = Vec::new();
+/// The fn a mode takes what it doesn't write from.
+struct Source<'a> {
+    theme: &'a ResolvedTheme,
+    mode: &'a ResolvedMode,
+}
+
+/// Each token's accessor path as a formula names it: `color-text-muted` →
+/// `color.text_muted`.
+fn paths(set: &TokenSet, groups: &BTreeMap<String, Vec<String>>, themes: &[&ResolvedTheme]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
     for (group, tokens) in set.groups.iter() {
-        let mut inner = Vec::new();
-        for (token, kind) in tokens.iter() {
-            inner.push(format!("            {}: {},", field(token, "token")?, value(&design_model::v3::theme::set_token(group, token), kind, cx)?));
-        }
-        fields.push(format!("        {}: {set_name}{} {{\n{}\n        }},", field(group, "group")?, names::pascal_case(group), inner.join("\n")));
+        out.extend(tokens.keys().map(|t| (set_token(group, t), format!("{group}.{t}"))));
     }
     for (group, tokens) in groups {
-        let shape = format!("{set_name}{}", names::pascal_case(group));
-        let members = theme.groups.get(group).map(|g| g.members.clone()).unwrap_or_default();
-        let mut chain = "ToneGroup::new()".to_string();
-        for member in &members {
-            let mut inner = Vec::new();
-            for token in tokens {
-                let runtime = design_model::v3::derive::tone_token(group, member, token);
-                let kind = tone_kind(std::slice::from_ref(theme), group, token)?;
-                inner.push(format!("                {}: {},", field(&names::field_of_kebab(token), "tone token")?, value(&runtime, &kind, cx)?));
-            }
-            chain += &format!("\n            .tone({}, {shape} {{\n{}\n            }})", names::string(member), inner.join("\n"));
+        for member in themes.iter().filter_map(|t| t.groups.get(group)).flat_map(|g| &g.members) {
+            let path = |t: &str| [group, member, t].map(names::field_of_kebab).join(".");
+            out.extend(tokens.iter().map(|t| (tone_token(group, member, t), path(t))));
         }
-        fields.push(format!("        {}: {chain},", field(group, "tone group")?));
     }
-    let scheme = mode.scheme.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
-    Ok(format!(
-        "/// Theme `{}`, mode `{}`{scheme}.\npub fn {}() -> {set_name} {{\n    {set_name} {{\n{}\n    }}\n}}",
-        theme.name,
-        mode.name,
-        constructor(&theme.name, &mode.name),
-        fields.join("\n")
-    ))
+    out
+}
+
+/// What gives a token in a mode.
+#[derive(PartialEq)]
+enum Given<'a> {
+    Value(&'a serde_json::Value),
+    Formula(&'a str),
+}
+
+fn given<'a>(mode: &'a ResolvedMode, token: &str) -> Option<Given<'a>> {
+    match mode.formulas.get(token) {
+        Some(f) => Some(Given::Formula(f)),
+        None => mode.values.get(token).map(Given::Value),
+    }
+}
+
+/// One mode's fn.
+struct ModeFn<'a> {
+    set_name: &'a str,
+    set: &'a TokenSet,
+    groups: &'a BTreeMap<String, Vec<String>>,
+    theme: &'a ResolvedTheme,
+    mode: &'a ResolvedMode,
+    taken: Option<Source<'a>>,
+    paths: &'a BTreeMap<String, String>,
+    derived: &'a BTreeSet<&'a str>,
+    tone_derived: &'a dyn Fn(&str, &str) -> bool,
+    cx: ValueCx<'a>,
+}
+
+impl ModeFn<'_> {
+    fn write(&mut self) -> Result<String, String> {
+        let mut fields = Vec::new();
+        // Whether a field takes part of the base's, and whether one is left
+        // to it whole.
+        let (mut within, mut whole) = (false, false);
+        let set = self.set;
+        for (group, tokens) in set.groups.iter() {
+            let mut inner = Vec::new();
+            for (token, kind) in tokens.iter() {
+                let runtime = set_token(group, token);
+                if self.differs(&runtime) {
+                    let derived = self.derived.contains(runtime.as_str());
+                    inner.push(format!("            {}: {},", field(token, "token")?, self.value(&runtime, kind, derived)?));
+                }
+            }
+            let name = field(group, "group")?;
+            match inner.len() {
+                0 if self.taken.is_some() => {
+                    whole = true;
+                    continue;
+                }
+                n if n < tokens.iter().count() => {
+                    within = true;
+                    inner.push(format!("            ..base.{name}"));
+                }
+                _ => {}
+            }
+            fields.push(format!("        {name}: {}{} {{\n{}\n        }},", self.set_name, names::pascal_case(group), inner.join("\n")));
+        }
+        for (group, tokens) in self.groups {
+            let members = self.theme.groups.get(group).map(|g| g.members.clone()).unwrap_or_default();
+            let theirs = self.taken.as_ref().and_then(|t| t.theme.groups.get(group)).map(|g| g.members.clone()).unwrap_or_default();
+            let changed: Vec<&String> =
+                members.iter().filter(|m| !theirs.contains(m) || tokens.iter().any(|t| self.differs(&tone_token(group, m, t)))).collect();
+            if changed.is_empty() && self.taken.is_some() {
+                whole = true;
+                continue;
+            }
+            let name = field(group, "tone group")?;
+            // The base's group, with the tones that differ put over its own.
+            let partly = theirs.iter().any(|m| !changed.contains(&m));
+            within |= partly;
+            let mut chain = if partly { format!("base.{name}") } else { "ToneGroup::new()".to_string() };
+            for member in changed {
+                chain += &self.tone(group, member, tokens)?;
+            }
+            fields.push(format!("        {name}: {chain},"));
+        }
+        let base = self.taken.as_ref().map(|t| format!("{}()", constructor(&t.theme.name, &t.mode.name)));
+        let set_name = self.set_name;
+        let body = match (base, within) {
+            (Some(base), _) if fields.is_empty() => format!("    {base}"),
+            (Some(base), true) => {
+                if whole {
+                    fields.push("        ..base".into());
+                }
+                format!("    let base = {base};\n    {set_name} {{\n{}\n    }}", fields.join("\n"))
+            }
+            (base, _) => {
+                fields.extend(base.filter(|_| whole).map(|base| format!("        ..{base}")));
+                format!("    {set_name} {{\n{}\n    }}", fields.join("\n"))
+            }
+        };
+        let (theme, mode) = (self.theme, self.mode);
+        let said = mode.scheme.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
+        Ok(format!(
+            "/// Theme `{}`, mode `{}`{said}.\n{}\npub fn {}() -> {set_name} {{\n{body}\n}}",
+            theme.name,
+            mode.name,
+            self.attribute(),
+            constructor(&theme.name, &mode.name),
+        ))
+    }
+
+    fn attribute(&self) -> String {
+        let mut args = vec![format!("name = {}", names::string(&self.theme.name)), format!("mode = {}", names::string(&self.mode.name))];
+        args.extend(self.mode.scheme.iter().map(|s| format!("scheme = {}", names::string(s))));
+        // On one of them, when it isn't what the rule gives (§4.3).
+        let modes = &self.theme.modes;
+        let has = |scheme: &str| modes.iter().any(|m| m.scheme.as_deref() == Some(scheme));
+        let first = modes.first().map(|m| m.name.as_str()).unwrap_or_default();
+        let (rule, chosen) = (if has("light") && has("dark") { "system" } else { first }, match &self.theme.default_mode {
+            DefaultMode::System => "system",
+            DefaultMode::Mode(m) => m,
+        });
+        if self.mode.name == first && rule != chosen {
+            args.push(format!("default_mode = {}", names::string(chosen)));
+        }
+        format!("#[theme({})]", args.join(", "))
+    }
+
+    /// Whether this mode gives `token` what the fn it takes the rest from
+    /// doesn't. A formula is the same one whatever it comes to.
+    fn differs(&self, token: &str) -> bool {
+        self.taken.as_ref().is_none_or(|t| given(t.mode, token) != given(self.mode, token))
+    }
+
+    fn tone(&mut self, group: &str, member: &str, tokens: &[String]) -> Result<String, String> {
+        let shape = format!("{}{}", self.set_name, names::pascal_case(group));
+        let mut inner = Vec::new();
+        for token in tokens {
+            let kind = tone_kind(&[self.theme], group, token)?;
+            let value = self.value(&tone_token(group, member, token), &kind, (self.tone_derived)(group, token))?;
+            inner.push(format!("                {}: {value},", field(&names::field_of_kebab(token), "tone token")?));
+        }
+        Ok(format!("\n            .tone({}, {shape} {{\n{}\n            }})", names::string(member), inner.join("\n")))
+    }
+
+    /// The value of the token `runtime`, in a field that may hold a formula
+    /// when `derived`.
+    fn value(&mut self, runtime: &str, kind: &str, derived: bool) -> Result<String, String> {
+        let here = |e: String| format!("theme `{}` mode `{}`, `{runtime}`: {e}", self.theme.name, self.mode.name);
+        match given(self.mode, runtime) {
+            None => Err(format!("theme `{}` mode `{}` has no value for `{runtime}`", self.theme.name, self.mode.name)),
+            Some(Given::Formula(f)) => {
+                self.cx.imports.add(&format!("{}::derived", self.cx.surface));
+                Ok(format!("derived!({})", self.formula(f).map_err(here)?))
+            }
+            Some(Given::Value(v)) => match v["color"].as_str().filter(|_| derived) {
+                Some(color) => Ok(format!("{}.into()", names::string(color))),
+                None => token_value(v, kind, &mut self.cx).map_err(here),
+            },
+        }
+    }
+
+    /// A theme file's formula as `derived!` takes it: a token by its
+    /// accessor path, the tone's own (`intent.*.solid-bg`) through `self`,
+    /// and a colour as a string, since `#1E1E1D` isn't always Rust tokens.
+    fn formula(&self, text: &str) -> Result<String, String> {
+        let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '*' | '#');
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            let end = rest.find(|c| !is_name(c)).unwrap_or(rest.len());
+            let (word, after) = rest.split_at(end);
+            if word.is_empty() {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+                continue;
+            }
+            rest = after;
+            if word.starts_with('#') {
+                out += &names::string(word);
+            } else if after.trim_start().starts_with('(') || word.starts_with(|c: char| c.is_ascii_digit()) || matches!(word, "black" | "white") {
+                out += word;
+            } else if let Some((_, own)) = word.split_once(".*.") {
+                out += &format!("self.{}", names::field_of_kebab(own));
+            } else {
+                out += self.paths.get(&word.replace('.', "-")).ok_or_else(|| format!("the formula reads `{word}`, which isn't a token of the set"))?;
+            }
+        }
+        Ok(out)
+    }
 }
 
 fn install_fn(set_name: &str, theme: &ResolvedTheme, imports: &mut Imports, surface: &str) -> Result<String, String> {
@@ -300,30 +507,81 @@ fn install_fn(set_name: &str, theme: &ResolvedTheme, imports: &mut Imports, surf
 mod tests {
     use design_model::v3::{resolve, Library, Theme, TokenSet};
 
-    /// D-21: an `over` formula reaches the generated constructor as the
-    /// composited literal, per mode.
+    fn module(set: &TokenSet, themes: &[Theme]) -> Result<String, String> {
+        let manifest = design_manifest::generate();
+        let lib = Library::of(Some(set), themes, &Default::default());
+        let resolved: Vec<_> = themes
+            .iter()
+            .map(|t| {
+                let (resolved, diags) = resolve(&t.name, &lib, &manifest);
+                assert!(!design_model::has_errors(&diags), "{diags:?}");
+                resolved.unwrap()
+            })
+            .collect();
+        let files: Vec<_> = themes.iter().zip(&resolved).map(|(theme, resolved)| super::ThemeFile { theme, resolved }).collect();
+        super::generate_tokens(set, &files, &manifest, &super::Options::default(), &[]).map(|f| f.text)
+    }
+
+    /// 9.7: a formula is written as one, once, with its field `Derived`, its
+    /// colours as strings and its tokens by accessor path; a mode writes what
+    /// differs and takes the rest.
     #[test]
-    fn an_over_formula_is_written_as_its_literal() {
+    fn a_formula_is_written_as_one_and_a_mode_as_what_differs() {
         let set = TokenSet::load(r#"{"format": 3, "kind": "tokens", "name": "AppTokens",
-            "groups": {"color": {"surface": "color", "wash": "color"}}}"#)
+            "groups": {"color": {"surface": "color", "text_muted": "color", "wash": "color"}, "space": {"md": "length"}}}"#)
         .unwrap();
         let theme = Theme::load(
-            r##"{"format": 3, "kind": "theme", "name": "brand",
+            r##"{"format": 3, "kind": "theme", "name": "brand", "tokens": {"space-md": {"px": 8}, "color-text-muted": {"color": "#1E1E1D"}},
             "modes": {"light": {"scheme": "light", "tokens": {"color-surface": {"color": "#FFFFFF"}}},
                       "dark": {"scheme": "dark", "tokens": {"color-surface": {"color": "#11111180"}}}},
-            "derive": {"color-wash": "over(alpha(#7F7F8C, 14.118%), color-surface)"}}"##,
+            "derive": {"color-wash": "over(alpha(#7F7F8C, 14.118%), mix(color-surface, color-text-muted, 5%))"}}"##,
         )
         .unwrap();
-        let manifest = design_manifest::generate();
-        let mut lib = Library::new();
-        lib.add(theme, set.clone());
-        let (resolved, diags) = resolve("brand", &lib, &manifest);
-        assert!(!design_model::has_errors(&diags), "{diags:?}");
-        let file = super::generate_tokens(&set, &[resolved.unwrap()], &manifest, &super::Options::default(), &[]).unwrap();
-        // Light: #7F7F8C at alpha 36 over white. Dark: over #111111 at
-        // alpha 128, which keeps the result translucent (alpha 146).
-        assert!(file.text.contains("#EDEDEF"), "{}", file.text);
-        assert!(file.text.contains("#2C2C2F92"), "{}", file.text);
+        let text = module(&set, &[theme]).unwrap();
+        for want in [
+            "    pub wash: Derived<Color>,",
+            "    pub surface: Color,",
+            "            wash: derived!(over(alpha(\"#7F7F8C\", 14.118%), mix(color.surface, color.text_muted, 5%))),",
+            "#[theme(name = \"brand\", mode = \"light\", scheme = \"light\")]\npub fn brand_light() -> AppTokens {",
+            "pub fn brand_dark() -> AppTokens {\n    let base = brand_light();\n    AppTokens {\n        color: AppTokensColor {\n            surface: Color(\"#11111180\".into()),\n            ..base.color\n        },\n        ..base\n    }\n}",
+        ] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+        assert_eq!(text.matches("derived!(").count(), 1, "{text}");
+    }
+
+    /// 9.7: `extends` takes the base's fn of the same mode, a tone added goes
+    /// on the base's group, and a mode the base lacks takes the theme's first.
+    #[test]
+    fn an_extension_takes_its_bases_modes() {
+        let set = TokenSet::load(r#"{"format": 3, "kind": "tokens", "name": "AppTokens", "groups": {"color": {"ink": "color"}}}"#).unwrap();
+        let base = Theme::load(
+            r##"{"format": 3, "kind": "theme", "name": "brand", "tokens": {"color-ink": {"color": "#111111"}}, "modes": {"light": {"scheme": "light"}},
+            "tones": {"intent": {"tokens": ["bg", "hover"], "members": {"info": {"bg": {"color": "#0000FF"}}}}},
+            "derive": {"intent.*.hover": "mix(intent.*.bg, intent.info.bg, 10%)"}}"##,
+        )
+        .unwrap();
+        let ocean = Theme::load(
+            r##"{"format": 3, "kind": "theme", "name": "ocean", "extends": "brand", "modes": {"night": {"tokens": {"color-ink": {"color": "#EEEEEE"}}}},
+            "default_mode": "night", "tones": {"intent": {"members": {"deep": {"bg": {"color": "#000088"}, "hover": {"color": "#000099"}}}}}}"##,
+        )
+        .unwrap();
+        let text = module(&set, &[base, ocean]).unwrap();
+        for want in [
+            "hover: derived!(mix(self.bg, intent.info.bg, 10%)),",
+            "#[theme(name = \"ocean\", mode = \"light\", scheme = \"light\", default_mode = \"night\")]\npub fn ocean_light() -> AppTokens {\n    let base = brand_light();\n    AppTokens {\n        intent: base.intent\n            .tone(\"deep\", AppTokensIntent {\n                bg: Color(\"#000088\".into()),\n                hover: \"#000099\".into(),\n            }),\n        ..base\n    }\n}",
+            "#[theme(name = \"ocean\", mode = \"night\")]\npub fn ocean_night() -> AppTokens {\n    AppTokens {\n        color: AppTokensColor {\n            ink: Color(\"#EEEEEE\".into()),\n        },\n        ..ocean_light()\n    }\n}",
+        ] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_token_in_no_group_is_refused() {
+        let mut set = TokenSet::load(r#"{"format": 3, "kind": "tokens", "name": "AppTokens"}"#).unwrap();
+        set.groups.insert("", design_model::v3::OrderedMap(vec![("ink".to_string(), "color".to_string())]));
+        let theme = Theme::load(r##"{"format": 3, "kind": "theme", "name": "brand", "tokens": {"ink": {"color": "#111111"}}, "modes": {"light": {}}}"##).unwrap();
+        assert!(module(&set, &[theme]).unwrap_err().contains("`ink` is in no group"));
     }
 
     /// G-7: a token group named after a keyword (`type`, in `design_new`'s
@@ -338,16 +596,10 @@ mod tests {
                 r#"{{"format": 3, "kind": "theme", "name": "brand", "tokens": {tokens}, "modes": {{"light": {{"scheme": "light", "tokens": {{}}}}}}}}"#
             ))
             .unwrap();
-            let manifest = design_manifest::generate();
-            let mut lib = Library::new();
-            lib.add(theme, set.clone());
-            let (resolved, diags) = resolve("brand", &lib, &manifest);
-            assert!(!design_model::has_errors(&diags), "{diags:?}");
-            super::generate_tokens(&set, &[resolved.unwrap()], &manifest, &super::Options::default(), &[])
+            module(&set, &[theme])
         };
         let text = gen(r#"{"type": {"body_size": "length", "match": "number"}}"#, r#"{"type-body-size": {"px": 15}, "type-match": {"number": 1}}"#)
-            .unwrap()
-            .text;
+            .unwrap();
         for want in ["pub struct AppTokensType {", "    pub body_size: Length,", "    pub r#match: f32,", "    pub r#type: AppTokensType,", "        r#type: AppTokensType {", "            r#match: 1.0,"] {
             assert!(text.contains(want), "{want}\n{text}");
         }

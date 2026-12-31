@@ -26,6 +26,8 @@ pub(crate) struct Marks {
     pub declarative: bool,
     /// Types a component's props or sheets may name.
     pub types: bool,
+    /// `#[theme(…)]`.
+    pub theme: bool,
 }
 
 /// The search of one crate, kept by file.
@@ -60,6 +62,7 @@ impl Search {
             component: all.component || m.component,
             declarative: all.declarative || m.declarative,
             types: all.types || m.types,
+            theme: all.theme || m.theme,
         })
     }
 }
@@ -99,6 +102,9 @@ fn marks(text: &str) -> Marks {
             out.declarative |= args.split(")]").next().is_some_and(|args| args.contains("declarative"));
         }
     }
+    out.theme = text.lines().map(str::trim_start).any(|line| {
+        line.strip_prefix("#[").and_then(|l| l.split('(').next()).is_some_and(|path| path.rsplit("::").next() == Some("theme"))
+    });
     out.types = text.lines().map(str::trim_start).any(|line| {
         (line.starts_with("#[derive(") && ["PropControl", "IdealystSchema", "Tokens"].iter().any(|d| line.contains(d)))
             || line.starts_with("component_styles!")
@@ -116,7 +122,9 @@ mod tests {
         assert_eq!(marks("/// `#[component(declarative)]` is a marker.\nfn f() {}"), Marks::default());
         assert_eq!(marks("#[component]\npub fn A() {}"), Marks { component: true, ..Marks::default() });
         let split = marks("    #[runtime_core::component(\n        declarative,\n    )]\n    pub fn A() {}");
-        assert_eq!(split, Marks { component: true, declarative: true, types: false });
+        assert_eq!(split, Marks { component: true, declarative: true, ..Marks::default() });
         assert!(marks("#[derive(Copy, Clone, PropControl)]\nenum E {}").types);
+        assert!(marks("    #[runtime_core::theme(name = \"a\", mode = \"b\")]").theme);
+        assert_eq!(marks("// #[theme(name)]\n#[themed(x)]"), Marks::default());
     }
 }

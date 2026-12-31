@@ -22,6 +22,8 @@ mcp-catalog = { workspace = true }
 # The catalog half of the expansion is what the scanner runs, so it needs
 # the emission on.
 runtime-macros-expand = { workspace = true, features = ["catalog"] }
+# What themes are written with, as data (`read::ThemeItem`).
+runtime-macros-declarative = { workspace = true }
 # `span-locations`: entry lines (`composes` edges, animations) come from
 # token spans, which carry real positions only with it.
 proc-macro2 = { version = "1", features = ["span-locations"] }

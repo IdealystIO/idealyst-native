@@ -71,6 +71,8 @@ pub struct CatalogParts {
     pub declarative_fns: Vec<&'static crate::DeclarativeFnEntry>,
     /// What components' handlers call.
     pub declarative_calls: Vec<&'static crate::DeclarativeCallsEntry>,
+    /// Every `#[theme]` fn.
+    pub themes: Vec<&'static crate::ThemeEntry>,
 }
 
 /// One component's preview controls ([`crate::PreviewControlsEntry`]), as
@@ -145,6 +147,7 @@ impl CatalogParts {
             declarative_sheets: crate::declarative_sheets().collect(),
             declarative_fns: crate::declarative_fns().collect(),
             declarative_calls: crate::declarative_calls().collect(),
+            themes: crate::themes().collect(),
         }
     }
 
@@ -233,6 +236,7 @@ impl CatalogParts {
             declarative_sheets: read(value),
             declarative_fns: read(value),
             declarative_calls: read(value),
+            themes: read(value),
         })
     }
 
@@ -269,6 +273,7 @@ impl CatalogParts {
             declarative_sheets,
             declarative_fns,
             declarative_calls,
+            themes,
         } = other;
         self.components.extend(components);
         self.props_schemas.extend(props_schemas);
@@ -298,6 +303,7 @@ impl CatalogParts {
         self.declarative_sheets.extend(declarative_sheets);
         self.declarative_fns.extend(declarative_fns);
         self.declarative_calls.extend(declarative_calls);
+        self.themes.extend(themes);
     }
 
     /// [`extend`](Self::extend), but `other` wins: an entry of `self`
@@ -335,6 +341,7 @@ impl CatalogParts {
         drop_same(&mut self.declarative_sheets, &other.declarative_sheets, |e| (e.module_path, e.name));
         drop_same(&mut self.declarative_fns, &other.declarative_fns, |e| (e.module_path, e.name));
         drop_same(&mut self.declarative_calls, &other.declarative_calls, |e| (e.module_path, e.name));
+        drop_same(&mut self.themes, &other.themes, |e| (e.module_path, e.name));
         self.controls.retain(|c| !other.controls.iter().any(|o| o.module_path == c.module_path && o.name == c.name));
         self.extend(other);
     }
@@ -423,6 +430,7 @@ impl CatalogParts {
             "declarative_sheets": write(&self.declarative_sheets),
             "declarative_fns": write(&self.declarative_fns),
             "declarative_calls": write(&self.declarative_calls),
+            "themes": write(&self.themes),
         })
     }
 }

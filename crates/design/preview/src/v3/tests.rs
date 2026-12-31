@@ -335,6 +335,29 @@ fn s6_a_drawing_is_visible_only_with_content_that_has_an_area() {
     assert!(tree(json!({"width": 390, "height": 0, "children": [{"width": 100, "height": 40, "content": true}]})));
 }
 
+/// T-30.3: a design whose theme is Rust's draws in its modes, from the
+/// upload alone: idea's page colour, light and dark.
+#[test]
+fn t30_a_rust_theme_draws_in_both_modes() {
+    let idea = kit().source.theme("idea_theme::idea").expect("the stock kit has its theme");
+    let mut upload = showcase_upload();
+    upload["app"] = Json::Null;
+    upload["kind"] = json!("screen");
+    upload["definitions"] = json!({"home": {"format": 3, "kind": "screen", "name": "Home", "body": [{"id": "page", "c": "view"}]}});
+    upload["root"] = json!("home");
+    upload["tokens"] = Json::Null;
+    upload["themes"] = json!([idea.theme]);
+    upload["rust_tokens"] = json!({"idea_theme::idea": idea.tokens});
+    upload["offered"] = json!(["idea_theme::idea"]);
+    upload["theme"] = json!("idea_theme::idea");
+    let m = mount(request(upload, BTreeMap::new()));
+    for (mode, page) in [("dark", idea_ui::dark_theme()), ("light", idea_ui::light_theme())] {
+        assert_eq!(m.control(json!({"mode": mode})), json!({}));
+        let paper = m.h.world.enter(|| m.frame.paper()).expect("a page colour");
+        assert_eq!(paper.to_lowercase(), page.colors.background.value().0.to_lowercase(), "{mode}");
+    }
+}
+
 /// S-7: a call the interpreter can't make reaches the page each time it
 /// runs, with its arguments.
 #[test]

@@ -8,6 +8,11 @@
 //! - `design/**/*.component.json` and `*.screen.json`: definitions;
 //! - `design/*.app.json`: apps (routes, navigator, token set, themes).
 //!
+//! Beside them are the themes written in Rust, the project's and its
+//! dependencies' (§9.7): an app starts in one, or a theme file extends one,
+//! by its path (`app::acme`, `idea_theme::idea`), and it brings its own
+//! token set.
+//!
 //! The kind comes from the file's `kind` field, not its name, so a file
 //! anywhere under `design/` is found. A file whose `format` isn't 3, or
 //! that carries format 2's `kit` or `tree`, is format 2: retired (D-5),
@@ -32,9 +37,9 @@ use std::sync::{Arc, OnceLock};
 
 use design_manifest::Manifest;
 use design_model::v3::{
-    self, App, AppFiles, DefKind, Definition, Library, PropType, ResolvedTheme, Scope, Theme, TokenSet, ToneGroup, FORMAT_3,
+    self, is_rust_theme, App, AppFiles, DefKind, Definition, Library, PropType, ResolvedTheme, Scope, Theme, TokenSet, ToneGroup, FORMAT_3,
 };
-use design_model::vocab::{ControlValue, FnSpec, SourceCatalog, SourceComponent, Vocabulary, PROJECT_CRATE};
+use design_model::vocab::{ControlValue, FnSpec, SourceCatalog, SourceComponent, SourceTheme, Vocabulary, PROJECT_CRATE};
 use design_model::{Diagnostic, Severity};
 use design_source::Snapshot;
 use serde_json::{json, Value as Json};
@@ -359,6 +364,8 @@ pub struct Project {
     pub files: BTreeMap<String, File>,
     /// Files under `design/` that aren't readable format 3, with why.
     pub unreadable: BTreeMap<String, String>,
+    /// The Rust read for the project, for its themes ([`Self::with_rust`]).
+    pub rust: Arc<SourceCatalog>,
 }
 
 impl Project {
@@ -382,6 +389,17 @@ impl Project {
         p
     }
 
+    /// This project with the themes written in Rust that `catalogued` read.
+    pub fn with_rust(mut self, catalogued: &Catalogued) -> Project {
+        self.rust = catalogued.source.clone();
+        self
+    }
+
+    /// Whether a file names a theme written in Rust.
+    pub fn names_rust_theme(&self) -> bool {
+        self.apps().any(|(_, a)| a.themes.iter().any(|t| is_rust_theme(t))) || self.themes().any(|(_, t)| t.extends.as_deref().is_some_and(is_rust_theme))
+    }
+
     /// Put (or replace) a file as it would be after a write, so a check
     /// sees an edit before it reaches disk.
     pub fn with(mut self, path: &str, file: File) -> Project {
@@ -396,8 +414,68 @@ impl Project {
         sets.iter().find(|(p, _)| *p == TOKENS_FILE).or(sets.first()).copied()
     }
 
+    /// The theme files.
     pub fn themes(&self) -> impl Iterator<Item = (&str, &Theme)> {
         self.files.iter().filter_map(|(p, f)| if let File::Theme(t) = f { Some((p.as_str(), t)) } else { None })
+    }
+
+    /// The theme called `name`: a file's, or the Rust one at that path.
+    pub fn theme_named(&self, name: &str) -> Option<&Theme> {
+        self.themes().map(|(_, t)| t).find(|t| t.name == name).or_else(|| self.rust.theme(name).map(|t| &t.theme))
+    }
+
+    /// The names of the themes a design with no app may draw in: the theme
+    /// files', or with none the project's own Rust ones. Beside theme files
+    /// those are what `design_generate` made of them.
+    pub fn theme_names(&self) -> Vec<String> {
+        let files: Vec<String> = self.themes().map(|(_, t)| t.name.clone()).collect();
+        if !files.is_empty() {
+            return files;
+        }
+        self.rust.themes.iter().filter(|t| t.krate == PROJECT_CRATE).map(|t| t.path().to_owned()).collect()
+    }
+
+    /// The Rust theme `theme` is or extends, through any files between.
+    pub fn rust_base(&self, theme: &Theme) -> Option<&SourceTheme> {
+        let mut at = theme;
+        for _ in 0..=self.files.len() {
+            if let Some(rust) = self.rust.theme(&at.name) {
+                return Some(rust);
+            }
+            at = self.theme_named(at.extends.as_deref()?)?;
+        }
+        None
+    }
+
+    /// The token set of the generated module, and its file: the project's,
+    /// with the tokens of the Rust themes its theme files extend, whose
+    /// values the module holds too. A project that only extends Rust themes
+    /// has no file of its own, and the module's set is theirs.
+    fn generated_set(&self) -> Option<(Option<&str>, TokenSet)> {
+        let (path, mut set) = match self.token_set() {
+            Some((path, set)) => (Some(path), set.clone()),
+            None => {
+                self.themes().find_map(|(_, t)| self.rust_base(t))?;
+                let empty = TokenSet { format: v3::FORMAT_3, kind: "tokens".into(), name: starter_tokens().name, groups: Default::default() };
+                (None, empty)
+            }
+        };
+        let mut names: BTreeSet<String> = set.tokens().into_iter().map(|(name, _)| name).collect();
+        for base in self.themes().filter_map(|(_, t)| self.rust_base(t)) {
+            for (group, tokens) in base.tokens.groups.iter() {
+                for (token, kind) in tokens.iter() {
+                    if names.insert(v3::theme::set_token(group, token)) {
+                        if set.groups.get(group).is_none() {
+                            set.groups.insert(group, Default::default());
+                        }
+                        if let Some(held) = set.groups.get_mut(group) {
+                            held.insert(token, kind.clone());
+                        }
+                    }
+                }
+            }
+        }
+        Some((path, set))
     }
 
     pub fn definitions(&self) -> impl Iterator<Item = (&str, &Definition)> {
@@ -408,18 +486,14 @@ impl Project {
         self.files.iter().filter_map(|(p, f)| if let File::App(a) = f { Some((p.as_str(), a)) } else { None })
     }
 
-    /// Every theme, each with the project's token set (an empty one when
-    /// the project has none, so the theme's tokens are reported unknown).
+    /// Every theme: the files', each with the project's token set (an empty
+    /// one when the project has none, so the theme's tokens are reported
+    /// unknown), and the Rust ones, each with its own.
     pub fn library(&self) -> Library {
-        let set = self.token_set().map(|(_, t)| t.clone()).unwrap_or_else(|| TokenSet {
-            format: FORMAT_3,
-            kind: "tokens".into(),
-            name: "Tokens".into(),
-            groups: Default::default(),
-        });
-        let mut lib = Library::new();
-        for (_, theme) in self.themes() {
-            lib.add(theme.clone(), set.clone());
+        let themes: Vec<Theme> = self.themes().map(|(_, t)| t.clone()).collect();
+        let mut lib = Library::of(self.token_set().map(|(_, t)| t), &themes, &BTreeMap::new());
+        for t in &self.rust.themes {
+            lib.add(t.theme.clone(), t.tokens.clone());
         }
         lib
     }
@@ -445,7 +519,7 @@ impl Project {
                 };
             }
         }
-        let names: Vec<String> = self.themes().map(|(_, t)| t.name.clone()).collect();
+        let names = self.theme_names();
         match names.len() {
             0 => ThemeView {
                 kinds: set_kinds(),
@@ -500,7 +574,20 @@ impl AppFiles for Project {
         }
     }
 
+    fn brings_tokens(&self, path: &str) -> bool {
+        match self.files.get(path) {
+            Some(File::Theme(t)) => self.rust_base(t).is_some(),
+            _ => is_rust_theme(path),
+        }
+    }
+
     fn theme(&self, path: &str) -> Result<String, String> {
+        if is_rust_theme(path) {
+            return match self.rust.theme(path) {
+                Some(t) => Ok(t.path().to_owned()),
+                None => Err("no `#[theme]` fn read from Rust gives this theme; vocabulary with kind theme lists them".into()),
+            };
+        }
         match self.files.get(path) {
             Some(File::Theme(t)) => Ok(t.name.clone()),
             Some(other) => Err(format!("is a {} file", other.kind())),
@@ -521,6 +608,11 @@ pub struct ThemeView {
 impl ThemeView {
     fn of(t: &ResolvedTheme, note: String) -> ThemeView {
         ThemeView { kinds: t.kinds.clone(), groups: t.groups.clone(), note }
+    }
+
+    /// Whether `name` is a tone's token, which [`Self::groups`] lists.
+    pub fn is_tone(&self, name: &str) -> bool {
+        self.groups.iter().any(|(group, g)| g.members.iter().any(|m| g.tokens.iter().any(|t| v3::derive::tone_token(group, m, t) == name)))
     }
 
     /// Only what every theme has: the token names with one kind in all,
@@ -722,7 +814,7 @@ pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked 
             }
         }
         Some(File::Theme(theme)) => {
-            if project.token_set().is_none() {
+            if project.token_set().is_none() && project.rust_base(theme).is_none() {
                 found.push(here(Diagnostic::error("tokens", None, None, format!("no token set: a theme fills the tokens {TOKENS_FILE} declares"))));
             }
             found.extend(v3::resolve(&theme.name, &project.library(), manifest()).1.into_iter().map(here));
@@ -756,8 +848,15 @@ pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked 
             d.message += " in the stock kit's catalog, which doesn't list the project's functions (--project-host does)";
         }
     }
-    // A component missing from the source may be in a file that doesn't parse.
-    if found.iter().any(|(_, d)| d.code == "unknown-component") {
+    // A component or a theme missing from the source may be in a file that
+    // doesn't parse, or hold a value that can't be read.
+    let missing = |d: &Diagnostic| match d.code.as_ref() {
+        "unknown-component" => true,
+        "theme" => d.at.as_deref().and_then(|at| at.strip_prefix("themes.")).is_some_and(is_rust_theme),
+        "unknown-theme" => d.message.split('`').any(is_rust_theme),
+        _ => false,
+    };
+    if found.iter().any(|(_, d)| missing(d)) {
         rust.extend(crate::rust::source_problems(catalogued));
     }
     let mut problems: Vec<Problem> = found
@@ -812,7 +911,7 @@ pub fn resolved_theme(project: &Project, name: &str) -> Json {
     let mut chain: Vec<&Theme> = Vec::new();
     let mut next = Some(name.to_owned());
     while let Some(n) = next.take() {
-        let Some((_, t)) = project.themes().find(|(_, t)| t.name == n) else { break };
+        let Some(t) = project.theme_named(&n) else { break };
         if chain.iter().any(|c| c.name == t.name) {
             break;
         }
@@ -1085,7 +1184,7 @@ pub struct Generated {
 /// The Rust for the design file at `path` (§9.3): a definition's module
 /// and the modules of the project components it places (transitively);
 /// for an app, every routed screen's; and the token module (the token set
-/// and every theme, as `#[derive(Tokens)]` and theme constructors) for
+/// and every theme file, as `#[derive(Tokens)]` and `#[theme]` fns) for
 /// any of them, and for a token set or theme file on its own. `notes`
 /// says what wasn't generated and why. The caller checks the files first:
 /// this reports codegen's own refusals only.
@@ -1144,24 +1243,29 @@ pub fn generate(project: &Project, path: &str, options: &design_codegen::v3::Opt
             _ => return Err(format!("{tpath}: the theme `{}` doesn't resolve; run design_check on it", theme.name)),
         }
     }
-    let set = project.token_set();
+    let set = project.generated_set();
     let mut out = Vec::new();
     let mut errors = Vec::new();
-    match set {
+    match &set {
         Some((set_path, set)) if !themes.is_empty() => {
-            let mut sources = vec![set_path];
+            let mut sources: Vec<&str> = set_path.iter().copied().collect();
             sources.extend(project.themes().map(|(p, _)| p));
-            match design_codegen::v3::generate_tokens(set, &themes, manifest(), options, &sources) {
+            let files: Vec<_> = project.themes().zip(&themes).map(|((_, theme), resolved)| design_codegen::v3::ThemeFile { theme, resolved }).collect();
+            match design_codegen::v3::generate_tokens(set, &files, manifest(), options, &sources) {
                 Ok(f) => out.push(Generated { path: format!("{GENERATED_DIR}/{}", f.path), text: f.text, once: false }),
-                Err(e) => errors.push(format!("{set_path}: {e}")),
+                Err(e) => errors.push(format!("{}: {e}", sources[0])),
             }
         }
         Some(_) => notes.push("No theme: the token module needs one to give its tokens values; add one with design_new.".into()),
+        // The design's theme is Rust's, which a design file has no name for.
+        None if !project.theme_names().is_empty() || project.names_rust_theme() => notes.push(format!(
+            "The theme is written in Rust, so no token module is generated, and a sheet's tokens have no Rust name here: a theme file that extends it (design_new with kind theme) gives them one."
+        )),
         None => {}
     }
     let cg = design_codegen::v3::Project {
         manifest: manifest(),
-        tokens: set.map(|(_, t)| t),
+        tokens: set.as_ref().map(|(_, t)| t),
         themes: &themes,
         definitions: defs.iter().map(|(n, (_, d))| (n.clone(), *d)).collect(),
         options: options.clone(),

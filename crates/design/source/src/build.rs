@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use catalog_scan::plan::Graph;
 use catalog_scan::read::{link, CrateRead, Linked};
 use design_manifest::Manifest;
-use design_model::v3::{Definition, LibraryTokens, PropDecl, PropType};
-use design_model::vocab::{FnSpec, SourceCatalog, SourceComponent, SourceCrate, PROJECT_CRATE};
+use design_model::v3::{resolve, Definition, Library, LibraryTokens, PropDecl, PropType};
+use design_model::has_errors;
+use design_model::vocab::{FnSpec, SourceCatalog, SourceComponent, SourceCrate, SourceTheme, PROJECT_CRATE};
 use mcp_catalog::{ComponentEntry, ResolvedCatalog};
 use serde_json::Value as Json;
 
@@ -58,7 +59,7 @@ pub(crate) fn build(
     graph: &Graph,
     set: &[usize],
     read: &HashMap<PathBuf, CrateRead>,
-    themes: &mut Themes,
+    shipped: &mut Themes,
     manifest: &Manifest,
     dir: &Path,
 ) -> (SourceCatalog, Vec<Problem>) {
@@ -101,6 +102,9 @@ pub(crate) fn build(
         })
         .collect();
 
+    let (themes, theirs) = theme_list(&names, manifest, &shown);
+    problems.extend(theirs);
+
     let mut crates: Vec<SourceCrate> = Vec::new();
     for &i in set {
         let krate = &graph.crates[i];
@@ -108,9 +112,12 @@ pub(crate) fn build(
         let mut tokens = LibraryTokens::default();
         if components.iter().any(|c| c.krate == name && c.definition.is_some()) {
             for d in closure(graph, i) {
-                // The project's own design data is the design.
+                // The project's own theme is the design's.
                 if Some(d) != graph.root {
-                    tokens.extend(themes.of(&graph.crates[d].dir, manifest));
+                    tokens.extend(match starting(&themes, names.namespace(d), manifest) {
+                        Some(tokens) => tokens,
+                        None => shipped.of(&graph.crates[d].dir, manifest),
+                    });
                 }
             }
         }
@@ -118,7 +125,66 @@ pub(crate) fn build(
         crates.push(SourceCrate { name, own_name, package: krate.package.clone(), version: krate.version.clone(), direct: krate.namespace.is_some(), tokens });
     }
     crates.sort_by(|a, b| a.name.cmp(&b.name));
-    (SourceCatalog { crates, components, functions }, problems)
+    (SourceCatalog { crates, components, functions, themes }, problems)
+}
+
+/// The crates' `#[theme]` themes as a design names them, and what is wrong
+/// with those of the crates that can change.
+fn theme_list(names: &Names, manifest: &Manifest, shown: &dyn Fn(&Path) -> String) -> (Vec<SourceTheme>, Vec<Problem>) {
+    let (read, wrong) = crate::themes::read(names.linked);
+    let local = |file: &Path| names.set.iter().any(|&i| names.graph.crates[i].local && file.starts_with(&names.graph.crates[i].dir));
+    let mut problems: Vec<Problem> =
+        wrong.into_iter().filter(|p| local(&p.file)).map(|p| Problem { file: shown(&p.file), line: p.line, message: p.message }).collect();
+    let mut themes: Vec<(SourceTheme, std::path::PathBuf)> = read
+        .into_iter()
+        .filter_map(|mut t| {
+            let i = names.krate(&t.krate)?;
+            t.theme.name = names.spelled(&t.theme.name);
+            t.theme.extends = t.theme.extends.map(|base| names.spelled(&base));
+            let own = Some(i) == names.graph.root;
+            let fns = t
+                .fns
+                .into_iter()
+                .filter_map(|(mode, path)| {
+                    let public = names.linked.theme_fn(&path).or_else(|| own.then(|| path.clone()))?;
+                    names.graph.crates[i].namespace.is_some().then(|| (mode, names.imported(&public)))
+                })
+                .collect();
+            let krate = names.namespace(i).to_string();
+            Some((SourceTheme { krate, file: shown(&t.file), line: t.line as u32, tokens: t.set, theme: t.theme, fns }, t.file))
+        })
+        .collect();
+    // A theme that doesn't resolve isn't one: a formula naming no token, or
+    // one that isn't a colour.
+    let library = library(themes.iter().map(|(t, _)| t));
+    themes.retain(|(t, file)| {
+        let (resolved, found) = resolve(t.path(), &library, manifest);
+        let ok = resolved.is_some() && !has_errors(&found);
+        if !ok && local(file) {
+            let errors = found.iter().filter(|d| d.severity == design_model::Severity::Error);
+            problems.extend(errors.map(|d| Problem { file: t.file.clone(), line: t.line as usize, message: d.message.clone() }));
+        }
+        ok
+    });
+    let mut themes: Vec<SourceTheme> = themes.into_iter().map(|(t, _)| t).collect();
+    themes.sort_by(|a, b| (&a.krate, a.path()).cmp(&(&b.krate, b.path())));
+    (themes, problems)
+}
+
+fn library<'t>(themes: impl Iterator<Item = &'t SourceTheme>) -> Library {
+    let mut library = Library::new();
+    for t in themes {
+        library.add(t.theme.clone(), t.tokens.clone());
+    }
+    library
+}
+
+/// Every token of the first theme of the crate `krate`, at its starting
+/// mode; `None` for a crate that declares none.
+fn starting(themes: &[SourceTheme], krate: &str, manifest: &Manifest) -> Option<LibraryTokens> {
+    let theme = themes.iter().find(|t| t.krate == krate)?;
+    let resolved = resolve(theme.path(), &library(themes.iter()), manifest).0?;
+    Some(LibraryTokens::of_theme(&resolved))
 }
 
 /// Each component's path in a design: `<crate>::<Name>`, and the full module

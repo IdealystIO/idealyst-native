@@ -111,6 +111,22 @@
 //! tokens, so a misspelled key doesn't silently paint the first tone. The
 //! one-owner claim below covers the static names only.
 //!
+//! A namespace can be a group as well: `#[tokens(tones)]` on a struct whose
+//! fields all have one type (`Intents { primary: IntentColors, … }`) makes
+//! those fields the group's members for the design tools. Its accessors stay
+//! a namespace's (`t.intent.primary.solid_bg()`). `computed(soft_bg_hover:
+//! Color = "…")` there gives every member a token more, with no accessor, and
+//! `also = "intent"` gives the group the members of another, each token that
+//! group's own value.
+//!
+//! # Derived colours
+//!
+//! A [`Derived<Color>`](Derived) field holds a colour, or a `derived!`
+//! formula over other tokens (`derived!(mix(color.border, black, 10%))`).
+//! `computed(name: Color = "…")` takes the same formulas. They are computed
+//! in [`Tokens::token_entries`], when every value the theme sets is known, so
+//! an override moves what is derived from it (see [`derived`]).
+//!
 //! # Ownership
 //!
 //! Every token name belongs to ONE set per world. `install` / `set` claim
@@ -136,12 +152,19 @@
 //! inside the mounted world (inside `app()`), like every theme install;
 //! `set` is also safe from an event handler.
 
+mod derived;
+
 use std::any::TypeId;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use runtime_shared::{Color, ColorScheme, Length, ThemePalette, TokenEntry, TokenValue, Tokenized};
+
+use derived::Pending;
+pub use derived::{Derived, Formula, Percent, Srgb8, ToneSet, __unsettled};
+#[doc(hidden)]
+pub use derived::__join;
 
 mod sealed {
     pub trait Sealed {}
@@ -226,6 +249,12 @@ pub trait TokenLeaf {
     type Value: TokenPrimitive;
     /// This leaf's value.
     fn token_value(&self) -> Self::Value;
+    /// The formula this leaf's value comes from, for a [`Derived`] field
+    /// that holds one.
+    #[doc(hidden)]
+    fn formula(&self) -> Option<&'static Formula> {
+        None
+    }
 }
 
 impl TokenLeaf for Color {
@@ -334,6 +363,61 @@ pub trait TokenField: 'static {
     /// `#[tokens(flatten)]`, transitively. A set may install names a set it
     /// embeds already owns (see `ThemeCtx::claim_token_names`).
     fn embedded_sets(_out: &mut Vec<TypeId>) {}
+
+    /// Append this field's formulas, each with its leaf's index; the field's
+    /// first leaf is at `at`.
+    #[doc(hidden)]
+    fn collect_formulas(&self, _at: usize, _out: &mut Vec<(usize, &'static Formula)>) {}
+
+    /// Append the formulas of every tone group this field contains, in group
+    /// order.
+    #[doc(hidden)]
+    fn collect_tone_formulas(&self, _out: &mut Vec<ToneFormulas>) {}
+
+    /// Append each namespace of this field that is a tone group
+    /// (`#[tokens(tones)]` on its struct). `name` is what the field's token
+    /// names start with.
+    #[doc(hidden)]
+    fn tone_sets(_name: &str, _out: &mut Vec<ToneSet>) {}
+
+    /// The set's `#[tokens(skip)]` fields, and those of the sets in it: what
+    /// a `#[theme]` fn may give any expression.
+    #[doc(hidden)]
+    const NOT_TOKENS: &'static [NotToken] = &[];
+}
+
+/// A field whose value a `#[theme]` fn may compute, or a namespace or tone
+/// group that may have such fields.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct NotToken {
+    pub field: &'static str,
+    /// The field itself is `#[tokens(skip)]`.
+    pub skip: bool,
+    /// Those of the set the field holds.
+    pub within: &'static [NotToken],
+}
+
+/// Fails to compile with `message` when the field at `path` is a token.
+/// `#[theme]` calls it for each value that isn't data, as an array's length.
+#[doc(hidden)]
+pub const fn __theme_value(mut fields: &'static [NotToken], path: &[&str], message: &'static str) -> usize {
+    let mut at = 0;
+    while at < path.len() {
+        let mut i = 0;
+        while i < fields.len() && !str_eq(fields[i].field, path[at]) {
+            i += 1;
+        }
+        if i == fields.len() {
+            break;
+        }
+        if fields[i].skip {
+            return 0;
+        }
+        fields = fields[i].within;
+        at += 1;
+    }
+    panic!("{}", message)
 }
 
 impl<T: TokenLeaf + 'static> TokenField for T {
@@ -354,6 +438,12 @@ impl<T: TokenLeaf + 'static> TokenField for T {
     fn collect_values(&self, out: &mut Vec<TokenValue>) {
         out.push(self.token_value().into_token_value());
     }
+
+    fn collect_formulas(&self, at: usize, out: &mut Vec<(usize, &'static Formula)>) {
+        if let Some(f) = self.formula() {
+            out.push((at, f));
+        }
+    }
 }
 
 /// A `#[derive(Tokens)]` struct — a token set. The derive implements it;
@@ -372,7 +462,8 @@ pub trait Tokens: TokenField + Clone {
     }
 
     /// The theme as registry entries — name and value per token, in
-    /// declaration order. What `install` / `set` publish.
+    /// declaration order, then the tone groups' tokens. What `install` /
+    /// `set` publish. Formulas are computed here, from this theme's values.
     fn token_entries(&self) -> Vec<TokenEntry>
     where
         Self: TokenTheme,
@@ -382,8 +473,18 @@ pub trait Tokens: TokenField + Clone {
         debug_assert_eq!(values.len(), Self::NAMES.len(), "derive emitted mismatched name/value tables");
         let mut entries: Vec<TokenEntry> =
             Self::NAMES.iter().zip(values).map(|(name, value)| TokenEntry { name, value }).collect();
+        let mut pending = static_formulas::<Self>(self);
+        let mut groups = Vec::new();
         if Self::TONE_GROUPS > 0 {
-            tone_entries::<Self>(self, &mut entries);
+            tone_entries::<Self>(self, &mut entries, &mut pending, &mut groups);
+        }
+        let mut sets = Vec::new();
+        Self::tone_sets(Self::PREFIX, &mut sets);
+        if !sets.is_empty() {
+            derived::tone_set_entries(Self::NAME, Self::PREFIX, &sets, &groups, &mut entries, &mut pending);
+        }
+        if !pending.is_empty() {
+            derived::settle(Self::NAME, Self::PREFIX, &mut entries, pending);
         }
         entries
     }
@@ -595,9 +696,16 @@ fn default_values<R: TokenTheme>() -> Rc<[TokenValue]> {
         return values;
     }
     // Built outside the borrow: `default_theme` is author code.
-    let mut values = Vec::with_capacity(R::LEAF_COUNT);
-    R::default_theme().collect_values(&mut values);
-    let values: Rc<[TokenValue]> = values.into();
+    let theme = R::default_theme();
+    let mut formulas = Vec::new();
+    theme.collect_formulas(0, &mut formulas);
+    let values: Rc<[TokenValue]> = if formulas.is_empty() {
+        let mut values = Vec::with_capacity(R::LEAF_COUNT);
+        theme.collect_values(&mut values);
+        values.into()
+    } else {
+        theme.token_entries().into_iter().take(R::LEAF_COUNT).map(|e| e.value).collect()
+    };
     DEFAULT_VALUES.with(|m| m.borrow_mut().insert(key, values.clone()));
     values
 }
@@ -931,6 +1039,11 @@ impl<S> ToneGroup<S> {
 #[doc(hidden)]
 pub type ToneMembers = Vec<(String, Vec<TokenValue>)>;
 
+/// One tone group's formulas: the member's index, the leaf's index in the
+/// shape, and the formula.
+#[doc(hidden)]
+pub type ToneFormulas = Vec<(usize, usize, &'static Formula)>;
+
 /// The field type a `#[tokens(tones)]` field must have: a [`ToneGroup`].
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -943,6 +1056,8 @@ pub trait ToneGroupField {
     type Shape: TokenField;
     /// Append this group's members.
     fn collect_members(&self, out: &mut Vec<ToneMembers>);
+    /// Append this group's formulas.
+    fn collect_formulas(&self, _out: &mut Vec<ToneFormulas>) {}
 }
 
 impl<S: TokenField> ToneGroupField for ToneGroup<S> {
@@ -958,6 +1073,15 @@ impl<S: TokenField> ToneGroupField for ToneGroup<S> {
                 })
                 .collect(),
         );
+    }
+    fn collect_formulas(&self, out: &mut Vec<ToneFormulas>) {
+        let mut found = Vec::new();
+        for (member, (_, value)) in self.members.iter().enumerate() {
+            let mut formulas = Vec::new();
+            value.collect_formulas(0, &mut formulas);
+            found.extend(formulas.into_iter().map(|(leaf, f)| (member, leaf, f)));
+        }
+        out.push(found);
     }
 }
 
@@ -1058,8 +1182,17 @@ fn default_tones<R: TokenTheme>() -> Rc<[ToneMembers]> {
         return t;
     }
     // Built outside the borrow: `default_theme` is author code.
-    let mut out = Vec::new();
-    R::default_theme().collect_tone_members(&mut out);
+    let mut out: Vec<ToneMembers> = Vec::new();
+    let theme = R::default_theme();
+    theme.collect_tone_members(&mut out);
+    let mut formulas = Vec::new();
+    theme.collect_tone_formulas(&mut formulas);
+    if formulas.iter().any(|f| !f.is_empty()) {
+        // The theme's entries have the groups' leaves in this order.
+        let settled = theme.token_entries().into_iter().skip(R::LEAF_COUNT).map(|e| e.value);
+        let places = out.iter_mut().flatten().flat_map(|(_, values)| values);
+        places.zip(settled).for_each(|(place, value)| *place = value);
+    }
     let t: Rc<[ToneMembers]> = out.into();
     DEFAULT_TONES.with(|m| m.borrow_mut().insert(key, t.clone()));
     t
@@ -1170,12 +1303,52 @@ fn warn_unresolved_tone<R: TokenTheme>(index: usize, key: &str, member: &ToneMem
     );
 }
 
-/// Append `theme`'s tone tokens to its static entries.
-fn tone_entries<R: TokenTheme>(theme: &R, entries: &mut Vec<TokenEntry>) {
+/// `theme`'s formulas outside its tone groups, waiting for the values they
+/// read.
+fn static_formulas<R: TokenTheme>(theme: &R) -> Vec<Pending> {
+    let mut found = Vec::new();
+    theme.collect_formulas(0, &mut found);
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let mut scopes = Vec::with_capacity(R::LEAF_COUNT);
+    leaf_scopes(R::NODES, R::PREFIX, &mut scopes);
+    found.into_iter().map(|(at, f)| Pending { entry: at, scope: scopes[at].clone(), from: derived::Source::Formula(f) }).collect()
+}
+
+/// What the names of each leaf's set start with, in name-table order.
+fn leaf_scopes(nodes: &[TokenNode], name: &str, out: &mut Vec<String>) {
+    for node in nodes.iter().filter(|n| !n.tones) {
+        if node.flatten {
+            leaf_scopes(node.children, name, out);
+        } else if node.kind.is_some() {
+            out.push(name.to_string());
+        } else {
+            leaf_scopes(node.children, &join(name, node.name, '-'), out);
+        }
+    }
+}
+
+/// Append `theme`'s tone tokens to its static entries, their formulas to
+/// `pending`, and each group's name and keys to `keys`.
+fn tone_entries<R: TokenTheme>(
+    theme: &R,
+    entries: &mut Vec<TokenEntry>,
+    pending: &mut Vec<Pending>,
+    keys: &mut Vec<(String, Vec<String>)>,
+) {
     let groups = groups::<R>();
     let mut members = Vec::with_capacity(R::TONE_GROUPS);
     theme.collect_tone_members(&mut members);
-    for (info, group) in groups.iter().zip(members) {
+    let mut formulas = Vec::with_capacity(R::TONE_GROUPS);
+    theme.collect_tone_formulas(&mut formulas);
+    for (i, (info, group)) in groups.iter().zip(members).enumerate() {
+        keys.push((info.name.clone(), group.iter().map(|(key, _)| key.clone()).collect()));
+        let start = entries.len();
+        for (member, leaf, f) in formulas.get(i).into_iter().flatten() {
+            let scope = join(&info.name, &group[*member].0, '-');
+            pending.push(Pending { entry: start + member * info.leaves.len() + leaf, scope, from: derived::Source::Formula(f) });
+        }
         for (key, values) in group {
             debug_assert_eq!(values.len(), info.leaves.len(), "tone shape and values disagree");
             for ((leaf, _), value) in info.leaves.iter().zip(values) {

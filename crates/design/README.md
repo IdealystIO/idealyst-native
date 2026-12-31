@@ -26,7 +26,7 @@ field, not its name.
 | `design/themes/<name>.theme.json` | `theme` | Values for the token set: shared `tokens`, `modes` (light and dark override what differs), `extends`, tone `tones` and `derive` formulas. |
 | `design/<name>.component.json` | `component` | A declarative component: typed `props`, `sheets`, and a `body` of primitives, `app::<Name>` components, slots, `if`, `match` and `for` nodes. |
 | `design/<name>.screen.json` | `screen` | A definition with no props that a route mounts. |
-| `design/<name>.app.json` | `app` | `routes` (`id`, `path`, `label`, `screen`), `navigator` (`swap` or `stack`), `tokens` (the token set file), `themes` (theme files) and `default_theme` (a theme's name; the first theme when absent). |
+| `design/<name>.app.json` | `app` | `routes` (`id`, `path`, `label`, `screen`), `navigator` (`swap` or `stack`), `tokens` (the token set file), `themes` (theme files, or Rust themes by path) and `default_theme` (a theme's name; the first theme when absent). |
 
 **Component names.** The first segment of a component path is its
 namespace: `app` is this project, and every other namespace is a crate the
@@ -73,6 +73,24 @@ vocabulary.
   (`unread-token`). A design file still has only its own token set.
 - Source that can't be read is an error at its file and line (`rust-source`)
   for the designs that reach it.
+
+**Themes written in Rust.** A theme whose modes are `#[theme]` fns
+([styling](../../docs/styling.md)) is read the same way, from the project or
+any crate in its dependency graph, with every mode it has.
+- A design names it by path: `app::acme` for the project's,
+  `idea_theme::idea` for idea-ui's. An app's `themes` and a theme file's
+  `extends` take that path beside a file's name.
+- It brings its own token set, so a theme file that extends one needs no
+  `design/tokens.json`.
+- With no theme file, the project's own Rust themes are the ones a design
+  runs under. With theme files they are left out, being what
+  `design_generate` made from those.
+- It is read only here: `design_edit` can't change it. `vocabulary` with
+  kind `theme` lists them with their files and lines.
+- A value that isn't data (a call, arithmetic, `if`) is a `rust-source`
+  error at its line, and the theme is missing until it is fixed.
+- A theme with no `#[theme]` isn't seen. A definition that names its tokens
+  gets `unread-token`, or `unknown-token` in a design file.
 
 **`design_new`** takes `kind` `screen` (default), `component`, `app`,
 `tokens` or `theme`.
@@ -180,6 +198,8 @@ still loads and is saved as `call`.
   property's value shape;
 - `type`: an enum's variants or a struct's fields;
 - `token`: the token set and the tone groups;
+- `theme`: the themes, files by name and Rust ones by path, with their
+  modes;
 - `component`: the components a definition can place, grouped by namespace:
   the project's (`app::<Name>`), and its dependencies' declarative ones and
   those placed with `"native": true`. With `name`, one component's props, its
@@ -207,10 +227,13 @@ still loads and is saved as `call`.
   makes it, or else the placed component's.
 - Every generate also writes the token module (`app_tokens.rs`): a
   `#[derive(Tokens)]` struct per group and per tone group, the set's
-  struct with `#[tokens(tones)] ToneGroup` fields, a constructor per theme
-  mode (`brand_light()`) with every value a literal (derived values
-  computed now) and `install_<theme>()`. A token set or theme file on its
-  own generates only this module.
+  struct with `#[tokens(tones)] ToneGroup` fields, a `#[theme]` fn per
+  theme mode (`brand_light()`) and `install_<theme>()`. Values every mode
+  shares are written once: the other modes, and a theme that extends
+  another, take the rest with `..`. A `derive` formula is `derived!`, so its
+  field is a `Derived<Color>`. A theme that extends a Rust one has every
+  value written out. A token set or theme file on its own generates only
+  this module.
 - An event prop `on_change` is the parameter `change: Event<bool>`, or
   `on_change` when `change` is another prop, a function a handler calls
   or a Rust keyword. Its payload keeps the type its value has (a tab's

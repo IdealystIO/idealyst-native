@@ -190,3 +190,25 @@ fn regression_a_definitions_handler_names_the_imported_function_it_calls() {
     let def = catalog.declarative_definition(row).unwrap();
     assert_eq!(def["body"][0]["props"]["on_click"]["call"], "kit::actions::save", "{def}");
 }
+
+/// A theme fn with a wrong attribute is a problem at its line, and costs only
+/// itself. Without the attribute it is a fn a theme may call.
+#[test]
+fn a_theme_fn_with_a_wrong_attribute_is_a_problem_at_its_line() {
+    let k = krate("kit");
+    let theme = |attr: &str| format!("{DOT}\n{attr}\npub fn acme() -> T {{ T {{ a: 1.0 }} }}\n#[derive(Tokens)]\npub struct T {{ a: f32 }}\n");
+    let files = Files::new(&[("lib.rs", &theme("#[theme(name = \"acme\", mode = \"light\")]"))]);
+    let good = files.read(&k, None);
+    assert_eq!(good.problems().count(), 0);
+    let kind = |read: &CrateRead| link(&[(&k, read)]).themes.get("kit::acme").map(|t| t.kind);
+    assert_eq!(kind(&good), Some(catalog_scan::read::ThemeItemKind::Theme));
+
+    files.write("lib.rs", &theme("#[theme(name = \"acme\")]"));
+    let broken = files.read(&k, None);
+    let problems: Vec<_> = broken.problems().collect();
+    assert_eq!((problems.len(), problems[0].line), (1, 4), "{problems:?}");
+    assert_eq!(names(&k, &broken), ["kit::Dot"]);
+
+    files.write("lib.rs", &theme(""));
+    assert_eq!(kind(&files.read(&k, None)), Some(catalog_scan::read::ThemeItemKind::Fn));
+}

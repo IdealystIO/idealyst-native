@@ -24,10 +24,11 @@
 //! files first.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use design_mcp::format3::{self, Catalogued, Generated, Project};
-use design_model::v3::{Definition, PropType};
+use design_model::v3::{resolve, Definition, Library, PropType, ResolvedTheme};
+use runtime_core::{Length, TokenEntry, TokenValue, Tokens};
 use runtime_macros_declarative::sheet::{attach, lower_sheets, SheetLowering};
 use serde_json::{json, Value as Json};
 
@@ -465,24 +466,108 @@ fn visit_nodes(list: &mut Json, f: &mut dyn FnMut(&mut Json)) {
     }
 }
 
-/// The generated token module compiles in this crate, and its constructors
-/// hold the resolved theme's values, derived ones computed at generation
-/// (`color-border` is `mix(color-text, color-surface, 85%)`).
-#[test]
-fn generated_theme_constructors_hold_the_resolved_values() {
-    use design_fixture::v3_app_tokens::{brand_dark, brand_light};
-    let project = Project::load(&root());
-    let (theme, _) = design_model::v3::resolve("brand", &project.library(), format3::manifest());
-    let theme = theme.expect("brand resolves");
-    let value = |mode: &str, token: &str| {
-        let m = theme.modes.iter().find(|m| m.name == mode).unwrap();
-        m.values[token]["color"].as_str().unwrap().to_string()
-    };
-    for (mode, tokens) in [("light", brand_light()), ("dark", brand_dark())] {
-        assert_eq!(tokens.color.border.0, value(mode, "color-border"), "{mode}");
-        assert_eq!(tokens.color.surface.0, value(mode, "color-surface"), "{mode}");
+/// Write `file` at `v3/<folder>/`, or hold it to what is there.
+fn committed(folder: &str, file: &design_codegen::v3::File) {
+    let on_disk = root().join(folder).join(&file.path);
+    if std::env::var_os("UPDATE_GENERATED").is_some() {
+        std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
+        std::fs::write(&on_disk, &file.text).unwrap();
     }
-    assert_eq!(brand_light().color.border.0, "#DCDCDD");
+    assert_eq!(
+        std::fs::read_to_string(&on_disk).ok().as_deref(),
+        Some(file.text.as_str()),
+        "stale {} (rerun with UPDATE_GENERATED=1)",
+        on_disk.display()
+    );
+}
+
+/// What `theme` installs in `mode` is what its file resolves to.
+fn installs(theme: &ResolvedTheme, mode: &str, tokens: Vec<TokenEntry>) {
+    let values = &theme.mode(mode).unwrap().values;
+    let ours: BTreeMap<&str, Json> = tokens
+        .iter()
+        .map(|e| {
+            let value = match &e.value {
+                TokenValue::Color(c) => serde_json::json!({ "color": c.0 }),
+                TokenValue::Length(Length::Px(px)) => serde_json::json!({ "px": px }),
+                TokenValue::Length(Length::Full) => serde_json::json!({ "full": true }),
+                TokenValue::Number(n) => serde_json::json!({ "number": n }),
+                other => panic!("{other:?}"),
+            };
+            (e.name, value)
+        })
+        .collect();
+    let number = |v: &Json| v.as_object().and_then(|o| o.values().next()?.as_f64()).map(|n| n as f32);
+    for (name, value) in values {
+        let same = ours.get(name.as_str()).is_some_and(|o| o == value || (number(o).is_some() && number(o) == number(value)));
+        assert!(same, "{} {mode} {name}: {:?}, not {value}", theme.name, ours.get(name.as_str()));
+    }
+    assert_eq!(ours.len(), values.len());
+}
+
+/// The design files of `v3/<folder>`, with the module generated for them.
+fn tokens_of(folder: &str) -> (Project, design_codegen::v3::File) {
+    let project = Project::load(&root().join(folder));
+    for path in project.files.keys() {
+        let (text, errors) = format3::report(&project, path, &catalogued());
+        assert!(!errors, "{path}: {text}");
+    }
+    let (files, _) = format3::generate(&project, format3::TOKENS_FILE, &Default::default()).unwrap();
+    let [file] = &files[..] else { panic!("{files:?}") };
+    let name = file.path.rsplit('/').next().unwrap().to_string();
+    (project, design_codegen::v3::File { path: name, text: file.text.clone() })
+}
+
+/// T-30.6: every fixture theme's Rust compiles (it is a module of this
+/// crate), installs what the file resolves to, and reads back from source as
+/// the same theme: its values and formulas in every mode, its default mode
+/// and what it extends.
+#[test]
+fn generated_themes_install_and_read_back_as_their_files() {
+    use design_fixture::{v3_app_tokens as app, v3_extended_tokens as extended, v3_starter_tokens as starter};
+    let (project, file) = tokens_of("extended");
+    committed("extended", &file);
+    let mut starters = Library::new();
+    starters.add(format3::starter_theme(), format3::starter_tokens());
+    let resolved = |lib: &Library, name: &str| {
+        let (theme, diags) = resolve(name, lib, format3::manifest());
+        assert!(!design_model::has_errors(&diags), "{diags:?}");
+        theme.unwrap()
+    };
+    let own = |name: &str| resolved(&Project::load(&root()).library(), name);
+    let (shore, ocean, reef) = (resolved(&project.library(), "shore"), resolved(&project.library(), "ocean"), resolved(&project.library(), "reef"));
+    let (brand, default) = (own("brand"), resolved(&starters, "default"));
+    for (theme, mode, tokens) in [
+        (&shore, "light", extended::shore_light().token_entries()),
+        (&shore, "dark", extended::shore_dark().token_entries()),
+        (&ocean, "light", extended::ocean_light().token_entries()),
+        (&ocean, "dark", extended::ocean_dark().token_entries()),
+        (&reef, "light", extended::reef_light().token_entries()),
+        (&reef, "dark", extended::reef_dark().token_entries()),
+        (&reef, "dim", extended::reef_dim().token_entries()),
+        (&brand, "light", app::brand_light().token_entries()),
+        (&brand, "dark", app::brand_dark().token_entries()),
+        (&default, "light", starter::default_light().token_entries()),
+        (&default, "dark", starter::default_dark().token_entries()),
+    ] {
+        installs(theme, mode, tokens);
+    }
+
+    let read = design_source::Reader::new(Path::new(env!("CARGO_MANIFEST_DIR")), format3::manifest().clone()).read();
+    assert_eq!(read.problems, Vec::new());
+    let mut rust = Library::new();
+    for t in &read.catalog.themes {
+        rust.add(t.theme.clone(), t.tokens.clone());
+    }
+    for file in [&shore, &ocean, &reef, &brand, &default] {
+        let back = resolved(&rust, &format!("app::{}", file.name));
+        assert_eq!(back.modes, file.modes, "{}", file.name);
+        assert_eq!((&back.kinds, &back.groups, &back.default_mode), (&file.kinds, &file.groups, &file.default_mode), "{}", file.name);
+    }
+    let extends = |name: &str| read.catalog.theme(name).unwrap().theme.extends.clone();
+    assert_eq!(extends("app::ocean").as_deref(), Some("app::shore"));
+    // It has a mode its base lacks, so its values are written out.
+    assert_eq!(extends("app::reef"), None);
 }
 
 /// G-7: `design_new`'s starter token set, whose `type` group is a Rust
@@ -492,7 +577,6 @@ fn generated_theme_constructors_hold_the_resolved_values() {
 /// group's tokens `type-…`, the model's names, not `r#type-…` or `type--…`.
 #[test]
 fn g7_the_starter_token_set_generates_a_module_that_compiles() {
-    use design_model::v3::{resolve, Library};
     let set = format3::starter_tokens();
     let theme = format3::starter_theme();
     let mut lib = Library::new();
@@ -500,23 +584,15 @@ fn g7_the_starter_token_set_generates_a_module_that_compiles() {
     let (resolved, diags) = resolve(&theme.name, &lib, format3::manifest());
     assert!(!design_model::has_errors(&diags), "{diags:?}");
     let sources = [format3::TOKENS_FILE, "design/themes/default.theme.json"];
-    let file = design_codegen::v3::generate_tokens(&set, &[resolved.unwrap()], format3::manifest(), &Default::default(), &sources)
+    let resolved = resolved.unwrap();
+    let files = [design_codegen::v3::ThemeFile { theme: &theme, resolved: &resolved }];
+    let file = design_codegen::v3::generate_tokens(&set, &files, format3::manifest(), &Default::default(), &sources)
         .unwrap_or_else(|e| panic!("the starter token set doesn't generate: {e}"));
     assert!(file.text.contains("pub r#type: AppTokensType,"), "{}", file.text);
-    let on_disk = root().join("starter").join(&file.path);
-    if std::env::var_os("UPDATE_GENERATED").is_some() {
-        std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
-        std::fs::write(&on_disk, &file.text).unwrap();
-    }
-    assert_eq!(
-        std::fs::read_to_string(&on_disk).ok().as_deref(),
-        Some(file.text.as_str()),
-        "stale starter token module (rerun with UPDATE_GENERATED=1)"
-    );
+    committed("starter", &file);
 
     use design_fixture::v3_starter_tokens::{default_dark, default_light, AppTokens};
-    use runtime_core::Length;
-    use runtime_vocabulary::glue::{TokenTheme, Tokens};
+    use runtime_vocabulary::glue::TokenTheme;
     let light = default_light();
     assert_eq!(light.r#type.body_size, Length::Px(15.0));
     assert_eq!(light.r#type.body_line, 22.0);

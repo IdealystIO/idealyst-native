@@ -16,6 +16,12 @@ pub mod v3_app_tokens;
 #[path = "../v3/starter/app_tokens.rs"]
 pub mod v3_starter_tokens;
 
+/// The token module of `v3/extended/design/`: a theme with a tone group and
+/// formulas, one that extends it, and one that extends that with a mode of
+/// its own.
+#[path = "../v3/extended/extended_tokens.rs"]
+pub mod v3_extended_tokens;
+
 /// The generated format-3 definition modules, and the functions they call
 /// (`panel_slots`, `row_slots`: stubs the developer owns).
 #[path = "../v3/src/design"]

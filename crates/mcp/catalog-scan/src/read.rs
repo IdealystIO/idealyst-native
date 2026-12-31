@@ -19,6 +19,12 @@
 //! theme, which `scan` refuses, gives one marker row that says how its
 //! tokens are prefixed ([`theme_marker`]).
 //!
+//! What it adds: `#[theme]` fns and all their values name, as data
+//! ([`ThemeItem`]). A theme takes a const, a token struct or a private fn
+//! that registers nothing in a catalog, so only a reader of every crate's
+//! source can put its values together (docs/specs/3868-design-primitives.md
+//! §9.7).
+//!
 //! Token spans remember every text parsed on a thread, for as long as the
 //! thread lives, so a caller that reads repeatedly should run each read on a
 //! thread of its own. What comes back holds no tokens and can be sent.
@@ -33,6 +39,7 @@ use std::sync::Arc;
 
 use mcp_catalog::{CatalogParts, StyleTokenEntry, TokenDefault};
 use proc_macro2::{TokenStream, TokenTree};
+use serde_json::{json, Value as Json};
 
 use crate::imports::Imports;
 use crate::items::{self, TokItem};
@@ -64,9 +71,163 @@ struct FileRead {
 #[derive(Debug, Default, Clone)]
 struct Good {
     parts: CatalogParts,
+    themes: Vec<Arc<ThemeItem>>,
     names: Imports,
     macros: Vec<MacroText>,
     children: Vec<ChildMod>,
+}
+
+/// Something a theme's values are written with, as data
+/// (`runtime_macros_declarative::theme`'s nodes, each with its line).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThemeItem {
+    pub kind: ThemeItemKind,
+    pub module_path: String,
+    /// An associated fn's has its type (`LayoutTheme::standard`).
+    pub name: String,
+    pub file: PathBuf,
+    pub line: usize,
+    pub json: Json,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeItemKind {
+    /// A `#[theme]` fn: its arguments, `returns` and `value`.
+    Theme,
+    /// A `#[derive(Tokens)]` struct (`runtime_macros_expand::token_set_shape`),
+    /// or the `error` the derive gives for it.
+    Set,
+    /// A const: its `value`.
+    Const,
+    /// A fn of a file with a theme or a token set: its `params`, whether it
+    /// is `public`, and its `value`.
+    Fn,
+}
+
+impl ThemeItem {
+    /// The full path it is declared at.
+    pub fn path(&self) -> String {
+        format!("{}::{}", self.module_path, self.name)
+    }
+
+    pub(crate) fn new(kind: ThemeItemKind, func: &syn::ItemFn, of: Option<&str>, mut json: Json, ctx: &Ctx) -> ThemeItem {
+        let own = func.sig.ident.to_string();
+        let name = match of {
+            Some(of) => {
+                name_self(&mut json, of);
+                format!("{of}::{own}")
+            }
+            None => own,
+        };
+        ThemeItem { kind, module_path: ctx.module_path.clone(), name, file: ctx.file.clone(), line: ctx.at(func.sig.ident.span()), json }
+    }
+
+    /// A token struct, or a fn when the file is `themed`.
+    pub(crate) fn of_item(item: &TokItem, themed: bool, ctx: &Ctx) -> Option<ThemeItem> {
+        if crate::derives(&item.attrs, "Tokens") {
+            let input = syn::parse2::<syn::DeriveInput>(item.tokens()).ok()?;
+            let (json, line) = match runtime_macros_expand::token_set_shape(item.tokens()) {
+                Ok(json) => (json, ctx.at(input.ident.span())),
+                Err(e) => (serde_json::json!({ "error": e.to_string() }), ctx.at(e.span())),
+            };
+            return Some(ThemeItem {
+                kind: ThemeItemKind::Set,
+                module_path: ctx.module_path.clone(),
+                name: input.ident.to_string(),
+                file: ctx.file.clone(),
+                line,
+                json,
+            });
+        }
+        let func = themed.then(|| syn::parse2::<syn::ItemFn>(item.tokens()).ok()).flatten()?;
+        ThemeItem::of_fn(&func, None, ctx)
+    }
+
+    pub(crate) fn of_fn(func: &syn::ItemFn, of: Option<&str>, ctx: &Ctx) -> Option<ThemeItem> {
+        let sig = &func.sig;
+        if !sig.generics.params.is_empty() || sig.asyncness.is_some() || matches!(sig.output, syn::ReturnType::Default) {
+            return None;
+        }
+        let params: Option<Vec<String>> = sig
+            .inputs
+            .iter()
+            .map(|arg| match arg {
+                syn::FnArg::Receiver(_) => Some("self".to_string()),
+                syn::FnArg::Typed(t) => match &*t.pat {
+                    syn::Pat::Ident(p) => Some(p.ident.to_string()),
+                    _ => None,
+                },
+            })
+            .collect();
+        let params = params?;
+        let value = runtime_macros_declarative::theme::lower_fn(&func.block, &params).json;
+        let public = !matches!(func.vis, syn::Visibility::Inherited);
+        Some(ThemeItem::new(ThemeItemKind::Fn, func, of, json!({ "params": params, "public": public, "value": value }), ctx))
+    }
+
+    /// A const whose value is data.
+    pub(crate) fn of_const(item: &TokItem, ctx: &Ctx) -> Option<ThemeItem> {
+        let c = syn::parse2::<syn::ItemConst>(item.tokens()).ok()?;
+        let value = runtime_macros_declarative::theme::lower_const(&c.expr);
+        value.refusals.is_empty().then(|| ThemeItem {
+            kind: ThemeItemKind::Const,
+            module_path: ctx.module_path.clone(),
+            name: c.ident.to_string(),
+            file: ctx.file.clone(),
+            line: ctx.at(c.ident.span()),
+            json: json!({ "value": value.json }),
+        })
+    }
+}
+
+/// `Self` in `json`'s paths is the type `of`.
+fn name_self(json: &mut Json, of: &str) {
+    match json {
+        Json::Array(a) => a.iter_mut().for_each(|v| name_self(v, of)),
+        Json::Object(o) => {
+            for (key, v) in o.iter_mut() {
+                match v {
+                    Json::String(path) if matches!(key.as_str(), "ref" | "call" | "returns") => {
+                        if let Some(rest) = path.strip_prefix("Self").filter(|r| r.is_empty() || r.starts_with("::")) {
+                            *path = format!("{of}{rest}");
+                        }
+                    }
+                    v => name_self(v, of),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether `tokens` hold a `#[theme]`, a `#[tokens(…)]` or a
+/// `#[derive(Tokens)]`.
+pub(crate) fn holds_theme(tokens: &TokenStream) -> bool {
+    let mut hash = false;
+    for tt in tokens.clone() {
+        if let TokenTree::Group(g) = &tt {
+            if hash {
+                let last = crate::attr_path_last(&g.stream());
+                match last.as_deref() {
+                    Some("theme" | "tokens") => return true,
+                    Some("derive") if names_tokens(&g.stream()) => return true,
+                    _ => {}
+                }
+            } else if holds_theme(&g.stream()) {
+                return true;
+            }
+        }
+        hash = matches!(&tt, TokenTree::Punct(p) if p.as_char() == '#');
+    }
+    false
+}
+
+fn names_tokens(tokens: &TokenStream) -> bool {
+    tokens.clone().into_iter().any(|tt| match tt {
+        TokenTree::Ident(i) => i == "Tokens",
+        TokenTree::Group(g) => names_tokens(&g.stream()),
+        _ => false,
+    })
 }
 
 /// A `macro_rules!` as text: tokens can't leave the thread they were made on.
@@ -170,7 +331,7 @@ pub fn read(krate: &ScanCrate, macro_deps: &[MacroCrate], previous: Option<&Crat
                             module_path: module_path.clone(),
                             hash,
                             macros: None,
-                            good: Arc::new(Good { parts: CatalogParts::default(), names, macros, children }),
+                            good: Arc::new(Good { names, macros, children, ..Good::default() }),
                             problems: Vec::new(),
                             skipped: Vec::new(),
                         }
@@ -217,7 +378,8 @@ pub fn read(krate: &ScanCrate, macro_deps: &[MacroCrate], previous: Option<&Crat
         fresh
             .into_iter()
             .map(|(i, list)| {
-                scanner.lenient = Some(Lenient::default());
+                let themed = list.iter().any(|item| holds_theme(&item.tokens()));
+                scanner.lenient = Some(Lenient { themed, ..Lenient::default() });
                 let ctx = Ctx { krate: 0, module_path: files[i].module_path.clone(), file: files[i].file.clone(), line: None, depth: 0 };
                 let failed = scanner.items(list, &ctx).err();
                 let mut lenient = scanner.lenient.take().unwrap_or_default();
@@ -231,15 +393,16 @@ pub fn read(krate: &ScanCrate, macro_deps: &[MacroCrate], previous: Option<&Crat
         read.macros = lenient.used_table.then_some(macros);
         read.problems = lenient.problems.into_iter().map(|e| Problem { file: e.file, line: e.line, message: e.message }).collect();
         read.skipped = lenient.skipped;
-        // Broken now: its components stay as they last were.
-        let parts = match before.get(&(read.file.as_path(), read.module_path.as_str())) {
-            Some(old) if !read.problems.is_empty() => old.good.parts.clone(),
-            _ => parts,
+        let themes = lenient.themes.into_iter().map(Arc::new).collect();
+        // Broken now: its components and themes stay as they last were.
+        let (parts, themes) = match before.get(&(read.file.as_path(), read.module_path.as_str())) {
+            Some(old) if !read.problems.is_empty() => (old.good.parts.clone(), old.good.themes.clone()),
+            _ => (parts, themes),
         };
         match Arc::get_mut(&mut read.good) {
-            Some(good) => good.parts = parts,
+            Some(good) => (good.parts, good.themes) = (parts, themes),
             // Its text is as before, so only the entries are new.
-            None => read.good = Arc::new(Good { parts, ..(*read.good).clone() }),
+            None => read.good = Arc::new(Good { parts, themes, ..(*read.good).clone() }),
         }
     }
     CrateRead { files: files.into_iter().map(Arc::new).collect(), expanded }
@@ -255,6 +418,8 @@ pub struct Linked {
     public: HashMap<String, BTreeMap<String, String>>,
     /// Every function the source writes out, by the path it is declared at.
     declared: HashSet<String>,
+    /// What themes are written with, by the path each is declared at.
+    pub themes: BTreeMap<String, Arc<ThemeItem>>,
     names: Imports,
 }
 
@@ -272,6 +437,22 @@ impl Linked {
         self.declared.contains(path) && self.public(krate, path).is_none()
     }
 
+    /// What `path`, written in the module `near`, names of
+    /// [`themes`](Self::themes).
+    pub fn theme_item(&self, path: &str, near: &str) -> Option<&Arc<ThemeItem>> {
+        self.themes.get(&self.names.item(path, near)?)
+    }
+
+    /// The shortest path code outside its crate can call the fn declared at
+    /// `path` by, an associated one through its type.
+    pub fn theme_fn(&self, path: &str) -> Option<String> {
+        let item = self.themes.get(path)?;
+        match item.name.split_once("::") {
+            Some((of, name)) => Some(format!("{}::{name}", self.public_type(&format!("{}::{of}", item.module_path))?)),
+            None => self.public(path.split("::").next()?, path).map(str::to_string),
+        }
+    }
+
     /// The shortest path code outside its crate can name the type declared
     /// at `path` by.
     pub fn public_type(&self, path: &str) -> Option<String> {
@@ -284,8 +465,10 @@ impl Linked {
 pub fn link(crates: &[(&ScanCrate, &CrateRead)]) -> Linked {
     let mut parts = CatalogParts::default();
     let mut imports = Imports::default();
+    let mut themes = BTreeMap::new();
     for (krate, read) in crates {
         for f in &read.files {
+            themes.extend(f.good.themes.iter().map(|t| (t.path(), t.clone())));
             parts.extend(f.good.parts.clone());
             imports.merge(&f.good.names);
         }
@@ -294,7 +477,7 @@ pub fn link(crates: &[(&ScanCrate, &CrateRead)]) -> Linked {
     crate::resolve_calls(&mut parts, &imports);
     crate::resolve_components(&mut parts, &imports);
     let public = crates.iter().map(|(k, _)| (k.name.clone(), imports.public(&k.name))).collect();
-    Linked { parts, public, declared: imports.functions(), names: imports }
+    Linked { parts, public, declared: imports.functions(), themes, names: imports }
 }
 
 fn path_dir(file: &Path) -> PathBuf {

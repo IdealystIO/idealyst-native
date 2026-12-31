@@ -45,9 +45,9 @@
 //!   (through the derived set) and the untyped [`install_theme`],
 //!   [`set_theme`], [`install_themes`], plus [`ThemeTokens`] /
 //!   [`TokenEntry`] / [`TokenValue`] for theme installation and live swap.
-//! - **Design data** — [`design_data`] writes idea's token set, theme and
-//!   tone groups as format-3 design files (`design/` in this crate), so a
-//!   design project can use idea-ui's look as data.
+//! - **For design tools** — [`light_theme`] and [`dark_theme`] are
+//!   `#[theme]` fns, data the design tools read from this source: a design
+//!   names them `idea_theme::idea`.
 
 pub mod extensible;
 
@@ -128,9 +128,6 @@ pub mod testing {
 pub mod recipes;
 
 pub mod theme;
-
-// idea's theme as format-3 design data (`design/`).
-pub mod design_data;
 
 // The token vocabulary — how a `stylesheet!` names a theme token
 // (`t.spacing.md()`) instead of spelling a string literal nothing checks.

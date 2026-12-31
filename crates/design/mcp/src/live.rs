@@ -511,10 +511,11 @@ pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
 ///   ([`field_order`]), which the sorted JSON of `definitions` loses;
 /// - `"app"`: the app file the definition runs under (its routes, for
 ///   `navigate` and links, and its themes), or `null`;
-/// - `"tokens"`: the token set, or `null`; `"themes"`: the theme files
-///   (the app's, else every theme in the project), each with its `extends`
-///   bases; `"theme"`: the one to start in (the app's starting theme, else
-///   the first);
+/// - `"tokens"`: the token set, or `null`; `"themes"`: the themes (the
+///   app's, else every theme file in the project, else its Rust themes),
+///   each with its `extends` bases; `"rust_tokens"`: the token set of each
+///   of them written in Rust, by the theme's name; `"theme"`: the one to
+///   start in (the app's starting theme, else the first);
 /// - `"manifest"`: the framework manifest the check ran against. The
 ///   renderer is handed it because a wasm build doesn't generate one.
 /// - `"resolved"`: each offered theme's values per mode, with where each
@@ -529,10 +530,10 @@ pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Resul
 /// when it can't be.
 fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) -> Result<String, Refusal> {
     use design_mcp::format3::File;
-    use design_model::v3::{DefKind, Definition};
+    use design_model::v3::{AppFiles, DefKind, Definition};
     use std::collections::BTreeMap;
 
-    let project = format3::Project::load(root);
+    let project = format3::Project::load(root).with_rust(catalogued);
     let opened = rust::open(&project, catalogued, path).map_err(|e| Refusal::file("missing", path, e))?;
     let component = match &opened {
         Opened::Rust(c) => Some(*c),
@@ -616,13 +617,13 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
     let definitions: BTreeMap<&str, &Definition> = own.chain(settled.definitions.iter().map(|(path, d)| (path.as_str(), d))).collect();
     // The app's themes, else every theme; each with the bases it extends,
     // so the renderer resolves them alone.
-    let all: BTreeMap<&str, &design_model::v3::Theme> = project.themes().map(|(_, t)| (t.name.as_str(), t)).collect();
     let mut names: Vec<String> = match app {
-        Some(a) => a.themes.iter().filter_map(|p| match project.files.get(p) {
-            Some(File::Theme(t)) => Some(t.name.clone()),
-            _ => None,
-        }).collect(),
-        None => all.keys().map(|n| n.to_string()).collect(),
+        Some(a) => a.themes.iter().filter_map(|p| project.theme(p).ok()).collect(),
+        None => {
+            let mut names = project.theme_names();
+            names.sort();
+            names
+        }
     };
     let start = app.and_then(|a| a.starting_theme(&project)).or_else(|| names.first().cloned());
     // Only these are offered in the theme picker: an `extends` base added
@@ -630,14 +631,16 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
     let offered = names.clone();
     let mut i = 0;
     while i < names.len() {
-        if let Some(base) = all.get(names[i].as_str()).and_then(|t| t.extends.clone()) {
+        if let Some(base) = project.theme_named(&names[i]).and_then(|t| t.extends.clone()) {
             if !names.contains(&base) {
                 names.push(base);
             }
         }
         i += 1;
     }
-    let themes: Vec<Json> = names.iter().filter_map(|n| all.get(n.as_str())).map(|t| serde_json::to_value(t).expect("a theme serializes")).collect();
+    let themes: Vec<&design_model::v3::Theme> = names.iter().filter_map(|n| project.theme_named(n)).collect();
+    let rust_tokens: BTreeMap<&str, &design_model::v3::TokenSet> =
+        themes.iter().filter_map(|t| project.rust.theme(&t.name)).map(|t| (t.path(), &t.tokens)).collect();
     let body = json!({
         "format": design_model::v3::FORMAT_3,
         "path": path,
@@ -661,6 +664,7 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
         "app": app,
         "tokens": project.token_set().map(|(_, t)| t),
         "themes": themes,
+        "rust_tokens": rust_tokens,
         "offered": offered,
         "theme": start,
         "manifest": format3::manifest(),
@@ -760,7 +764,7 @@ pub(crate) fn design_files(root: &Path) -> Vec<(String, PathBuf)> {
 /// token and theme files (S-2).
 fn listing(root: &Path, kinds: &Kinds, catalogued: &Catalogued) -> (Vec<Json>, Vec<Json>) {
     use design_mcp::format3::{File, Project, THEMES_DIR, TOKENS_FILE};
-    let project = Project::load(root);
+    let project = Project::load(root).with_rust(catalogued);
     let entry = |path: &str, kind: &str, stamp: &Stamp| {
         let value = std::fs::read_to_string(root.join(path)).ok().and_then(|t| serde_json::from_str::<Json>(&t).ok());
         let mut entry = json!({"path": path, "kind": kind});
@@ -796,7 +800,7 @@ fn listing(root: &Path, kinds: &Kinds, catalogued: &Catalogued) -> (Vec<Json>, V
     let default = project
         .apps()
         .find_map(|(_, a)| a.starting_theme(&project))
-        .or_else(|| project.themes().map(|(_, t)| t.name.clone()).min());
+        .or_else(|| project.theme_names().into_iter().min());
     let mut themes = Vec::new();
     for (path, (stamp, _)) in kinds {
         let path = path.as_str();
@@ -1287,6 +1291,89 @@ pub(crate) mod tests {
         assert_eq!(u["themes"][0]["name"], "brand");
         assert_eq!(u["tokens"]["name"], "AppTokens");
         assert!(u["manifest"]["primitives"].is_array());
+        Ok(())
+    }
+
+    /// T-30.3: a design starts in idea's own theme, read from its source with
+    /// nothing built, in either mode; an app's Rust theme that takes the rest
+    /// from idea moves the shades made from what it changes; and a theme file
+    /// may extend one with no token set in the project.
+    #[test]
+    fn t30_a_design_draws_in_a_rust_theme_and_extends_one() -> Result<()> {
+        const APP: &str = "design/home.app.json";
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap();
+        let home = json!({"format": 3, "kind": "screen", "name": "Home", "sheets": {"page": {"base": {"background": {"token": "intent-primary-soft-bg-hover"}}}},
+            "body": [{"id": "page", "c": "view", "props": {"style": {"sheet": "page"}}}]});
+        let app = json!({"format": 3, "kind": "app", "name": "Home", "navigator": "swap",
+            "routes": [{"id": "home", "path": "/", "label": "Home", "screen": "design/home.screen.json"}],
+            "themes": ["idea_theme::idea", "app::acme", "design/themes/ocean.theme.json"]});
+        let ocean = json!({"format": 3, "kind": "theme", "name": "ocean", "extends": "app::acme",
+            "modes": {"dark": {"tokens": {"color-surface": {"color": "#001122"}}}}});
+        let manifest = format!(
+            "[package]\nname = \"scratch-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\nidea-theme = {{ path = {:?} }}\nruntime-core = {{ path = {:?} }}\n",
+            repo.join("crates/ui/idea-theme"),
+            repo.join("crates/runtime/core"),
+        );
+        let theme = |fun: &str, mode: &str, base: &str| {
+            format!(
+                "#[theme(name = \"acme\", mode = \"{mode}\", scheme = \"{mode}\")]\npub fn {fun}() -> IdeaThemeDefaults {{\n    let base = {base}();\n    \
+                 IdeaThemeDefaults {{\n        intents: Intents {{ primary: IntentColors {{ soft_bg: \"#FFEEDD\".into(), ..base.intents.primary }}, ..base.intents }},\n        ..base\n    }}\n}}\n"
+            )
+        };
+        let source = format!(
+            "use idea_theme::{{dark_theme, light_theme, IdeaThemeDefaults, IntentColors, Intents}};\nuse runtime_core::theme;\n{}{}",
+            theme("acme", "light", "light_theme"),
+            theme("acme_dark", "dark", "dark_theme")
+        );
+        let project = Project::new(&[
+            ("Cargo.toml", manifest),
+            // The framework's own manifests name its registry.
+            (".cargo/config.toml", "[registries.idealyst]\nindex = \"sparse+https://crates.idealyst.io/index/\"\n".into()),
+            ("Cargo.lock", std::fs::read_to_string(repo.join("Cargo.lock"))?),
+            ("src/lib.rs", "mod theme;\n".into()),
+            ("src/theme.rs", source),
+            ("design/home.screen.json", home.to_string()),
+            ("design/themes/ocean.theme.json", ocean.to_string()),
+            (APP, app.to_string()),
+        ]);
+        let service = DesignService::with_vocab(project.dir.path().to_owned(), Default::default());
+        let (catalogued, note) = service.catalogue(service.polled().as_deref());
+        assert_eq!((note, &catalogued.problems), (None, &Vec::new()));
+        let u: Json = serde_json::from_str(&source3(project.dir.path(), APP, &catalogued).map_err(anyhow::Error::msg)?)?;
+        assert_eq!((&u["theme"], &u["tokens"]), (&json!("idea_theme::idea"), &Json::Null));
+        assert_eq!(u["offered"], json!(["idea_theme::idea", "app::acme", "ocean"]));
+        let own: Vec<&String> = u["rust_tokens"].as_object().unwrap().keys().collect();
+        assert_eq!(own, ["app::acme", "idea_theme::idea"]);
+        assert_eq!(u["themes"][1]["extends"], "idea_theme::idea");
+        let shade = |theme: usize, mode: usize, token: &str| u["resolved"][theme]["modes"][mode]["values"][token].clone();
+        let hover = "intent-primary-soft-bg-hover";
+        assert_eq!((u["resolved"][0]["modes"][1]["name"].as_str(), shade(0, 1, "color-background")["theme"].as_str()), (Some("dark"), Some("idea_theme::idea")));
+        assert_ne!(shade(0, 1, "color-background"), shade(0, 0, "color-background"));
+        for mode in [0, 1] {
+            assert_ne!(shade(1, mode, hover)["value"], shade(0, mode, hover)["value"], "made from what acme changes");
+            assert_eq!(shade(1, mode, hover)["theme"], "idea_theme::idea", "by idea's formula");
+            assert_eq!(shade(1, mode, "color-text"), shade(0, mode, "color-text"));
+            assert_eq!(shade(2, mode, hover)["value"], shade(1, mode, hover)["value"]);
+        }
+        assert_eq!(shade(2, 1, "color-surface")["value"], json!({"color": "#001122"}));
+
+        // Generated Rust has no fn of acme's to take the rest from, so ocean
+        // is written out, over the tokens acme brings.
+        let read = format3::Project::load(project.dir.path()).with_rust(&catalogued);
+        let (files, _) = format3::generate(&read, "design/themes/ocean.theme.json", &Default::default()).map_err(anyhow::Error::msg)?;
+        assert_eq!(files.len(), 1);
+        let text = &files[0].text;
+        for needle in ["#[theme(name = \"ocean\", mode = \"dark\", scheme = \"dark\")]", "#001122", "#FFEEDD"] {
+            assert!(text.contains(needle), "{needle}: {text}");
+        }
+        assert!(!text.contains("acme"), "{text}");
+
+        // A theme that can't be read is named where it is wrong.
+        project.write("src/theme.rs", "#[theme(name = \"acme\", mode = \"light\")]\npub fn acme() -> IdeaThemeDefaults {\n    made_elsewhere()\n}\n");
+        let service = DesignService::with_vocab(project.dir.path().to_owned(), Default::default());
+        let broken = service.catalogue(service.polled().as_deref()).0;
+        let error = source3(project.dir.path(), APP, &broken).unwrap_err();
+        assert!(error.contains("app::acme") && error.contains("src/theme.rs:"), "{error}");
         Ok(())
     }
 

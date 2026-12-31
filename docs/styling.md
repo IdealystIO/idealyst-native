@@ -602,7 +602,8 @@ Three more attributes shape how a struct maps onto tokens:
 - `#[tokens(computed(pill: Length = Radius::pill))]` on a struct adds a
   token with no stored field, valued by `fn(&Self) -> Length` — for a
   value that is a property of the theme rather than a knob on it (idea's
-  `radius-pill` is always `Length::Full`).
+  `radius-pill` is always `Length::Full`). A colour may be a formula over
+  the theme's tokens instead of a fn (`derived!`, below).
 
 The derive's contract is documented in `runtime_vocabulary::tokens`.
 
@@ -700,17 +701,107 @@ follow every swap; a tone registered after the install brings its tokens
 at once. The key goes into the names as written (`register_tone` allows
 `_`).
 
-The same theme exists as format-3 design data in
-`crates/ui/idea-theme/design/` (`tokens.json`, `themes/idea.theme.json`),
-written from `light_theme()` and `dark_theme()` by
-`idea_theme::design_data`. A design project extends it (`"extends":
-"idea"`) to retint idea or add a tone. Its computed tokens are `derive`
+A design names the same theme by its path, `idea_theme::idea`: the design
+tools read `light_theme()` and `dark_theme()`, which are `#[theme]` fns
+(below), from idea-theme's source. A design theme extends it (`"extends":
+"idea_theme::idea"`) to retint idea or add a tone. Its computed tokens are
 formulas: the soft fills' steps are `over(alpha(#7F7F8C, 14.118%),
-intent.*.soft-bg)` (pressed: `23.922%`), the intents' palette names read
-their intent tokens, and `color-table-surface` reads `color-surface`.
-idea-theme's `tests/theme_data.rs` proves the data resolves to exactly
-the values the Rust themes install, in both modes, and
+self.soft_bg)` (pressed: `23.922%`), the intents' palette names read their
+intent tokens, and `color-table-surface` reads `color-surface`. An app
+whose theme changes `hover_overlay` or `pressed_overlay` installs steps made
+with its own overlay. design-source's `tests/themes.rs` holds what is read
+to the values the Rust themes install, in both modes, and idea-theme's
 `tests/installed_tokens.rs` pins every token the stock themes install.
+
+#### Themes the design tools read: `#[theme]` and `derived!`
+
+Mark a theme's fns `#[theme]` and its values are data the design tools read
+from source, with no build: a design then draws in the app's own theme, in
+each of its modes, and names it `app::acme` (a dependency's by its crate,
+`idea_theme::idea`). The app installs the fns exactly as before. A theme
+without the attribute works the same in the app; the design tools don't
+see it.
+
+```rust
+use idealyst::{derived, theme, Color, Derived, Length, Tokens};
+
+#[derive(Tokens, Clone)]
+#[tokens(default = acme_light)]
+pub struct AppTokens { pub color: AppColors, pub radius: Length }
+
+#[derive(Tokens, Clone)]
+pub struct AppColors {
+    pub background: Color,
+    pub border: Color,
+    pub border_strong: Derived<Color>,       // a value, or a formula
+}
+
+#[theme(name = "acme", mode = "light", scheme = "light")]
+pub fn acme_light() -> AppTokens {
+    AppTokens {
+        color: AppColors {
+            background: "#F7F8FA".into(),
+            border: "#DADDE3".into(),
+            border_strong: derived!(mix(color.border, black, 10%)),
+        },
+        radius: Length::Px(4.0),
+    }
+}
+
+#[theme(name = "acme", mode = "dark", scheme = "dark")]
+pub fn acme_dark() -> AppTokens {
+    let light = acme_light();
+    AppTokens {
+        color: AppColors { background: "#0F1115".into(), border: "#2A2F38".into(), ..light.color },
+        ..light
+    }
+}
+
+AppTokens::follow_system(acme_light(), acme_dark());
+```
+
+- **The attribute.** Fns of one crate with the same `name` are the modes of
+  one theme. `scheme` (`"light"` or `"dark"`) is the OS scheme a mode is
+  for; without it the mode is only chosen by name. `default_mode`, on one
+  of the fns, is the mode a design starts in: a mode's name or `"system"`.
+- **The body is data**: `let`s, then a struct literal of the token set. A
+  field holds a colour string, a `Length`, a number, any of those with
+  `.into()`, a `const`, a `derived!` formula, a `ToneGroup::new().tone("…",
+  …)`, or a call to a private fn of the same file whose body is such a value
+  (for rows that repeat a shape). `..` takes the rest from another `#[theme]`
+  fn, the app's or a dependency's. Another theme's fn of the same mode is what the
+  theme extends.
+- **What isn't data is refused**: arithmetic, `if`, `format!`, `.with(…)`
+  and any other code is a compile error at its place. A `#[tokens(skip)]`
+  field isn't a token, so it takes any expression. The macro sees one fn,
+  so a `const` or a private fn that isn't data is reported where the design
+  tools read the theme.
+
+**`derived!`** computes a colour from the theme's others *when it installs*,
+after every `..` and override, so a theme that recolours `border` moves
+`border_strong` with it. A shade computed in the fn would keep the old one.
+The field's type is `Derived<Color>`; a value set directly wins, and the
+accessor is a colour token's like any other.
+
+| Function | Gives |
+|---|---|
+| `mix(a, b, 10%)` | `a` with 10% of `b` |
+| `lighten(a, 10%)`, `darken(a, 10%)` | `a` mixed with white, with black |
+| `alpha(a, 50%)` | `a` at 50% alpha |
+| `over(a, b)` | `a` drawn on top of `b` |
+
+A colour is a token as a sheet names it (`color.border`), one of the same
+tone (`self.soft_bg`), `"#7F7F8C"`, `black` or `white`, or another call. A
+formula that names no token of the theme, a token that isn't a colour, or
+itself panics when the theme installs. The same formulas work on a struct,
+for a token with no field: `#[tokens(computed(soft_bg_hover: Color =
+"darken(self.soft_bg, 4%)"))]`.
+
+A namespace whose fields all have one type can be a tone group too, with
+the fields as its members: `#[tokens(tones)]` on the struct (idea's
+`Intents`). `also = "intent"` beside it gives the group the members of
+`intent` as well, each token reading that member's own (idea's `palette`).
+The struct and its accessors don't change.
 
 ### Declaring every palette (static rendering)
 

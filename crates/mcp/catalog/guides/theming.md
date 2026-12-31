@@ -157,6 +157,48 @@ deeper, to `intent-<intent>-soft-bg-hover` / `-pressed`. Those are the intent's
 `canonical_color` in a restyle. Filled buttons, and a Soft button on a custom
 tone, dim their opacity instead.
 
+### Themes the design tools can draw with
+
+`light_theme()` and `dark_theme()` are data the design tools read from source,
+as `idea_theme::idea`. Write your own the same way, one `#[theme]` fn per mode
+that takes the rest from idea's with `..`, and a design draws in it too, named
+`app::acme`, with no build:
+
+```rust
+use idea_ui::{dark_theme, light_theme, IdeaThemeDefaults, IntentColors, Intents};
+use idealyst::theme;
+
+#[theme(name = "acme", mode = "light", scheme = "light")]
+pub fn acme_light() -> IdeaThemeDefaults {
+    let base = light_theme();
+    IdeaThemeDefaults {
+        intents: Intents {
+            primary: IntentColors { solid_bg: "#0066ff".into(), ..base.intents.primary },
+            ..base.intents
+        },
+        ..base
+    }
+}
+
+#[theme(name = "acme", mode = "dark", scheme = "dark")]
+pub fn acme_dark() -> IdeaThemeDefaults {
+    let base = dark_theme();
+    IdeaThemeDefaults {
+        intents: Intents {
+            primary: IntentColors { solid_bg: "#4d94ff".into(), ..base.intents.primary },
+            ..base.intents
+        },
+        ..base
+    }
+}
+
+install_idea_theme_schemes(acme_light(), acme_dark());
+```
+
+The fn's body is data: values, `const`s, `..` and `derived!(…)` (a colour made
+from the theme's others when it installs). Arithmetic, `if` and `.with(…)` are
+compile errors. The attribute changes nothing about how the theme installs.
+
 ## Light / dark and runtime swaps
 
 Swap the active theme at any time with `set_idea_theme(...)`. For a toggle driven

@@ -932,6 +932,7 @@ fn library_theme() -> ResolvedTheme {
             ("intent-primary-line".to_string(), json!({"color": "#111111"})),
             ("intent-info-line".to_string(), json!({"color": "#222222"})),
         ]),
+        formulas: BTreeMap::new(),
     };
     ResolvedTheme {
         name: "lib".into(),
@@ -956,7 +957,7 @@ fn design_theme() -> ResolvedTheme {
         ("intent-primary-solid".to_string(), json!({"color": "#0000ff"})),
         ("intent-brand-solid".to_string(), json!({"color": "#00ff00"})),
     ]);
-    let mode = |name: &str| ResolvedMode { name: name.into(), scheme: Some(name.into()), values: values.clone() };
+    let mode = |name: &str| ResolvedMode { name: name.into(), scheme: Some(name.into()), values: values.clone(), formulas: BTreeMap::new() };
     ResolvedTheme {
         name: "app".into(),
         kinds: [("color-ink", "length"), ("spacing-md", "length"), ("intent-primary-solid", "color"), ("intent-brand-solid", "color")]

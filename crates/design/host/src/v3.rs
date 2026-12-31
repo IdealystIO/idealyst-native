@@ -76,6 +76,9 @@ struct Upload {
     app: Option<App>,
     tokens: Option<TokenSet>,
     themes: Vec<Theme>,
+    /// The token set of each of `themes` written in Rust, by its name; a
+    /// file's is `tokens`.
+    rust_tokens: BTreeMap<String, TokenSet>,
     offered: Vec<String>,
     theme: Option<String>,
     /// The tokens the Rust definitions of the upload read, with their
@@ -95,6 +98,8 @@ struct Raw {
     tokens: Option<TokenSet>,
     #[serde(default)]
     themes: Vec<Theme>,
+    #[serde(default)]
+    rust_tokens: BTreeMap<String, TokenSet>,
     #[serde(default)]
     offered: Vec<String>,
     theme: Option<String>,
@@ -120,6 +125,7 @@ impl Upload {
             app: raw.app,
             tokens: raw.tokens,
             themes: raw.themes,
+            rust_tokens: raw.rust_tokens,
             offered: raw.offered,
             theme: raw.theme,
             library: raw.library,
@@ -142,11 +148,7 @@ impl Upload {
     /// Theme `name` resolved through its `extends` and `derive`, with the
     /// library tokens it lacks.
     fn resolve(&self, name: &str) -> Result<ResolvedTheme, String> {
-        let tokens = self.tokens.clone().ok_or("a theme needs the project's token set (design/tokens.json)")?;
-        let mut lib = Library::new();
-        for t in &self.themes {
-            lib.add(t.clone(), tokens.clone());
-        }
+        let lib = Library::of(self.tokens.as_ref(), &self.themes, &self.rust_tokens);
         let (resolved, diags) = v3::resolve(name, &lib, &self.manifest);
         if design_model::has_errors(&diags) {
             let errors: Vec<String> =

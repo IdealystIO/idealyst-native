@@ -17,6 +17,8 @@ design-model = { workspace = true }
 # `preserve_order`: a record type's fields and a sheet's axes keep the order
 # the source declares them in.
 serde_json = { workspace = true, features = ["preserve_order"] }
+# A theme's colours as the framework reads them (`rgba(…)`).
+runtime-shared = { workspace = true }
 syn = { workspace = true }
 
 [dev-dependencies]
@@ -25,3 +27,7 @@ tempfile = "3"
 # What the compiled catalog gives for the kit, to hold the reader to.
 idea-ui = { workspace = true, features = ["catalog"] }
 idea-ui-layout = { workspace = true }
+# The stock themes as an app installs them, to hold their source to.
+idea-theme = { workspace = true }
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true }

@@ -1,0 +1,53 @@
+error: `fade` isn't a formula's function: those are mix, alpha, lighten, darken and over
+ --> tests/theme_ui/formulas.rs:7:34
+  |
+7 | #[tokens(computed(faint: Color = "fade(self.a, 50%)"))]
+  |                                  ^^^^^^^^^^^^^^^^^^^
+
+error: `derived!`: `saturate` isn't a formula's function: those are mix, alpha, lighten, darken and over
+  --> tests/theme_ui/formulas.rs:13:29
+   |
+13 |     let _: Derived<Color> = derived!(saturate(color.border, 10%));
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `derived` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `derived!`: expected `,` before `)`
+  --> tests/theme_ui/formulas.rs:14:29
+   |
+14 |     let _: Derived<Color> = derived!(mix(color.border, black));
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `derived` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `derived!`: expected a percent with at most three decimals (`10%`, `12.5%`), not `10)`
+  --> tests/theme_ui/formulas.rs:15:29
+   |
+15 |     let _: Derived<Color> = derived!(darken(color.border, 10));
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `derived` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `derived!`: `101%` is over 100%
+  --> tests/theme_ui/formulas.rs:16:29
+   |
+16 |     let _: Derived<Color> = derived!(darken(color.border, 101%));
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `derived` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `derived!`: `rgba` isn't a formula's function: those are mix, alpha, lighten, darken and over
+  --> tests/theme_ui/formulas.rs:17:29
+   |
+17 |     let _: Derived<Color> = derived!(alpha("rgba(0, 0, 0, 1)", 10%));
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `derived` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `derived!`: unexpected `+1` after the formula
+  --> tests/theme_ui/formulas.rs:18:29
+   |
+18 |     let _: Derived<Color> = derived!(color.border + 1);
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `derived` (in Nightly builds, run with -Z macro-backtrace for more info)

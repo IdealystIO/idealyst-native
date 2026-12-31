@@ -2525,6 +2525,7 @@ dependencies = [
  "mcp-catalog",
  "proc-macro2",
  "quote",
+ "runtime-macros-declarative",
  "runtime-macros-expand",
  "serde_json",
  "syn 2.0.117",
@@ -3633,6 +3634,7 @@ dependencies = [
  "design-manifest",
  "design-mcp",
  "design-model",
+ "design-source",
  "host-mock",
  "icons-lucide",
  "idea-ui",
@@ -3724,6 +3726,7 @@ name = "design-model"
 version = "7.0.1"
 dependencies = [
  "design-manifest",
+ "runtime-shared",
  "serde",
  "serde_json",
 ]
@@ -3762,10 +3765,14 @@ dependencies = [
  "catalog-scan",
  "design-manifest",
  "design-model",
+ "idea-theme",
  "idea-ui",
  "idea-ui-layout",
  "mcp-catalog",
+ "runtime-core",
  "runtime-macros-declarative",
+ "runtime-shared",
+ "runtime-vocabulary",
  "serde_json",
  "syn 2.0.117",
  "tempfile",
@@ -6743,13 +6750,10 @@ dependencies = [
 name = "idea-theme"
 version = "24.0.0"
 dependencies = [
- "design-manifest",
- "design-model",
  "mcp-catalog",
  "runtime-core",
  "runtime-tls",
  "runtime-vocabulary",
- "serde_json",
 ]
 
 [[package]]
@@ -11519,6 +11523,7 @@ dependencies = [
  "runtime-macros-declarative",
  "runtime-macros-parse",
  "runtime-template",
+ "serde_json",
  "sha2 0.10.9",
  "syn 2.0.117",
  "toml 0.8.23",

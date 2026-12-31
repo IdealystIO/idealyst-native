@@ -1,0 +1,11 @@
+{
+  "format": 3,
+  "kind": "theme",
+  "name": "reef",
+  "extends": "ocean",
+  "modes": {
+    "dim": { "tokens": { "color-ink": {"color": "#C0C8D0"}, "color-paper": {"color": "#202830"} } }
+  },
+  "default_mode": "dim",
+  "derive": { "color-line": "alpha(color-ink, 20%)" }
+}
