@@ -8474,6 +8474,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An app that depends only on `idealyst` can use the derives, `#[host_fn]`,
+  `#[robot_fn]` and the catalog macros** (`runtime-macros-expand`; #4260).
+  `#[derive(Tokens)]`, `Key`, `Remote` and `IdealystSchema`, `#[host_fn]`,
+  `#[robot_fn]`, `recipe!`, `doc_scope!` and `#[idealyst_tool]` named
+  `runtime_vocabulary` or `runtime_core` directly. Without those crates as
+  dependencies the app failed with "use of undeclared crate", and
+  `idealyst dev --web` failed too, since it turns the catalog macros on. In
+  such an app these macros now name the runtime crates through the facade,
+  as `ui!` and `#[component]` already did. Other crates get the same output
+  as before.
 - **`DateTimePicker` and `DateTimeInput` send the day or time just picked**
   (`idea-ui`; #4271). The popup wrote the picked half, then built the value
   it sent by reading both halves back, and that read returned the value from

@@ -3,6 +3,8 @@
 //! resolves through `idealyst`. Built for the host and for wasm32 by
 //! `cargo check -p facade-only [--target wasm32-unknown-unknown]`.
 
+pub mod macros;
+
 use idealyst::scene::{Host, Registry};
 use idealyst::{component, declarative_fn, effect, handle, memo, signal, ui, Element, Event, Handler, Signal};
 

@@ -10,5 +10,9 @@ description = "An app crate whose only framework dependency is the idealyst faca
 # framework macros read this manifest and root their output at
 # `::idealyst::__private` (`runtime_macros_expand::new_core::root`); a path
 # that does not resolve through the facade fails `cargo check -p facade-only`.
+# The catalog macros in `src/macros.rs` emit only under `catalog`, so the lib
+# is also checked with `cargo check -p facade-only --lib --features
+# idealyst/dev` (lib only: `dev` turns robot on, and tests/facade.rs pins a
+# build without it).
 [dependencies]
 idealyst = { workspace = true }

@@ -48,6 +48,16 @@
 //! `runtime-vocabulary` among its dependencies (the framework's own
 //! crates, idea-ui, the SDKs, an app that lists the runtime crates) keeps
 //! [`Root::Vocabulary`], so its output is what it always was.
+//!
+//! The derives (`Tokens`, `Key`, `Remote`, `IdealystSchema`), `#[host_fn]`,
+//! `#[robot_fn]`, `__remote_key_table!` and the catalog macros (`recipe!`,
+//! `doc_scope!`, `#[idealyst_tool]`) go through `finish_paths()` instead:
+//! the facade rewrite only. Their output spells the runtime crates as a
+//! crate that depends on them names them, and the `::runtime_core` →
+//! `::runtime_vocabulary::glue` step would break a crate that depends on
+//! `runtime-core` alone. `crates/dev/facade-only` uses each of them, and
+//! is checked with `--features idealyst/dev` too, where the catalog macros
+//! emit their registrations.
 
 use proc_macro2::{Delimiter, Group, Ident, Punct, Spacing, TokenStream as TokenStream2, TokenTree};
 

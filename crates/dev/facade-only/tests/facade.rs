@@ -22,3 +22,15 @@ fn vocabulary_paths_resolve_through_the_facade() {
     }
     assert!(!in_robot_build);
 }
+
+/// The derives, `#[host_fn]`, `#[robot_fn]` and the catalog macros in
+/// `src/macros.rs` expand to paths that resolve through the facade: the
+/// crate builds, and what they made is usable.
+#[test]
+fn regression_facade_only_app_builds_the_derives_host_and_robot_fns_and_catalog_macros() {
+    use facade_only::macros::{label_length, shout, Priority, Settings, SortKey, Spacing};
+    assert_eq!(Spacing::standard(), Spacing { gap: 8.0.into() });
+    assert_eq!(label_length("four".into()), 4);
+    assert_eq!(shout("hi"), "HI");
+    let _ = (Priority::High, Settings { page_size: 20 }, SortKey { dept: 1, name: "a".into() });
+}

@@ -148,6 +148,21 @@ fn finish(out: TokenStream) -> TokenStream {
     new_core::retarget_to(out, &new_core::root())
 }
 
+/// The pass for the entry points that spell the runtime crates as the
+/// crate being compiled names them (`::runtime_vocabulary::tokens`,
+/// `::runtime_core::__mcp`): only a crate that reaches them through the
+/// `idealyst` facade ([`new_core::Root::Facade`]) is rewritten. Any other
+/// crate keeps the output as spelled. [`finish`] would move its
+/// `::runtime_core` heads onto `::runtime_vocabulary::glue`, which a crate
+/// that depends on `runtime-core` alone cannot name (maps-core derives
+/// `IdealystSchema` that way).
+fn finish_paths(out: TokenStream) -> TokenStream {
+    match new_core::root() {
+        root @ new_core::Root::Facade(_) => new_core::retarget_to(out, &root),
+        new_core::Root::Vocabulary => out,
+    }
+}
+
 /// The same pass under the name the in-crate unit tests have always
 /// called it by.
 fn finish2(out: TokenStream) -> TokenStream {
@@ -175,31 +190,32 @@ macro_rules! parse_or_return {
 pub fn derive_remote(input: TokenStream) -> TokenStream {
     let parsed = parse_or_return!(input => syn::DeriveInput);
     match remote_derive::derive(parsed) {
-        Ok(out) => out,
+        Ok(out) => finish_paths(out),
         Err(e) => e.to_compile_error(),
     }
 }
 
 /// `__remote_key_table!`. See `remote_component::remote_key_table`.
 pub fn remote_key_table(input: TokenStream) -> TokenStream {
-    remote_component::remote_key_table(input).unwrap_or_else(|e| e.to_compile_error())
+    remote_component::remote_key_table(input).map(finish_paths).unwrap_or_else(|e| e.to_compile_error())
 }
 
 /// `#[derive(Key)]`. See `key_derive`.
 pub fn derive_key(input: TokenStream) -> TokenStream {
     let parsed = parse_or_return!(input => syn::DeriveInput);
     match key_derive::derive(parsed) {
-        Ok(out) => out,
+        Ok(out) => finish_paths(out),
         Err(e) => e.to_compile_error(),
     }
 }
 
 /// `#[derive(Tokens)]`. See `tokens_derive`. Emits absolute
-/// `::runtime_vocabulary::tokens` paths directly (no retarget needed).
+/// `::runtime_vocabulary` paths, retargeted only in a facade-only crate
+/// ([`finish_paths`]).
 pub fn derive_tokens(input: TokenStream) -> TokenStream {
     let parsed = parse_or_return!(input => syn::DeriveInput);
     match tokens_derive::derive(parsed) {
-        Ok(out) => out,
+        Ok(out) => finish_paths(out),
         Err(e) => e.to_compile_error(),
     }
 }
@@ -222,7 +238,7 @@ pub fn derive_idealyst_schema(input: TokenStream) -> TokenStream {
     out.extend(schema_emit::emit(parsed.clone()));
     // Keep `parsed` "used" when neither feature touched it.
     let _ = &parsed;
-    out
+    finish_paths(out)
 }
 
 /// `#[idealyst_tool]`: the fn unchanged, plus its `ToolEntry` under
@@ -236,10 +252,10 @@ pub fn idealyst_tool(_attr: TokenStream, item: TokenStream) -> TokenStream {
     #[cfg(feature = "catalog")]
     {
         let registration = tool_emit::emit(&item_fn);
-        quote! {
+        finish_paths(quote! {
             #item_fn
             #registration
-        }
+        })
     }
 }
 
@@ -375,7 +391,7 @@ pub fn recipe(input: TokenStream) -> TokenStream {
     }
     #[cfg(feature = "catalog")]
     {
-        recipe_emit::emit(input)
+        finish_paths(recipe_emit::emit(input))
     }
 }
 
@@ -388,7 +404,7 @@ pub fn doc_scope(input: TokenStream) -> TokenStream {
     }
     #[cfg(feature = "catalog")]
     {
-        scope_emit::emit(input)
+        finish_paths(scope_emit::emit(input))
     }
 }
 
@@ -498,7 +514,7 @@ pub fn host_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
     let func = parse_or_return!(item => ItemFn);
     match host_fn::expand(func) {
-        Ok(out) => out,
+        Ok(out) => finish_paths(out),
         Err(e) => e.to_compile_error(),
     }
 }
@@ -517,7 +533,7 @@ pub fn implements(attr: TokenStream, item: TokenStream) -> TokenStream {
 pub fn robot_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
     let func = parse_or_return!(item => ItemFn);
     match robot_fn::expand(attr, func) {
-        Ok(out) => out,
+        Ok(out) => finish_paths(out),
         Err(e) => e.to_compile_error(),
     }
 }
