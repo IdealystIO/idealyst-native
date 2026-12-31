@@ -3676,7 +3676,7 @@ dependencies = [
 
 [[package]]
 name = "design-host"
-version = "8.0.0"
+version = "8.0.1"
 dependencies = [
  "backend-ssr",
  "design-live",

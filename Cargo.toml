@@ -610,7 +610,7 @@ mcp-design-server = { path = "crates/mcp/design-server", version = "8.0.0", regi
 design-manifest = { path = "crates/design/manifest", version = "2.0.0", registry = "idealyst", default-features = false }
 design-model = { path = "crates/design/model", version = "8.0.0", registry = "idealyst" }
 design-source = { path = "crates/design/source", version = "1.0.0", registry = "idealyst" }
-design-host = { path = "crates/design/host", version = "8.0.0", registry = "idealyst" }
+design-host = { path = "crates/design/host", version = "8.0.1", registry = "idealyst" }
 design-live = { path = "crates/design/live", version = "6.0.0", registry = "idealyst" }
 design-codegen = { path = "crates/design/codegen", version = "8.0.0", registry = "idealyst" }
 docs-macro = { path = "websites/docs-macro" }
