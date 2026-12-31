@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (approved, D-8 and D-11) |
-| Version | 0.3.0 |
+| Version | 0.4.0 |
 | Author | "Idealyst docs system" session, Opus 5.6 |
 | LumiTask | #4358 https://lumitask.app/lumi/idealyst/p/4358 |
 | Design | Section 5, UI-1 to UI-7. [Mockups](https://claude.ai/artifact/3YcNejqKsTnSdV8yyndDhg), private to Nicho |
@@ -159,6 +159,7 @@ None.
   group = "Data and files"      # sidebar group
   kind = "sdk"                  # "sdk" or "core"; "sdk" turns on BR-6
   sdk = ".."                    # path to the SDK crate, for Install and Api
+  sdk_parts = ["../core"]       # optional: crates the SDK re-exports from
   path = "/sdk/storage"         # route prefix
 
   [[page]]
@@ -170,7 +171,9 @@ None.
   tags = ["persist", "key-value"]
   ```
   Pages are listed in reading order. Several pages MAY name one guide; they
-  are joined in order. An unknown key is an error. Serves: UC-3, UC-5.
+  are joined in order. An unknown key is an error. `Api` finds an item in a
+  crate of `sdk_parts` only if the SDK re-exports it (D-15).
+  Serves: UC-3, UC-5.
 - **API-2 `docs_build::generate()`**, called from a docs crate's `build.rs`.
   - Input: the crate's `docs.toml`, page files, example files, and the source
     of the crate `sdk` points at.
@@ -231,7 +234,8 @@ None.
   `src/examples/mod.rs`. It defines a plain component of the same name that
   places the lazy one with the kit's loading and failed views (UI-3). Pages
   place that one. `docs-build` still matches the page's `file` to the lazy
-  component's own file (BR-3). Serves: UC-1, BR-4 (D-9).
+  component's own file (BR-3). The example takes its own height (D-16).
+  Serves: UC-1, BR-4 (D-9).
 - **API-12 `docs_kit::figure_playing() -> ReadSignal<bool>`**, read by a
   figure's drawing. `Figure` provides it. It is false while paused, off screen
   or under reduced motion. `docs_kit::figure_caption(text)` sets the caption.
@@ -453,11 +457,24 @@ for nothing else except the logo's tile.
 
 - Permissions: None.
 - Security and privacy: None. The site collects nothing.
-- Performance: page text and example sources are in `main.wasm`. For scale,
-  all 32 guides are 467 KB of markdown before compression. WP-3 measures
-  `main.wasm` and each chunk, gzipped, with one, two and three docs crates.
-  The result decides whether page text must leave `main.wasm` before the
-  remaining SDKs are written (Q-1).
+- Performance: page text and example sources are in `main.wasm`. Measured in
+  WP-3 on a release build (`idealyst build --web --ssg --release`), gzip -9:
+
+  | Docs crates | Pages | `main.wasm` | gzip | brotli |
+  |---|---|---|---|---|
+  | storage | 1 | 2,904,704 | 1,012,773 | 698,151 |
+  | storage, core | 7 | 3,160,441 | 1,090,830 | 745,321 |
+  | storage, core, charts | 14 | 3,413,789 | 1,178,877 | 806,314 |
+
+  - A page adds about 13 KB gzipped, or 8 KB with brotli: its text, its
+    highlighted examples and its API tables. The text is stored twice, once
+    for the page and once for search. The rest, about 1 MB, is the framework,
+    idea-ui and the site itself.
+  - The chart examples are in 20 chunks of their own, 15 to 57 KB gzipped
+    each, plus one shared chunk of 99 KB with the canvas renderer. A core page
+    downloads none of them. 17 of the 20 repeat about 40 KB of the same code
+    (#4398).
+  - Every page is prerendered, so it can be read before `main.wasm` arrives.
 - Offline and sync: None.
 - Logging: None.
 - Accessibility: headings are real headings; an example's box is labelled with
@@ -617,6 +634,13 @@ runs the integration and e2e tests.
   Why: on web only an app's own `fonts/` is served, not those of the crates it
   depends on. A docs crate running alone uses the system font. By: author,
   while building WP-1.
+- **D-15** `docs.toml` has `sdk_parts`. Why: `charts` re-exports most of its
+  types from `charts-core`, so `Api` found none of them in `charts` itself.
+  By: author, while building WP-3.
+- **D-16** `lazy_example!` gives the lazy component a style of its own. Why:
+  the framework's default fills a screen and takes no height from its content,
+  so a chart was drawn over the source below it. By: author, while building
+  WP-3.
 - **Q-2** Should each page have a "Copy as markdown" button, for pasting into
   an agent? The export already makes that text for pages with a guide. It
   would need the text in the site for every page, which adds to Q-1's size.
@@ -647,3 +671,5 @@ runs the integration and e2e tests.
 - 0.2.1 2026-12-31: design approved (D-11); Q-2 waits for WP-3.
 - 0.3.0 2026-12-31: changes from building WP-1 (D-12, D-13, D-14); API-4 gains
   `links` and `sdk`, and `platforms` holds prop names.
+- 0.4.0 2026-12-31: changes from building WP-3 (D-15, D-16), and the measured
+  sizes in section 6.
