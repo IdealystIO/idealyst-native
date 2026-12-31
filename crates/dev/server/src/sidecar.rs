@@ -719,7 +719,7 @@ pub type SidecarSlot = Arc<Mutex<Option<Sidecar>>>;
 
 /// Send + Sync mirror of the live session-id set. The serve loop
 /// (single-threaded, owns the per-session
-/// `WireRecordingBackend` mirrors) inserts on `accept_new` and
+/// `WireRecordingBackend` mirrors) inserts when a client attaches and
 /// removes on `SessionEnded`. The watcher/respawn thread reads this
 /// after spawning a fresh sidecar so it can replay `CreateSession`
 /// for every active session — keeping the new sidecar in sync with

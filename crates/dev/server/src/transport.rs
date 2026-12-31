@@ -35,7 +35,8 @@
 //! and the per-session mirrors are `!Send`, so the entire transport
 //! lives on one thread that:
 //!
-//! 1. Accepts new TCP connections (non-blocking).
+//! 1. Accepts new TCP connections (non-blocking), and attaches the ones
+//!    whose handshake has finished.
 //! 2. Reads pending WebSocket frames from every connected client.
 //! 3. Dispatches inbound app events through the sidecar — tagged with
 //!    the client's session id.
@@ -44,13 +45,25 @@
 //! 5. Broadcasts any new commands per session to the clients attached
 //!    to that session (each advances its own cursor independently).
 //!
+//! **No connection blocks the loop.** Each new connection runs its
+//! WebSocket upgrade and waits for its client's [`AppToDev::Hello`] on a
+//! handshake thread of its own, and hands the finished socket to the loop
+//! over a channel. The loop shuts down any socket still in its handshake
+//! [`HANDSHAKE_DEADLINE`] after accept, so a connection that sends nothing
+//! (`nc host port`, Wi-Fi lost mid-handshake), never says Hello, or
+//! trickles its bytes holds only its own thread, and only that long.
+//! From attach on, the socket is non-blocking: a write the kernel cannot
+//! take stays queued in tungstenite for the next tick's flush.
+//!
 //! Wire framing: each WebSocket message body is JSON-encoded
 //! [`DevToApp`] (server → client) or [`AppToDev`] (client → server).
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use tungstenite::{Message, WebSocket};
 use runtime_shared::ColorScheme;
@@ -103,10 +116,27 @@ use crate::WireRecordingBackend;
 /// echo across clients while keeping CPU idle most of the time.
 const TICK_INTERVAL: Duration = Duration::from_millis(20);
 
-/// Per-handshake budget the server waits for a client's first
-/// [`AppToDev::Hello`]. Older client builds connect-then-listen so a
-/// short timeout is fine; if no Hello arrives we close the socket.
-const HANDSHAKE_DEADLINE: Duration = Duration::from_millis(2_000);
+/// Total budget for a new connection's WebSocket upgrade and its
+/// client's first [`AppToDev::Hello`], counted from accept; past it the
+/// socket is shut down. A handshake holds only its own thread, so this is
+/// sized for a device on a lossy network (a lost segment costs a 1 s
+/// retransmit), not for loop latency.
+const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Handshakes in flight at once. A connection past it is closed on
+/// accept, so a burst of sockets cannot start a thread each.
+const MAX_PENDING_HANDSHAKES: usize = 32;
+
+/// What a client's Hello carries: app name, color scheme, initial URL,
+/// identity, viewport, and whether it applies native style states.
+type HelloFields = (
+    String,
+    WireColorScheme,
+    Option<String>,
+    ClientIdentity,
+    Option<wire::WireViewport>,
+    bool,
+);
 
 /// Grace period before the host logs a one-time "no client connected;
 /// robot bridge is session-gated" hint (sidecar mode only). Long enough
@@ -364,6 +394,7 @@ where
 
     let mut clients: Vec<ClientConn> = Vec::new();
     let mut sessions = SessionTable::new();
+    let mut handshakes = Handshakes::new();
 
     // Two pre-existing pinned sessions:
     //
@@ -420,15 +451,19 @@ where
     let mut any_client_ever = false;
 
     loop {
-        accept_new(
-            &listener,
-            &mut clients,
-            &mut sessions,
-            sidecar_slot.as_ref(),
-            single_process_mode,
-            pinned_session_id.as_deref(),
-            session_tracker.as_ref(),
-        );
+        accept_new(&listener, &mut handshakes, clients.len());
+        handshakes.expire(Instant::now());
+        while let Ok(done) = handshakes.done_rx.try_recv() {
+            attach(
+                done,
+                &mut clients,
+                &mut sessions,
+                sidecar_slot.as_ref(),
+                single_process_mode,
+                pinned_session_id.as_deref(),
+                session_tracker.as_ref(),
+            );
+        }
         if !clients.is_empty() {
             any_client_ever = true;
         }
@@ -476,7 +511,7 @@ where
 /// tell the sidecar, and forget the mirror and the tracker entry, so a
 /// respawn does not re-create it. Covers every way a client goes: a
 /// close or read error in `poll_reads`, a failed send in
-/// `broadcast_new_commands`, a failed `Hello` reply in `accept_new`.
+/// `broadcast_new_commands`, a failed `Hello` reply in `attach`.
 fn close_abandoned_sessions(
     sessions: &mut SessionTable,
     clients: &[ClientConn],
@@ -636,196 +671,18 @@ fn drain_sidecar_inbound(
     }
 }
 
-/// Accept any pending connections without blocking. Each accepted
-/// client gets one synchronous read budget for its `AppToDev::Hello`,
-/// is bound to a session id, then the steady-state pump takes over.
-fn accept_new(
-    listener: &TcpListener,
-    clients: &mut Vec<ClientConn>,
-    sessions: &mut SessionTable,
-    sidecar_slot: Option<&crate::SidecarSlot>,
-    single_process_mode: bool,
-    pinned_session_id: Option<&str>,
-    tracker: Option<&crate::SessionTracker>,
-) {
+/// Accept any pending connections without blocking, and start each one's
+/// handshake on a thread of its own (see [`Handshakes`]).
+fn accept_new(listener: &TcpListener, handshakes: &mut Handshakes, attached: usize) {
     loop {
         match listener.accept() {
             Ok((stream, peer)) => {
                 eprintln!(
                     "[dev-server] client connected: {} ({} active)",
                     peer,
-                    clients.len() + 1
+                    attached + handshakes.pending.len() + 1
                 );
-                let _ = stream.set_nonblocking(false);
-                let mut ws = match tungstenite::accept(stream) {
-                    Ok(ws) => ws,
-                    Err(e) => {
-                        eprintln!("[dev-server] handshake failed: {}", e);
-                        continue;
-                    }
-                };
-
-                // Read the client's Hello synchronously. Pre-v5 clients
-                // that don't populate `identity` still parse cleanly
-                // (serde default).
-                let _ = ws
-                    .get_ref()
-                    .set_read_timeout(Some(HANDSHAKE_DEADLINE));
-                let hello = match read_hello(&mut ws) {
-                    Ok(h) => h,
-                    Err(e) => {
-                        eprintln!(
-                            "[dev-server] {} no Hello within {:?}: {} — dropping",
-                            peer, HANDSHAKE_DEADLINE, e
-                        );
-                        let _ = ws.close(None);
-                        continue;
-                    }
-                };
-                // `initial_url` is forwarded: it is the ONLY
-                // URL the sidecar ever sees. The app runs natively
-                // there, so `window.location` does not exist and every
-                // navigator would otherwise open on its configured
-                // initial route — making every deep link render the
-                // home screen while the address bar still says
-                // `/projects/42`. See `SessionFacts::initial_url`.
-                let (app_name, color_scheme, initial_url, identity, viewport, native_style_states) =
-                    hello;
-                let label = identity
-                    .device_label
-                    .as_deref()
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| format!("{:?}", identity.platform));
-                eprintln!(
-                    "[dev-server] app hello: {} (platform={:?} label={:?})",
-                    app_name, identity.platform, label,
-                );
-
-                // Decide the session id. Server-only decision: either a
-                // pinned id (single-process or Shared mode) or a fresh
-                // server-minted id (PerClient mode).
-                let session_id = match pinned_session_id {
-                    Some(id) => id.to_string(),
-                    None => sessions.mint_anonymous(&identity),
-                };
-
-                // Bring the session into existence on the host side.
-                // In sidecar mode we also tell the sidecar to spin up
-                // the matching author runtime thread.
-                let was_created;
-                {
-                    let (_state, created) = sessions.get_or_create(&session_id);
-                    was_created = created;
-                }
-                if was_created {
-                    eprintln!(
-                        "[dev-server] session {:?} created (peer={})",
-                        session_id, peer
-                    );
-                    if let Some(t) = tracker {
-                        t.insert(&session_id);
-                        // Stash the client's reported viewport so
-                        // `replay_sessions_to_sidecar` can re-emit it
-                        // when a sidecar respawn (hot-patch fallback)
-                        // forces session re-creation.
-                        t.set_viewport(&session_id, viewport);
-                        // Same reason, same path: a respawn re-creates
-                        // the session, and re-creating it on the app's
-                        // configured initial route rather than the one
-                        // the user is looking at would make every
-                        // hot-patch fallback a navigation.
-                        t.set_initial_url(&session_id, initial_url.clone());
-                        // Same reason again: a respawn that re-created
-                        // the session as the wrong platform would
-                        // change layout under the user.
-                        t.set_platform(&session_id, identity.platform);
-                        // And again: re-created on the event-driven path,
-                        // a browser session would lose every hover,
-                        // press and focus style.
-                        t.set_native_style_states(&session_id, native_style_states);
-                    }
-                    if !single_process_mode {
-                        if let Some(slot) = sidecar_slot {
-                            if let Ok(guard) = slot.lock() {
-                                if let Some(sidecar) = guard.as_ref() {
-                                    // Route through ensure_session so the
-                                    // create is recorded on this sidecar
-                                    // generation; the event-forward path
-                                    // re-sends if this raced an empty slot.
-                                    sidecar.ensure_session(
-                                        &session_id,
-                                        crate::SessionFacts {
-                                            viewport,
-                                            initial_url: initial_url.clone(),
-                                            platform: identity.platform,
-                                            native_style_states,
-                                        },
-                                    );
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    eprintln!(
-                        "[dev-server] session {:?} attaching peer {}",
-                        session_id, peer
-                    );
-                }
-
-                // Reflect the client's color scheme onto its session's
-                // mirror so author code reading `color_scheme()` on the
-                // sidecar's recorder side sees the right value. (In
-                // sidecar mode this affects the mirror only — the
-                // sidecar's per-session recorder is updated through the
-                // forwarded ColorSchemeChanged event.)
-                if let Some(state) = sessions.get(&session_id) {
-                    state.mirror.set_color_scheme(wire_color_scheme_to_core(color_scheme));
-                }
-
-                if send_hello(&mut ws, &session_id).is_err() {
-                    continue;
-                }
-
-                // Snapshot the live scene at the moment we accept, and
-                // capture the cursor at the same instant.
-                let (cursor_at_snapshot, snapshot, epoch_at_snapshot) = {
-                    let Some(state) = sessions.get(&session_id) else {
-                        eprintln!(
-                            "[dev-server] session {:?} disappeared between create and snapshot",
-                            session_id
-                        );
-                        continue;
-                    };
-                    (
-                        state.mirror.command_count(),
-                        state.mirror.snapshot(),
-                        state.mirror.epoch(),
-                    )
-                };
-                if !snapshot.is_empty() {
-                    eprintln!(
-                        "[dev-server] catching up {} (session={}) with {} commands",
-                        peer,
-                        session_id,
-                        snapshot.len(),
-                    );
-                    if send(&mut ws, &DevToApp::Commands(snapshot)).is_err() {
-                        continue;
-                    }
-                }
-                let _ = ws.get_mut().set_nonblocking(true);
-                // Clear the read timeout we set during handshake. The
-                // steady-state loop polls non-blocking; a lingering
-                // timeout would silently force WouldBlock returns that
-                // we treat as transient — wasted work.
-                let _ = ws.get_ref().set_read_timeout(None);
-                clients.push(ClientConn {
-                    ws,
-                    cursor: cursor_at_snapshot,
-                    epoch: epoch_at_snapshot,
-                    peer: peer.to_string(),
-                    session: session_id,
-                });
+                handshakes.start(stream, peer);
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => return,
             Err(e) => {
@@ -836,23 +693,312 @@ fn accept_new(
     }
 }
 
-/// Wait synchronously for the first `AppToDev::Hello` frame on a
-/// newly-accepted socket. Returns the parsed Hello fields as a tuple
-/// keyed positionally (app_name, color_scheme, initial_url, identity,
-/// viewport, native_style_states).
-fn read_hello(
-    ws: &mut WebSocket<TcpStream>,
-) -> Result<
-    (
-        String,
-        WireColorScheme,
-        Option<String>,
-        ClientIdentity,
-        Option<wire::WireViewport>,
-        bool,
-    ),
-    TransportError,
-> {
+/// The connections still in their handshake, each on its own thread
+/// ([`handshake`]), and the channel the finished ones come back on.
+struct Handshakes {
+    pending: Vec<PendingHandshake>,
+    done_tx: mpsc::Sender<Handshaken>,
+    done_rx: mpsc::Receiver<Handshaken>,
+}
+
+/// One connection in its handshake, as the loop tracks it.
+struct PendingHandshake {
+    /// A second handle to the socket, to shut it down at the deadline.
+    /// That ends any read or write the handshake thread is blocked in.
+    socket: TcpStream,
+    peer: SocketAddr,
+    deadline: Instant,
+    /// Set by whichever side settles the connection first: the thread
+    /// (handing the socket over, or giving up) or the loop (shutting it
+    /// down at the deadline). The other side then leaves it alone, so a
+    /// socket handed over at the deadline is never shut down under its
+    /// new owner.
+    settled: Arc<AtomicBool>,
+}
+
+/// A connection whose upgrade and Hello finished on its handshake
+/// thread, for the loop to attach.
+struct Handshaken {
+    ws: WebSocket<TcpStream>,
+    peer: SocketAddr,
+    hello: HelloFields,
+}
+
+impl Handshakes {
+    fn new() -> Self {
+        let (done_tx, done_rx) = mpsc::channel();
+        Self { pending: Vec::new(), done_tx, done_rx }
+    }
+
+    /// Start `stream`'s handshake thread, or close it when
+    /// [`MAX_PENDING_HANDSHAKES`] are already running.
+    fn start(&mut self, stream: TcpStream, peer: SocketAddr) {
+        if self.pending.len() >= MAX_PENDING_HANDSHAKES {
+            eprintln!(
+                "[dev-server] {} closed: {} handshakes already in flight",
+                peer, MAX_PENDING_HANDSHAKES
+            );
+            return;
+        }
+        let socket = match stream.try_clone() {
+            Ok(socket) => socket,
+            Err(e) => {
+                eprintln!("[dev-server] {} closed: {}", peer, e);
+                return;
+            }
+        };
+        let settled = Arc::new(AtomicBool::new(false));
+        let thread_settled = Arc::clone(&settled);
+        let done = self.done_tx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("dev-server-handshake".into())
+            .spawn(move || handshake(stream, peer, &thread_settled, &done));
+        match spawned {
+            Ok(_) => self.pending.push(PendingHandshake {
+                socket,
+                peer,
+                deadline: Instant::now() + HANDSHAKE_DEADLINE,
+                settled,
+            }),
+            Err(e) => eprintln!("[dev-server] {} closed: no handshake thread: {}", peer, e),
+        }
+    }
+
+    /// Forget the settled handshakes, and shut down the ones still
+    /// running past their deadline.
+    fn expire(&mut self, now: Instant) {
+        self.pending.retain(|p| {
+            if p.settled.load(Ordering::Acquire) {
+                return false;
+            }
+            if now < p.deadline {
+                return true;
+            }
+            if settle(&p.settled) {
+                eprintln!(
+                    "[dev-server] {} no Hello within {:?}; dropping",
+                    p.peer, HANDSHAKE_DEADLINE
+                );
+                let _ = p.socket.shutdown(Shutdown::Both);
+            }
+            false
+        });
+    }
+}
+
+/// Claim the right to settle a handshake: `true` for the first caller.
+fn settle(settled: &AtomicBool) -> bool {
+    settled
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+}
+
+/// One connection's WebSocket upgrade and Hello, on its handshake
+/// thread. Its reads block: the loop shuts the socket down at the
+/// deadline, and the timeouts end the thread even if a shutdown never
+/// reaches a blocked call.
+fn handshake(
+    stream: TcpStream,
+    peer: SocketAddr,
+    settled: &AtomicBool,
+    done: &mpsc::Sender<Handshaken>,
+) {
+    // An accepted socket inherits the listener's non-blocking mode on
+    // macOS and the BSDs.
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(HANDSHAKE_DEADLINE));
+    let _ = stream.set_write_timeout(Some(HANDSHAKE_DEADLINE));
+    let finished = tungstenite::accept(stream)
+        .map_err(|e| e.to_string())
+        .and_then(|mut ws| match read_hello(&mut ws) {
+            Ok(hello) => Ok((ws, hello)),
+            Err(e) => {
+                let _ = ws.close(None);
+                Err(format!("no Hello: {}", e))
+            }
+        });
+    // Past the deadline the loop has settled it and shut the socket:
+    // whatever this thread got, it drops.
+    if !settle(settled) {
+        return;
+    }
+    match finished {
+        // A send fails only when the loop has exited; the socket closes
+        // with the message.
+        Ok((ws, hello)) => {
+            let _ = done.send(Handshaken { ws, peer, hello });
+        }
+        Err(e) => eprintln!("[dev-server] {} handshake failed: {}; dropping", peer, e),
+    }
+}
+
+/// Bind a client whose handshake finished to its session, send it the
+/// server's Hello and the session's current scene, and start pumping it.
+fn attach(
+    done: Handshaken,
+    clients: &mut Vec<ClientConn>,
+    sessions: &mut SessionTable,
+    sidecar_slot: Option<&crate::SidecarSlot>,
+    single_process_mode: bool,
+    pinned_session_id: Option<&str>,
+    tracker: Option<&crate::SessionTracker>,
+) {
+    let Handshaken { mut ws, peer, hello } = done;
+    // `initial_url` is forwarded: it is the ONLY
+    // URL the sidecar ever sees. The app runs natively
+    // there, so `window.location` does not exist and every
+    // navigator would otherwise open on its configured
+    // initial route — making every deep link render the
+    // home screen while the address bar still says
+    // `/projects/42`. See `SessionFacts::initial_url`.
+    let (app_name, color_scheme, initial_url, identity, viewport, native_style_states) =
+        hello;
+    let label = identity
+        .device_label
+        .as_deref()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("{:?}", identity.platform));
+    eprintln!(
+        "[dev-server] app hello: {} (platform={:?} label={:?})",
+        app_name, identity.platform, label,
+    );
+
+    // Decide the session id. Server-only decision: either a
+    // pinned id (single-process or Shared mode) or a fresh
+    // server-minted id (PerClient mode).
+    let session_id = match pinned_session_id {
+        Some(id) => id.to_string(),
+        None => sessions.mint_anonymous(&identity),
+    };
+
+    // Bring the session into existence on the host side.
+    // In sidecar mode we also tell the sidecar to spin up
+    // the matching author runtime thread.
+    let was_created;
+    {
+        let (_state, created) = sessions.get_or_create(&session_id);
+        was_created = created;
+    }
+    if was_created {
+        eprintln!(
+            "[dev-server] session {:?} created (peer={})",
+            session_id, peer
+        );
+        if let Some(t) = tracker {
+            t.insert(&session_id);
+            // Stash the client's reported viewport so
+            // `replay_sessions_to_sidecar` can re-emit it
+            // when a sidecar respawn (hot-patch fallback)
+            // forces session re-creation.
+            t.set_viewport(&session_id, viewport);
+            // Same reason, same path: a respawn re-creates
+            // the session, and re-creating it on the app's
+            // configured initial route rather than the one
+            // the user is looking at would make every
+            // hot-patch fallback a navigation.
+            t.set_initial_url(&session_id, initial_url.clone());
+            // Same reason again: a respawn that re-created
+            // the session as the wrong platform would
+            // change layout under the user.
+            t.set_platform(&session_id, identity.platform);
+            // And again: re-created on the event-driven path,
+            // a browser session would lose every hover,
+            // press and focus style.
+            t.set_native_style_states(&session_id, native_style_states);
+        }
+        if !single_process_mode {
+            if let Some(slot) = sidecar_slot {
+                if let Ok(guard) = slot.lock() {
+                    if let Some(sidecar) = guard.as_ref() {
+                        // Route through ensure_session so the
+                        // create is recorded on this sidecar
+                        // generation; the event-forward path
+                        // re-sends if this raced an empty slot.
+                        sidecar.ensure_session(
+                            &session_id,
+                            crate::SessionFacts {
+                                viewport,
+                                initial_url: initial_url.clone(),
+                                platform: identity.platform,
+                                native_style_states,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    } else {
+        eprintln!(
+            "[dev-server] session {:?} attaching peer {}",
+            session_id, peer
+        );
+    }
+
+    // Reflect the client's color scheme onto its session's
+    // mirror so author code reading `color_scheme()` on the
+    // sidecar's recorder side sees the right value. (In
+    // sidecar mode this affects the mirror only — the
+    // sidecar's per-session recorder is updated through the
+    // forwarded ColorSchemeChanged event.)
+    if let Some(state) = sessions.get(&session_id) {
+        state.mirror.set_color_scheme(wire_color_scheme_to_core(color_scheme));
+    }
+
+    // The loop never blocks on a client: from here on the socket is
+    // non-blocking, and a write the kernel cannot take whole stays
+    // queued in tungstenite for the next tick's flush.
+    let _ = ws.get_mut().set_nonblocking(true);
+    let _ = ws.get_ref().set_read_timeout(None);
+    let _ = ws.get_ref().set_write_timeout(None);
+    if !committed(send_hello(&mut ws, &session_id)) {
+        return;
+    }
+
+    // Snapshot the live scene as the client attaches, and capture the
+    // cursor at the same instant.
+    let (cursor_at_snapshot, snapshot, epoch_at_snapshot) = {
+        let Some(state) = sessions.get(&session_id) else {
+            eprintln!(
+                "[dev-server] session {:?} disappeared between create and snapshot",
+                session_id
+            );
+            return;
+        };
+        (
+            state.mirror.command_count(),
+            state.mirror.snapshot(),
+            state.mirror.epoch(),
+        )
+    };
+    if !snapshot.is_empty() {
+        eprintln!(
+            "[dev-server] catching up {} (session={}) with {} commands",
+            peer,
+            session_id,
+            snapshot.len(),
+        );
+        if !committed(send(&mut ws, &DevToApp::Commands(snapshot))) {
+            return;
+        }
+    }
+    clients.push(ClientConn {
+        ws,
+        cursor: cursor_at_snapshot,
+        epoch: epoch_at_snapshot,
+        peer: peer.to_string(),
+        session: session_id,
+    });
+}
+
+/// Whether a send went out or is queued for the next tick's flush.
+fn committed(sent: Result<(), TransportError>) -> bool {
+    matches!(sent, Ok(()) | Err(TransportError::WouldBlockBuffered))
+}
+
+/// Wait for the first `AppToDev::Hello` frame on a socket that has just
+/// upgraded, on its handshake thread. A ping is answered and the wait
+/// goes on: the loop's deadline ends it.
+fn read_hello(ws: &mut WebSocket<TcpStream>) -> Result<HelloFields, TransportError> {
     loop {
         match ws.read() {
             Ok(Message::Text(t)) => {
@@ -885,19 +1031,7 @@ fn read_hello(
     }
 }
 
-fn extract_hello(
-    msg: AppToDev,
-) -> Result<
-    (
-        String,
-        WireColorScheme,
-        Option<String>,
-        ClientIdentity,
-        Option<wire::WireViewport>,
-        bool,
-    ),
-    TransportError,
-> {
+fn extract_hello(msg: AppToDev) -> Result<HelloFields, TransportError> {
     match msg {
         AppToDev::Hello {
             app_name,

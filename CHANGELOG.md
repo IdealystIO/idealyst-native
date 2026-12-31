@@ -8681,6 +8681,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **One stalled connection no longer freezes the dev server** (`dev-server`
+  patch; #4270). The server runs every session on one poll loop, and that
+  loop ran each new connection's WebSocket upgrade and waited for its
+  client's Hello. A socket that sent nothing (`nc host port`, Wi-Fi lost
+  mid-handshake) held it in the upgrade with no deadline. A client that
+  pinged but never said Hello held it indefinitely, since the 2 s budget
+  restarted on every read. Either way, no session got ticks, broadcasts or
+  sidecar output. Each handshake now runs on a thread of its own. The loop
+  shuts a socket down 5 s after accept if its handshake is still running,
+  and at most 32 run at once. A client's Hello and catch-up scene go out on
+  a non-blocking socket, so a client that stops reading can't stall the
+  loop either.
 - **Android image fetches and task wakes free their JNI references**
   (`backend-android-mobile` patch; #4263). An image worker never returns
   to Java, so no JNI frame pop freed what a fetch made: each remote image
