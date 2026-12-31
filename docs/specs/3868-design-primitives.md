@@ -3735,7 +3735,8 @@ runs the existing tests of the crates it touches.
 | WP-R6 (#4120, #4121, #4122) | done (added in 0.6.3). Deviations: a choice or record list passed to a child is refused (`shared-type`), not shared, in two cases: two sheets each pick an arm with it (a `component_styles!` axis type can't convert to another), and the two sides' keys differ or are reordered; matching it and passing literals is the way round both | 4a9fbaf35, 4a02d20ae |
 | WP-X3 (#4079) | done: `Slot<T>`, `Children`, `slot name(arg) { … }` fills; T-21 passes; a declarative body lowers only fills with no data | 5eb9dfa75 |
 | WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started. WP-X6 is split into WP-X6a (#4372) and WP-X6b (#4082) (D-92) | |
-| WP-X12 to WP-X14 | added in 0.18.0 (12.2e); LumiTask #4369 to #4371; not started. WP-X14 waits for UI-15's design | |
+| WP-X12 | added in 0.18.0 (12.2e); LumiTask #4369; done 2026-12-31 in 67a716111 (T-31 passes) | |
+| WP-X13, WP-X14 | added in 0.18.0 (12.2e); LumiTask #4370, #4371; not started. WP-X14 waits for UI-15's design | |
 | WP-X8a (#4084, #4317) | done 2026-12-30 | e27bf4973, ccb262120, c6833e31a, e18104c0b, 79fb5aa5b |
 | WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
 | WP-X8c (#4320) | done 2026-12-30; closes G-13. Beyond 9.7's list, `.tone(…)` on another theme's group is data too. Generating a theme that extends a Rust one writes its values out, and a design whose only theme is Rust, with no theme file, gets no token module. Past Owns: `design/{preview,host,fixture}` and `runtime/core`'s exports. Release together: runtime-shared, runtime-macros-declarative, runtime-macros-expand, runtime-macros, runtime-vocabulary, runtime-core, mcp-catalog, catalog-scan, design-model, design-source, design-codegen, design-mcp, design-preview, design-host, idea-theme, idea-ui-layout | a6e9db2d3 |
