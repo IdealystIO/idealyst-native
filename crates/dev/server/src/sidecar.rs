@@ -630,6 +630,25 @@ impl Sidecar {
     }
 
 
+    /// Tell the sidecar's CURRENT generation to close `session`: its
+    /// thread drops the session's World and mounted tree, and the sidecar
+    /// answers [`SidecarOut::SessionEnded`]. Sent at most once per
+    /// generation, and only if this generation created the session: the
+    /// host may ask again for every late frame of a closing session, and
+    /// only a respawned generation that re-created it from a stale replay
+    /// still needs the message.
+    pub fn close_session(&self, session: &str) {
+        let Ok(mut created) = self.created_sessions.lock() else {
+            return;
+        };
+        if created.remove(session) {
+            drop(created);
+            self.send(SidecarIn::CloseSession {
+                session: session.to_string(),
+            });
+        }
+    }
+
     /// Pull every `SidecarOut` frame that's arrived since the last
     /// call. Non-blocking; returns an empty vec if nothing is
     /// pending.

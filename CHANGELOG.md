@@ -8590,6 +8590,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Reloading a page under `idealyst dev --runtime-server` no longer leaves
+  the old app running** (`dev-server`; #4269). In the default per-client
+  mode every connection gets its own session, and nothing closed one when
+  its client left. The old copy of the app (its World, mounted tree, Robot
+  bridge and 16 MB thread) stayed in the sidecar, every hot patch
+  re-rendered it, and a sidecar restart re-created it: twenty reloads meant
+  twenty-one live copies. A session now closes, in the sidecar and in the
+  host's own list, once its client is gone. The shared session
+  (`IDEALYST_AAS_MULTI_SESSION=0`) stays open for the next client.
 - **`DrillSheet`'s levels slide on a steeper curve** (`idea-ui-layout` patch
   on its own; #4365). `cubic_bezier(0.32, 0.72, 0.0, 1.0)` over 350 ms, close
   to an iOS navigation push, where it was `EaseOut` over 280 ms.

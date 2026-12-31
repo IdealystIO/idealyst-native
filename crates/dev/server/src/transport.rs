@@ -24,6 +24,13 @@
 //! [`SidecarOut::SessionReset`] which clears the mirror and bumps its
 //! epoch, forcing every client in that session to re-snapshot.
 //!
+//! **A PerClient session lives as long as its client.** No client can
+//! attach to a minted session later (a reconnect, a browser reload
+//! included, mints a new one), so once its client is gone the host
+//! closes it: `CloseSession` to the sidecar, and the mirror and the
+//! tracker entry dropped. The pinned sessions (`"shared"`, and
+//! `"primary"` in single-process mode) stay for the next client.
+//!
 //! **Single-threaded poll loop.** The framework runtime is `Rc`-based
 //! and the per-session mirrors are `!Send`, so the entire transport
 //! lives on one thread that:
@@ -40,7 +47,7 @@
 //! Wire framing: each WebSocket message body is JSON-encoded
 //! [`DevToApp`] (server → client) or [`AppToDev`] (client → server).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::time::Duration;
@@ -144,6 +151,9 @@ impl SessionState {
 /// Map of live sessions, keyed by id.
 struct SessionTable {
     sessions: HashMap<String, SessionState>,
+    /// Sessions the host closed whose `SessionEnded` has not come back:
+    /// their late frames are expected, not "unknown session".
+    closing: HashSet<String>,
     next_anonymous_seq: u64,
 }
 
@@ -151,6 +161,7 @@ impl SessionTable {
     fn new() -> Self {
         Self {
             sessions: HashMap::new(),
+            closing: HashSet::new(),
             next_anonymous_seq: 0,
         }
     }
@@ -451,8 +462,52 @@ where
             session_tracker.as_ref(),
         );
         broadcast_new_commands(&mut clients, &sessions);
+        // Only PerClient sessions go: a pinned one waits for the next
+        // client.
+        if pinned_session_id.is_none() {
+            close_abandoned_sessions(&mut sessions, &clients, sidecar_slot.as_ref(), session_tracker.as_ref());
+        }
         on_tick();
         std::thread::sleep(TICK_INTERVAL);
+    }
+}
+
+/// Close every session no client is attached to (see the module docs):
+/// tell the sidecar, and forget the mirror and the tracker entry, so a
+/// respawn does not re-create it. Covers every way a client goes: a
+/// close or read error in `poll_reads`, a failed send in
+/// `broadcast_new_commands`, a failed `Hello` reply in `accept_new`.
+fn close_abandoned_sessions(
+    sessions: &mut SessionTable,
+    clients: &[ClientConn],
+    sidecar_slot: Option<&crate::SidecarSlot>,
+    tracker: Option<&crate::SessionTracker>,
+) {
+    let abandoned: Vec<String> = sessions
+        .sessions
+        .keys()
+        .filter(|id| !clients.iter().any(|c| &c.session == *id))
+        .cloned()
+        .collect();
+    for id in abandoned {
+        eprintln!("[dev-server] session {id:?} has no client left; closing it");
+        sessions.sessions.remove(&id);
+        if let Some(t) = tracker {
+            t.remove(&id);
+        }
+        close_in_sidecar(sidecar_slot, &id);
+        sessions.closing.insert(id);
+    }
+}
+
+/// [`crate::Sidecar::close_session`] on the current generation, if one
+/// is up. With none (mid-respawn) there is nothing to tell: the tracker
+/// entry is already gone, so the replay skips the session.
+fn close_in_sidecar(sidecar_slot: Option<&crate::SidecarSlot>, session: &str) {
+    let Some(slot) = sidecar_slot else { return };
+    let Ok(guard) = slot.lock() else { return };
+    if let Some(sidecar) = guard.as_ref() {
+        sidecar.close_session(session);
     }
 }
 
@@ -475,6 +530,13 @@ fn drain_sidecar_inbound(
                 sidecar.set_app_reference(app_reference);
             }
             crate::SidecarOut::Commands { session, cmds } => {
+                if sessions.closing.contains(&session) {
+                    // A late batch, or a respawned sidecar that
+                    // replayed the session before the close: closed
+                    // (again) on the generation that sent it.
+                    sidecar.close_session(&session);
+                    continue;
+                }
                 let Some(state) = sessions.sessions.get(&session) else {
                     eprintln!(
                         "[dev-server] sidecar Commands for unknown session {:?}; dropping {} cmds",
@@ -488,6 +550,10 @@ fn drain_sidecar_inbound(
                 }
             }
             crate::SidecarOut::SessionReady { session } => {
+                if sessions.closing.contains(&session) {
+                    sidecar.close_session(&session);
+                    continue;
+                }
                 eprintln!("[dev-server] session ready: {}", session);
             }
             crate::SidecarOut::SessionReset { session } => {
@@ -507,6 +573,7 @@ fn drain_sidecar_inbound(
             }
             crate::SidecarOut::SessionEnded { session } => {
                 eprintln!("[dev-server] session ended: {}", session);
+                sessions.closing.remove(&session);
                 sessions.sessions.remove(&session);
                 if let Some(t) = tracker {
                     t.remove(&session);

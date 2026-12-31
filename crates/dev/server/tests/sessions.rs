@@ -24,6 +24,8 @@
 //!   (their epoch advances + cursor resets).
 //! - **Late joiner**: a client connecting after the sidecar has
 //!   already shipped commands gets a fresh snapshot.
+//! - **Lifetime**: a PerClient session closes (`CloseSession`, and out
+//!   of the tracker) when its client leaves; the shared session stays.
 
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
@@ -64,6 +66,20 @@ fn spin_up_server(
     std::sync::mpsc::Receiver<SidecarIn>,
     std::sync::mpsc::Sender<dev_server::SidecarOut>,
 ) {
+    let (url, fake_in_rx, fake_out_tx, _tracker) = spin_up_server_with_tracker(mode);
+    (url, fake_in_rx, fake_out_tx)
+}
+
+/// [`spin_up_server`], also handing back the host's session tracker
+/// (the set a sidecar respawn re-creates).
+fn spin_up_server_with_tracker(
+    mode: SessionMode,
+) -> (
+    String,
+    std::sync::mpsc::Receiver<SidecarIn>,
+    std::sync::mpsc::Sender<dev_server::SidecarOut>,
+    SessionTracker,
+) {
     let port = pick_free_port();
     let addr = format!("127.0.0.1:{}", port);
     let url = format!("ws://{}", addr);
@@ -72,6 +88,7 @@ fn spin_up_server(
     let sidecar_slot: dev_server::SidecarSlot = Arc::new(Mutex::new(Some(sidecar)));
     let port_mirror = Arc::new(Mutex::new(None));
     let tracker = SessionTracker::new();
+    let tracker_for_test = tracker.clone();
 
     let addr_for_thread = addr.clone();
     thread::spawn(move || {
@@ -87,7 +104,7 @@ fn spin_up_server(
     });
 
     wait_for_port(&addr, Duration::from_secs(3));
-    (url, fake_in_rx, fake_out_tx)
+    (url, fake_in_rx, fake_out_tx, tracker_for_test)
 }
 
 fn identity(platform: WirePlatform, label: &str) -> ClientIdentity {
@@ -441,4 +458,69 @@ fn shared_mode_late_joiner_gets_caught_up_with_existing_commands() {
     let mut late = MockClient::connect(&url, identity(WirePlatform::Ios, "late"));
     late.expect_at_least(1, Duration::from_secs(2));
     assert_eq!(texts(&late.commands), vec!["pre-existing"]);
+}
+
+// ---------------------------------------------------------------------------
+// Session lifetime
+// ---------------------------------------------------------------------------
+
+/// Wait for the sidecar to be told to close `session`; other frames are
+/// skipped.
+fn recv_close_session(rx: &std::sync::mpsc::Receiver<SidecarIn>, session: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Ok(SidecarIn::CloseSession { session: closed }) = rx.recv_timeout(Duration::from_millis(50)) {
+            if closed == session {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Regression: a PerClient session outlived its client. Each browser
+/// reload mints a new session, and nothing ever closed the old one: its
+/// sidecar thread (World, mounted tree, Robot bridge) and the host's
+/// mirror stayed, every hot patch re-rendered it, and a respawn
+/// re-created it from the tracker. The last client leaving now closes
+/// the session in the sidecar and drops it from the tracker.
+#[test]
+fn regression_per_client_session_is_closed_when_its_last_client_leaves() {
+    let (url, fake_in_rx, _fake_out_tx, tracker) = spin_up_server_with_tracker(SessionMode::PerClient);
+
+    let stays = MockClient::connect(&url, identity(WirePlatform::Web, "Chrome"));
+    let leaves = MockClient::connect(&url, identity(WirePlatform::Web, "Chrome (reloaded)"));
+    let gone = leaves.assigned_session.clone();
+    assert_eq!(recv_n_create_sessions(&fake_in_rx, 2, Duration::from_secs(2)).len(), 2);
+
+    leaves.close();
+    assert!(
+        recv_close_session(&fake_in_rx, &gone, Duration::from_secs(2)),
+        "the sidecar is told to close {gone}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let live = loop {
+        let live: Vec<String> = tracker.snapshot().into_iter().map(|(id, _)| id).collect();
+        if live.len() == 1 || Instant::now() > deadline {
+            break live;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(live, vec![stays.assigned_session.clone()], "only the attached session stays tracked");
+    assert!(
+        !recv_close_session(&fake_in_rx, &stays.assigned_session, Duration::from_millis(300)),
+        "a session with a client stays open"
+    );
+}
+
+/// The shared session belongs to every client that will ever connect, so
+/// it stays open when the last one leaves.
+#[test]
+fn shared_session_stays_open_when_its_last_client_leaves() {
+    let (url, fake_in_rx, _fake_out_tx, tracker) = spin_up_server_with_tracker(SessionMode::Shared);
+    let a = MockClient::connect(&url, identity(WirePlatform::Web, "Chrome"));
+    assert_eq!(recv_n_create_sessions(&fake_in_rx, 1, Duration::from_secs(2)).len(), 1);
+    a.close();
+    assert!(!recv_close_session(&fake_in_rx, "shared", Duration::from_millis(500)));
+    assert_eq!(tracker.snapshot().len(), 1);
 }
