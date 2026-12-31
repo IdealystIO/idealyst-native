@@ -57,8 +57,8 @@ object RustViewFactory {
      * long-press, handles, the copy menu — which a self-drawing
      * [RustLabel] cannot offer. Set up to render as a label does: no font
      * padding, line spacing 1.0, no minimum height, drawn from the top at
-     * the start, zero padding, and the View default importance for
-     * accessibility (the constructor raises it).
+     * the start, zero padding. Its constructor makes it important for
+     * accessibility, as [RustLabel]'s does.
      */
     @JvmStatic
     fun selectableText(context: Context, content: String): TextView {
@@ -68,7 +68,6 @@ object RustViewFactory {
         v.minHeight = 0
         v.minimumHeight = 0
         v.gravity = Gravity.TOP or Gravity.START
-        v.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         v.setPadding(0, 0, 0, 0)
         v.setTextIsSelectable(true)
         v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, UNSTYLED_TEXT_DP)

@@ -4,7 +4,7 @@
 //! receives; `imp::a11y` performs the writes. Every value is written on an
 //! update, so a cleared prop clears the view. A view being created needs no
 //! write that leaves it as a fresh view already is
-//! ([`A11yWrites::is_fresh_view_state`]): most views carry no accessibility
+//! ([`A11yWrites::is_fresh_state`]): most views carry no accessibility
 //! props at all, and the seven setters, each a JNI call, were most of the
 //! cost of creating a label.
 //!
@@ -19,8 +19,8 @@ use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits, Che
 pub(crate) const IMPORTANT_AUTO: i32 = 0;
 /// `View.IMPORTANT_FOR_ACCESSIBILITY_YES` — force TalkBack focus
 /// regardless of subtree content. We flip to this when the author
-/// supplied a `label` or when the resolved role implies a focusable
-/// element (Button, Link, Slider, …).
+/// supplied a `label`, when the resolved role implies a focusable
+/// element (Button, Link, Slider, …), and on every `text`.
 pub(crate) const IMPORTANT_YES: i32 = 1;
 /// `View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS` — drop this
 /// element AND every descendant from the a11y tree. The
@@ -78,6 +78,23 @@ pub(crate) struct A11yWrites {
     pub(crate) disabled: bool,
 }
 
+/// The importance a primitive's own view starts with, and returns to when no
+/// prop decides it. A `text` is important, as a `TextView` is: Android drops
+/// an unimportant view from the tree TalkBack gets, so its text could not be
+/// reached, nor read as part of the pressable around it (#4395, #4341). Its
+/// views (`RustLabel`, `RustSelectableText`) are constructed that way, so
+/// creating a text still writes nothing.
+///
+/// By the primitive's role and not the author's: a `text` given another role
+/// is still a text.
+fn base_importance(inferred_role: Option<Role>) -> i32 {
+    if inferred_role == Some(Role::Text) {
+        IMPORTANT_YES
+    } else {
+        IMPORTANT_AUTO
+    }
+}
+
 impl A11yWrites {
     /// Resolve `props` for a view whose primitive's default role is
     /// `inferred_role`. An explicit `props.role` wins.
@@ -87,7 +104,8 @@ impl A11yWrites {
         // `contentDescription` on it would be all TalkBack reads, so its
         // label is the pane title instead.
         let names_container = role.is_some_and(Role::labels_a_container);
-        // Important-for-accessibility: hidden > labelled/role-forced > auto.
+        // Important-for-accessibility: hidden > labelled/role-forced > the
+        // primitive's own.
         let important = if props.hidden {
             IMPORTANT_NO_HIDE_DESCENDANTS
         } else if (props.label.is_some() && !names_container)
@@ -95,7 +113,7 @@ impl A11yWrites {
         {
             IMPORTANT_YES
         } else {
-            IMPORTANT_AUTO
+            base_importance(inferred_role)
         };
         let live_region = match props.live_region {
             Some(LiveRegionPriority::Polite) => LIVE_REGION_POLITE,
@@ -125,18 +143,19 @@ impl A11yWrites {
         }
     }
 
-    /// True when every write leaves a newly constructed `View` as it is:
-    /// no description, tooltip or pane title, importance and live region
-    /// at their defaults, not a heading, not selected, enabled. Not every
-    /// widget constructs with those (`TextView` raises its importance), so
+    /// True when every write leaves the newly constructed view of a
+    /// primitive as it is: no description, tooltip or pane title, the
+    /// primitive's own importance ([`base_importance`]), no live region, not
+    /// a heading, not selected, enabled. Not every widget constructs with
+    /// those (a `RecyclerView` raises its importance), so
     /// `imp::a11y::apply_new` names the views it may skip.
-    pub(crate) fn is_fresh_view_state(&self) -> bool {
+    pub(crate) fn is_fresh_state(&self, inferred_role: Option<Role>) -> bool {
         *self
             == Self {
                 content_description: None,
                 tooltip: None,
                 pane_title: None,
-                important: IMPORTANT_AUTO,
+                important: base_importance(inferred_role),
                 live_region: LIVE_REGION_NONE,
                 heading: false,
                 selected: false,
@@ -242,10 +261,34 @@ mod tests {
         // of creating a label in a mounted list.
         for role in [None, Some(Role::Text), Some(Role::Group)] {
             assert!(
-                A11yWrites::of(&AccessibilityProps::default(), role).is_fresh_view_state(),
+                A11yWrites::of(&AccessibilityProps::default(), role).is_fresh_state(role),
                 "{role:?}"
             );
         }
+    }
+
+    /// REGRESSION (#4395, #4341): a `text` was left at `AUTO`, which drops it
+    /// from TalkBack's tree. `tests/a11y_tree_host.rs` shows what that did.
+    #[test]
+    fn regression_4395_4341_a_text_is_important_for_accessibility() {
+        let important = |props: &AccessibilityProps| A11yWrites::of(props, Some(Role::Text)).important;
+        assert_eq!(important(&AccessibilityProps::default()), IMPORTANT_YES);
+        // Another role, or a state, doesn't take a text out of the tree.
+        assert_eq!(important(&AccessibilityProps { role: Some(Role::Group), ..Default::default() }), IMPORTANT_YES);
+        let current = AccessibilityProps { traits: AccessibilityTraits::CURRENT, ..Default::default() };
+        assert_eq!(important(&current), IMPORTANT_YES);
+        assert_eq!(important(&AccessibilityProps { hidden: true, ..Default::default() }), IMPORTANT_NO_HIDE_DESCENDANTS);
+        // A plain container stays the platform's to drop.
+        assert_eq!(A11yWrites::of(&AccessibilityProps::default(), None).important, IMPORTANT_AUTO);
+
+        // Creation writes nothing for a text, so its views must construct
+        // important: a `TextView` does, and nothing resets the selectable one.
+        let label = include_str!("../runtime/kotlin/io/idealyst/runtime/RustLabel.kt");
+        assert!(label.contains("importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES"));
+        let factory = include_str!("../runtime/kotlin/io/idealyst/runtime/RustViewFactory.kt");
+        let selectable = &factory[factory.find("fun selectableText(").expect("selectableText")..];
+        let selectable = &selectable[..selectable.find("\n    }").expect("its end")];
+        assert!(!selectable.contains("importantForAccessibility"), "{selectable}");
     }
 
     #[test]
@@ -262,11 +305,16 @@ mod tests {
             AccessibilityProps { role: Some(Role::Header), ..Default::default() },
         ];
         for props in cases {
-            assert!(!A11yWrites::of(&props, None).is_fresh_view_state(), "{props:?}");
+            for role in [None, Some(Role::Text)] {
+                // A label or a header role makes a view important, which a
+                // text is already; both still write something else.
+                assert!(!A11yWrites::of(&props, role).is_fresh_state(role), "{role:?} {props:?}");
+            }
         }
         // A role that forces focus (a button, an image) is written too.
-        assert!(!A11yWrites::of(&AccessibilityProps::default(), Some(Role::Button)).is_fresh_view_state());
-        assert!(!A11yWrites::of(&AccessibilityProps::default(), Some(Role::Image)).is_fresh_view_state());
+        for role in [Some(Role::Button), Some(Role::Image)] {
+            assert!(!A11yWrites::of(&AccessibilityProps::default(), role).is_fresh_state(role), "{role:?}");
+        }
     }
 
     /// REGRESSION (#4030): dropping a live `DISABLED` trait never called
@@ -384,7 +432,7 @@ mod tests {
         let current = AccessibilityProps { traits: AccessibilityTraits::CURRENT, ..Default::default() };
         let w = A11yWrites::of(&current, Some(Role::Button));
         assert!(w.selected);
-        assert!(!w.is_fresh_view_state());
+        assert!(!w.is_fresh_state(Some(Role::Button)));
     }
 
     #[test]

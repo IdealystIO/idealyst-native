@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **TalkBack reads text on Android** (`backend-android-mobile` patch,
+  `idea-ui` patch; #4395, #4341). Every `text` was left out of the tree Android
+  gives TalkBack. Titles and labels could not be reached, and a control whose
+  text sat beside an icon was skipped, such as the `SheetPushRow`s that open a
+  `DrillSheet`'s panes. A `text` is now in the tree: read on its own, or as the
+  name of the unlabelled control around it. A labelled element still reads as
+  its label alone.
+  - Text drawn as decoration is now read as well, as on iOS and the web. Hide
+    it with `a11y_hidden = true`. idea-ui hides its menu checkbox's ✓, a
+    submenu row's chevrons, the `Breadcrumbs` separator and the dot in a
+    hairline table row, on every platform.
+  - See [`docs/accessibility.md`](docs/accessibility.md#accessible-by-default).
+
 - **A `Field`'s button adornment sits where an icon would** (`idea-ui` patch;
   #4390). On a phone the 44 pt touch floor made an `Adornment::Button`'s box 44
   wide, so its glyph sat 14 pt further in than a leading icon's. The box is now

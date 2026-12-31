@@ -64,7 +64,10 @@ import kotlin.math.ceil
  * introspection reach a label the way they reach a `TextView`.
  *
  * Accessibility reports the text and the `TextView` class name, which is
- * what TalkBack and `uiautomator` read from a label today.
+ * what TalkBack and `uiautomator` read from a label. Like a `TextView`, a
+ * label is important for accessibility from construction: Android leaves an
+ * unimportant view out of the tree TalkBack gets, so the text would be
+ * neither reachable nor read as part of the control around it.
  *
  * A styled text's link runs are [RustLinkSpan]s in its text. Once the
  * backend gives the label a [RustLinkListener] ([setLinkListener]), a touch
@@ -118,6 +121,7 @@ class RustLabel(context: Context) : View(context), LinkActivator {
         paint = TextPaint().apply { set(defaults.paint) }
         textColor = defaults.color
         paint.color = textColor
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
     // --- The TextView surface the backend calls ---------------------------
@@ -524,6 +528,31 @@ class RustLabel(context: Context) : View(context), LinkActivator {
     // --- Accessibility -----------------------------------------------------
 
     override fun getAccessibilityClassName(): CharSequence = TextView::class.java.name
+
+    /**
+     * Not in the tree under a named element: its name replaces its text
+     * (`docs/accessibility.md`), as VoiceOver treats a labelled view. The
+     * backend writes such a name as a `contentDescription` with importance
+     * YES (`a11y_policy`); a description alone is only a state ("busy"), and
+     * a named dialog or landmark has a pane title, so both keep their text.
+     */
+    override fun isImportantForAccessibility(): Boolean =
+        super.isImportantForAccessibility() && !inNamedElement()
+
+    private fun inNamedElement(): Boolean {
+        var ancestor = parent
+        while (ancestor is View) {
+            if (ancestor.contentDescription != null &&
+                ancestor.importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES
+            ) {
+                return true
+            }
+            // An unnamed control is named by the text in it, wherever it is.
+            if (ancestor.isClickable) return false
+            ancestor = ancestor.parent
+        }
+        return false
+    }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)

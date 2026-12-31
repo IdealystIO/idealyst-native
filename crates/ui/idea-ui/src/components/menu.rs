@@ -818,6 +818,9 @@ impl MenuEntry {
 /// so composed [`MenuItem`]s (a chip's value menu, say) can carry the
 /// same mark in their `leading` slot. Reactive: pass a signal/`rx!`
 /// and the mark flips in place.
+///
+/// The box is hidden from assistive tech: its ✓ is there unticked too, only
+/// transparent, so a screen reader would read every row as ticked.
 pub fn menu_checkbox(checked: impl Into<Reactive<bool>>) -> Element {
     let checked = checked.into();
     let mark_checked = checked.clone();
@@ -826,6 +829,7 @@ pub fn menu_checkbox(checked: impl Into<Reactive<bool>>) -> Element {
         .into_element();
     runtime_core::view(vec![mark])
         .with_style(MenuStyles::checkbox().set(checked.map(MenuChecked::from)))
+        .a11y_hidden(true)
         .into_element()
 }
 
@@ -1257,6 +1261,7 @@ fn submenu_sheet(
 fn back_row(label: Reactive<String>, back: Rc<dyn Fn()>, styles: &MenuSlotStyles) -> Element {
     let chevron = runtime_core::text(BACK_CHEVRON.to_string())
         .with_style(MenuStyles::chevron().overridden(styles.chevron.as_ref()))
+        .a11y_hidden(true)
         .into_element();
     runtime_core::pressable(vec![chevron, menu_label(label, styles)], move || (back)())
         .with_style(MenuStyles::item().overridden(styles.item.as_ref()))
@@ -1434,6 +1439,7 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
     // Escape, a pick, and the outside catcher.
     let chevron = runtime_core::text(CHEVRON.to_string())
         .with_style(MenuStyles::chevron().overridden(styles.chevron.as_ref()))
+        .a11y_hidden(true)
         .into_element();
     let label_node = menu_label(props.label.clone(), &styles);
     let trigger = {
@@ -2191,6 +2197,39 @@ mod tests {
             assert_eq!(text_of(kids.next().unwrap()).as_deref(), Some("Daily report"));
             assert!(matches!(classify(kids.next().unwrap()), P::View { .. }), "spacer");
             assert_eq!(text_of(kids.next().unwrap()).as_deref(), Some("Active"), "trailing last");
+        });
+    }
+
+    /// Regression (#4395): once TalkBack could read text, it read "✓" on an
+    /// unticked row, whose mark is drawn transparent and is still there.
+    #[test]
+    fn regression_4395_menu_checkbox_mark_is_hidden_from_assistive_tech() {
+        with_test_world(|| {
+            idea_theme::theme::install_idea_theme(idea_theme::theme::light_theme());
+            for checked in [false, true] {
+                let P::View { accessibility, .. } = classify(menu_checkbox(checked)) else {
+                    panic!("the box is a View");
+                };
+                assert!(accessibility.hidden, "checked = {checked}");
+            }
+        });
+    }
+
+    /// Regression (#4395): the submenu sheet's back row was read "‹, Filter".
+    #[test]
+    fn regression_4395_back_row_chevron_is_hidden_from_assistive_tech() {
+        with_test_world(|| {
+            idea_theme::theme::install_idea_theme(idea_theme::theme::light_theme());
+            let row = back_row(Reactive::Static("Filter".into()), Rc::new(|| {}), &MenuSlotStyles::default());
+            let texts: Vec<(Option<String>, bool)> = classify(row)
+                .children()
+                .into_iter()
+                .map(|c| match classify(c) {
+                    P::Text { text, accessibility, .. } => (text, accessibility.hidden),
+                    _ => panic!("the back row holds texts"),
+                })
+                .collect();
+            assert_eq!(texts, vec![(Some(BACK_CHEVRON.to_string()), true), (Some("Filter".to_string()), false)]);
         });
     }
 

@@ -140,14 +140,15 @@ fn hold(env: &mut JNIEnv, view: &JObject, source: i32, disabled: bool) {
 /// they would leave it as a fresh view already is (no accessibility props,
 /// a role that forces nothing), see `crate::a11y_policy`.
 ///
-/// Only for views whose construction leaves `View`'s accessibility
-/// defaults in place: a `FrameLayout`, and a `text`'s `RustLabel` (a plain
-/// `View`, not a `TextView`). A `RecyclerView` or a bare `EditText` raises its
-/// own importance, so its create path goes through [`apply`] to keep the
-/// importance this module decides.
+/// Only for views constructed with the state that module takes a fresh one
+/// to have: a `FrameLayout`, with `View`'s defaults, and a `text`'s
+/// `RustLabel` or `RustSelectableText`, which start important. A
+/// `RecyclerView` or a bare `EditText` raises its own importance, so its
+/// create path goes through [`apply`] to keep the importance this module
+/// decides.
 pub(crate) fn apply_new(node: &GlobalRef, props: &AccessibilityProps, inferred_role: Option<Role>) {
     let writes = A11yWrites::of(props, inferred_role);
-    if writes.is_fresh_view_state() {
+    if writes.is_fresh_state(inferred_role) {
         return;
     }
     with_env(|env| write(env, &node.as_obj(), &writes));
@@ -170,6 +171,9 @@ fn write(env: &mut JNIEnv, view: &JObject, w: &A11yWrites) {
     // call is a no-op (NoSuchMethodError swallowed).
     set_accessibility_pane_title(env, view, w.pane_title.as_deref());
 
+    // After the description: `setContentDescription` raises an `AUTO` view to
+    // YES, and YES with a description is how `RustLabel` knows an element
+    // whose name replaces its text.
     let _ = env.call_method(
         view,
         "setImportantForAccessibility",

@@ -275,6 +275,8 @@ pub fn Breadcrumbs(props: BreadcrumbsProps) -> Element {
         if !is_current {
             // Icon separator when provided, else the text glyph — both forms
             // are supported. The icon is tinted muted to match the glyph.
+            // Both are hidden from assistive tech, which would read "slash"
+            // between two crumbs.
             let sep_el = match sep_icon {
                 Some(data) => icon(data)
                     .with_style(BreadcrumbsStyles::separator().overridden(props.styles.separator.as_ref()).inline(
@@ -287,9 +289,11 @@ pub fn Breadcrumbs(props: BreadcrumbsProps) -> Element {
                     .color(|| {
                         tokens().color.text_muted().resolve()
                     })
+                    .a11y_hidden(true)
                     .into_element(),
                 None => runtime_core::text(sep.clone())
                     .with_style(BreadcrumbsStyles::separator().overridden(props.styles.separator.as_ref()))
+                    .a11y_hidden(true)
                     .into_element(),
             };
             kids.push(sep_el);
@@ -364,6 +368,27 @@ mod tests {
             );
             let plain = text_roles(Breadcrumbs(BreadcrumbsProps { items: items(), ..Default::default() }));
             assert!(plain.iter().all(|(_, r)| r.is_none()), "no role unless asked: {plain:?}");
+        });
+    }
+
+    /// Regression (#4395): the separator is decoration, which a screen reader
+    /// read out between crumbs.
+    #[test]
+    fn regression_4395_the_separator_is_hidden_from_assistive_tech() {
+        use crate::test_support::{classify, P};
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            let items = vec![Crumb::linked("Projects", Rc::new(|| {})), Crumb::new("Copper Creek Mine")];
+            let trail = classify(Breadcrumbs(BreadcrumbsProps { items, ..Default::default() }));
+            let hidden: Vec<(String, bool)> = trail
+                .children()
+                .into_iter()
+                .filter_map(|c| match classify(c) {
+                    P::Text { text, accessibility, .. } => Some((text.unwrap_or_default(), accessibility.hidden)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(hidden, vec![("/".to_string(), true), ("Copper Creek Mine".to_string(), false)]);
         });
     }
 }

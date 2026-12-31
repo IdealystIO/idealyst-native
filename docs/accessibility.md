@@ -34,7 +34,12 @@ the platform derives the spoken label from the control's visible content
 — a button announces its title, a text node announces its string, an
 image announces its `alt`. So the common case needs no author work: a
 labeled button is already announced as a button with that label on
-VoiceOver, TalkBack, and web screen readers.
+VoiceOver, TalkBack, and web screen readers. A `pressable` with no label is
+read by the text inside it, and text outside any control is read on its own.
+
+Text drawn as decoration is read too, so hide it with `a11y_hidden = true`: a
+"/" between breadcrumbs, or a "✓" that is transparent while its row is
+unticked. idea-ui hides its own.
 
 You only reach for the model below when the visible shape and the a11y
 intent diverge (a `Pressable` that's really a navigation link), when an

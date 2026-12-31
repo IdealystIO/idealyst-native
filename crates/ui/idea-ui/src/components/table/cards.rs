@@ -792,7 +792,7 @@ fn TableCardRow(props: &TableCardRowProps) -> Element {
                     view(style = meta_style) {
                         for (separator, piece) in meta {
                             if let Some(separator_style) = separator {
-                                text(style = separator_style) { "·" }
+                                text(style = separator_style, a11y_hidden = true) { "·" }
                             }
                             piece
                         }

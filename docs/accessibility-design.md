@@ -185,6 +185,12 @@ uses the underlying NSString constants
   container type, as `Navigation` does, so VoiceOver says its name; one with
   no label is no landmark, as in ARIA. idea-ui's `Modal` surface is a `Dialog` named
   by `ModalProps::accessibility_label` (`Dialog` passes its title).
+- **`Text`** — Android leaves a view that isn't important for
+  accessibility out of the tree TalkBack gets, and a plain `View` isn't. So a
+  `text` is created with `importantForAccessibility = YES`, as a `TextView`
+  is: TalkBack stops on it, or reads it as part of the unlabelled control
+  around it. A `text` in a labelled element stays out of the tree, because the
+  label replaces it.
 - **`Separator`** — visual on iOS / Android (no AX node). Web emits
   `<hr role="separator">`. macOS uses `.splitter`. None of these are
   focusable unless paired with `Slider`-like behavior, which we leave to
