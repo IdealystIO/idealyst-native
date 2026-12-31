@@ -30,9 +30,13 @@ pub struct LayoutLabels {
     /// A ✕ that closes: a [`Dialog`](crate::Dialog)'s, a split view's
     /// side pane's.
     pub close: String,
-    /// A back arrow: a dialog of stages, a drill sheet's pane, a page
-    /// header.
+    /// A back arrow: a dialog of stages, a page header, a drill sheet's
+    /// pane under a root with no title.
     pub back: String,
+    /// The accessible name of a drill sheet's back control, from the title
+    /// it goes back to and draws: "Back to Filters". Keep the title in it,
+    /// so a voice user can say what they see.
+    pub back_to: Rc<dyn Fn(&str) -> String>,
     /// A [`ToolbarSearch`](crate::ToolbarSearch)'s magnifier, and the
     /// default of its `placeholder`.
     pub search: String,
@@ -75,6 +79,7 @@ impl LayoutLabels {
         Self {
             close: "Close".to_string(),
             back: "Back".to_string(),
+            back_to: Rc::new(|parent| format!("Back to {parent}")),
             search: "Search".to_string(),
             clear_search: "Clear search".to_string(),
             menu: "Menu".to_string(),

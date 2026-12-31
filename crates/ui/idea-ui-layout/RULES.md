@@ -642,9 +642,17 @@ bottom edge.
 and pushes on a phone.**
 
 With a pointer a submenu flies out beside its list, which stays on
-screen. On a phone the pane replaces the rows under a titled back
-chevron, inside the sheet. A row of chips across a sheet is not the
+screen. On a phone the pane slides in over the rows, inside the sheet,
+and back slides it out. A row of chips across a sheet is not the
 phone form; a list of push rows with a summary is.
+
+- The sheet keeps one height at every level, so its top edge and its foot
+  stay where the thumb left them. A long level scrolls between them.
+- Every level has a header row: a title, and at its end what acts on that
+  level alone ("Clear"). A pane's starts with a back chevron that names
+  the level it returns to.
+- What applies to every level ("Apply") is in the foot, which does not
+  move with them.
 
 ### dialogs
 **A form dialog pins its title and its verbs; only the fields between

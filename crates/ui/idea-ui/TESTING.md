@@ -229,6 +229,7 @@ app.test_id("orders").part("row").nth(2).click();
 |---|---|---|
 | Table, virtual Table, TableCards | `header`, `row`, plain table `footer` | Caller sets `loading` or a reorder spring runs |
 | Modal, Sheet, Dialog | `backdrop`, `panel` | Enter and exit |
+| DrillSheet | `backdrop`, `panel`, a pane's `back` | Enter and exit |
 | Drawer, AppShell, AppFrame | `scrim`, `panel` | Opening, closing or resizing the sidebar |
 | Popover, Menu, SubMenu | `panel` | Fade and scale, or the phone sheet transition |
 | Select, Autocomplete | `chevron`, `panel`, phone `sheet` | Chevron turn, panel motion, Autocomplete loading |

@@ -1,10 +1,11 @@
 //! The overlays: each is anchored or centred with a pointer and a
 //! bottom sheet on a phone. Open each one at 390 and at 1440.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use icons_lucide::{COPY, PENCIL, TRASH};
-use idea_ui::{variant, AnchorTarget, Button, Field, Stack, StackAlign, StackAxis, StackGap, Typography};
+use idea_ui::{size, variant, AnchorTarget, Button, Field, Stack, StackAlign, StackAxis, StackGap, Typography};
 use idea_ui_layout::{
     dialog_block, Action, ActionMenu, ActionMenuSurface, AdaptivePopover, Dialog, DialogFooter, DialogHeight, DialogPhone,
     DrillCx, DrillSheet, FieldGrid, Page, PageHeader, Section, Sheet, SheetActionRow, SheetCheckRow, SheetHeading,
@@ -16,6 +17,12 @@ use super::noop;
 use crate::Shell;
 
 const GROUPINGS: [&str; 3] = ["Heading", "Shift", "Crew"];
+
+/// More places than a sheet has room for: the drill sheet's long pane.
+fn place(n: usize) -> String {
+    format!("Level {}, heading {}", n / 6 + 1, n % 6 + 1)
+}
+const PLACES: usize = 30;
 
 /// A session's verbs in groups: one unavailable now, one in flight, and
 /// the two that end things in a section of their own.
@@ -61,6 +68,7 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
     let level: Signal<Option<usize>> = signal(None);
     let grouping = signal(0_usize);
     let archived = signal(false);
+    let places: Signal<BTreeSet<usize>> = signal(BTreeSet::new());
     let open_drill: Rc<dyn Fn()> = Rc::new(move || {
         level.set(None);
         drill_open.set(true);
@@ -68,29 +76,71 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
     let close_drill: Rc<dyn Fn()> = Rc::new(move || drill_open.set(false));
     let drill_root: Rc<dyn Fn(DrillCx) -> Element> = Rc::new(move |cx| {
         let push = cx.push.clone();
-        let to_grouping: Rc<dyn Fn()> = Rc::new(move || push(0));
+        let to_grouping: Rc<dyn Fn()> = { let push = push.clone(); Rc::new(move || push(0)) };
+        let to_places: Rc<dyn Fn()> = Rc::new(move || push(1));
         let toggle: Rc<dyn Fn()> = Rc::new(move || archived.set(!archived.get()));
         ui! {
             Stack(gap = StackGap::Xs) {
-                SheetHeading(text = "View options".to_string())
                 SheetPushRow(
                     label = "Group by".to_string(),
                     summary = rx!(GROUPINGS[grouping.get()].to_string()),
                     on_press = to_grouping,
                 )
+                SheetPushRow(
+                    label = "Places".to_string(),
+                    summary = rx!(match places.get().len() {
+                        0 => "Any".to_string(),
+                        n => format!("{n} selected"),
+                    }),
+                    on_press = to_places,
+                )
                 SheetCheckRow(label = "Include archived".to_string(), checked = rx!(archived.get()), on_press = toggle)
             }
         }
     });
-    let drill_title: Rc<dyn Fn(usize) -> String> = Rc::new(|_| "Group by".to_string());
-    let drill_pane: Rc<dyn Fn(usize, DrillCx) -> Element> = Rc::new(move |_, cx| {
+    let drill_title: Rc<dyn Fn(usize) -> String> = Rc::new(|i| ["Group by", "Places"][i].to_string());
+    let clear_places: Rc<dyn Fn()> = Rc::new(move || places.set(BTreeSet::new()));
+    let reset_drill: Rc<dyn Fn()> = {
+        let clear_places = clear_places.clone();
+        Rc::new(move || {
+            grouping.set(0);
+            archived.set(false);
+            clear_places();
+        })
+    };
+    // Only the pane of places has something to clear.
+    let drill_action: Rc<dyn Fn(usize, DrillCx) -> Option<Element>> = Rc::new(move |i, _| {
+        (i == 1).then(|| {
+            ui! { Button(label = "Clear", variant = variant::Ghost, size = size::Sm, on_click = clear_places.clone()) }
+        })
+    });
+    let drill_pane: Rc<dyn Fn(usize, DrillCx) -> Element> = Rc::new(move |i, cx| {
         let back = cx.back.clone();
+        if i == 1 {
+            return ui! {
+                Stack(gap = StackGap::Xs) {
+                    for n in 0..PLACES, key = n {
+                        SheetCheckRow(
+                            label = place(n),
+                            checked = rx!(places.get().contains(&n)),
+                            on_press = Rc::new(move || {
+                                let mut now = places.get();
+                                if !now.remove(&n) {
+                                    now.insert(n);
+                                }
+                                places.set(now);
+                            }) as Rc<dyn Fn()>,
+                        )
+                    }
+                }
+            };
+        }
         ui! {
             Stack(gap = StackGap::Xs) {
                 for choice in GROUPINGS.iter().enumerate(), key = choice.0 {
-                    SheetCheckRow(
+                    SheetPickRow(
                         label = choice.1.to_string(),
-                        checked = { let i = choice.0; rx!(grouping.get() == i) },
+                        selected = { let i = choice.0; rx!(grouping.get() == i) },
                         on_press = {
                             let i = choice.0;
                             let back = back.clone();
@@ -169,7 +219,7 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
                             Button(label = "Filter shifts", variant = variant::Outlined, on_click = open_filter.clone(), bind_to = Some(filter_button))
                         }
                     }
-                    Section(title = "DrillSheet".to_string(), subtitle = Some("A sheet whose rows push panes: the phone form of a menu with submenus".to_string())) {
+                    Section(title = "DrillSheet".to_string(), subtitle = Some("A sheet whose rows push panes, one height at every level: the phone form of a menu with submenus".to_string())) {
                         Stack(axis = StackAxis::Row) {
                             Button(label = "View options", variant = variant::Outlined, on_click = open_drill.clone())
                         }
@@ -213,9 +263,15 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
                 open = rx!(drill_open.get()),
                 on_dismiss = close_drill.clone(),
                 level = level,
+                title = "View options".to_string(),
+                action = move || ui! {
+                    Button(label = "Clear all", variant = variant::Ghost, size = size::Sm, on_click = reset_drill.clone())
+                },
                 root = drill_root.clone(),
                 pane_title = drill_title.clone(),
+                pane_action = drill_action.clone(),
                 pane = drill_pane.clone(),
+                footer = { let done = close_drill.clone(); move || ui! { Button(label = "Done", block = true, on_click = done.clone()) } },
             )
             Dialog(
                 open = dialog_open,

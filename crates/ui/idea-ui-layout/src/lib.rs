@@ -94,9 +94,9 @@ pub use list_states::{Blank, ListLoading, ListPhase, ListStates, ListStatesProps
 pub use overlay::{
     dialog_block, dialog_presentation, sheet_serves, ActionMenu, ActionMenuProps, ActionMenuSurface,
     ActionMenuSurfaceProps, AdaptivePopover, AdaptivePopoverProps, Dialog, DialogFooter, DialogFooterProps, DialogFrame, DialogHeight, DialogPhone,
-    DialogProps, DrillCx, DrillSheet, DrillSheetProps, Sheet, SheetActionRow, SheetActionRowProps, SheetCheckRow,
+    DialogProps, DrillCx, DrillHeight, DrillSheet, DrillSheetProps, Sheet, SheetActionRow, SheetActionRowProps, SheetCheckRow,
     SheetCheckRowProps, SheetHeading, SheetHeadingProps, SheetPickRow, SheetPickRowProps, SheetProps, SheetPushRow,
-    SheetPushRowProps,
+    SheetPushRowProps, DRILL_SHEET_HEIGHT_FRACTION,
 };
 #[allow(deprecated)]
 pub use page::HEADER_MAX_KEPT_ON_PHONE;

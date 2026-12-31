@@ -348,7 +348,7 @@ pub(crate) fn DialogHeadRow(props: &DialogHeadRowProps) -> Element {
 
 /// A bare dialog's body slot with its padding and gap zeroed: the body
 /// draws its own edges.
-fn bare_body() -> ModalSlotStyles {
+pub(super) fn bare_body() -> ModalSlotStyles {
     let zero = || Some(Tokenized::Literal(Length::Px(0.0)));
     ModalSlotStyles::default().body(StyleRules {
         padding_top: zero(),
@@ -363,7 +363,7 @@ fn bare_body() -> ModalSlotStyles {
 /// The modal's header and footer slots with their own padding and gap
 /// zeroed: the head and foot below carry a dialog's density (`md`
 /// vertical, `lg` across). The slots keep their hairlines.
-fn section_bleed() -> ModalSlotStyles {
+pub(super) fn section_bleed() -> ModalSlotStyles {
     let zero = || Some(Tokenized::Literal(Length::Px(0.0)));
     let bled = || StyleRules {
         padding_top: zero(),
@@ -403,7 +403,7 @@ stylesheet! {
 
 stylesheet! {
     // The verbs. Never scrolls: Save is always where the reader left it.
-    DialogFoot<idea_ui::IdeaThemeRef> {
+    pub(super) DialogFoot<idea_ui::IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Column,
             gap: t.spacing.sm(),

@@ -57,6 +57,7 @@ pub struct Laid {
     pub live: Rc<RefCell<HashMap<u32, StyleRules>>>,
     pub h: host_mock::Harness,
     pub root: u32,
+    pane: (f32, f32),
     /// The mounted tree: dropping it would stop its effects.
     _mounted: Box<dyn std::any::Any>,
 }
@@ -65,6 +66,12 @@ impl Laid {
     /// The first node (pre-order) whose kind starts with `prefix`.
     pub fn find(&self, prefix: &str) -> Option<u32> {
         find(&self.h, self.root, prefix)
+    }
+
+    /// Lay the tree out again as it is now, after a flush changed it: fresh
+    /// frames, from the styles each node has now.
+    pub fn relaid(&self) -> HashMap<u32, Frame> {
+        compute_frames(&self.h, &self.live.borrow(), self.root, self.pane, (0.0, 0.0))
     }
 
     /// Frame of the first node whose kind starts with `prefix`; panics
@@ -124,7 +131,21 @@ pub fn lay_out_inset(
     let roots = h.live_roots();
     assert_eq!(roots.len(), 1, "one mounted root:\n{}", h.ops().join("\n"));
     let root = roots[0];
+    let frames = compute_frames(&h, &styles.borrow(), root, (pane_width, pane_height), inset);
+    let live = styles;
+    let styles = live.borrow().clone();
+    Laid { frames, styles, live, h, root, pane: (pane_width, pane_height), _mounted: Box::new(realized) }
+}
 
+/// Mirror the live node tree into a `LayoutTree` and compute it: absolute
+/// frames by node.
+fn compute_frames(
+    h: &host_mock::Harness,
+    styles: &HashMap<u32, StyleRules>,
+    root: u32,
+    (pane_width, pane_height): (f32, f32),
+    inset: (f32, f32),
+) -> HashMap<u32, Frame> {
     let mut layout = LayoutTree::new();
     let mut ids: HashMap<u32, LayoutNode> = HashMap::new();
     let mut parent: HashMap<u32, u32> = HashMap::new();
@@ -174,7 +195,7 @@ pub fn lay_out_inset(
         }
         ln
     }
-    let root_ln = mirror(&h, &styles.borrow(), &mut layout, &mut ids, &mut parent, root);
+    let root_ln = mirror(h, styles, &mut layout, &mut ids, &mut parent, root);
     if inset != (0.0, 0.0) {
         let insetted: Vec<u32> = ids
             .keys()
@@ -183,7 +204,7 @@ pub fn lay_out_inset(
             .collect();
         assert!(!insetted.is_empty(), "no node takes the safe area:\n{}", h.tree(root));
         for n in insetted {
-            let mut rules = styles.borrow().get(&n).cloned().unwrap_or_default();
+            let mut rules = styles.get(&n).cloned().unwrap_or_default();
             rules.padding_top = Some(Tokenized::Literal(Length::Px(inset.0)));
             rules.padding_bottom = Some(Tokenized::Literal(Length::Px(inset.1)));
             if rules.min_width.is_none() {
@@ -195,7 +216,7 @@ pub fn lay_out_inset(
     layout.compute(root_ln, pane_width, pane_height);
 
     let local: HashMap<u32, Frame> = ids.iter().map(|(n, ln)| (*n, layout.frame_of(*ln))).collect();
-    let frames = local
+    local
         .iter()
         .map(|(n, f)| {
             let mut abs = *f;
@@ -207,8 +228,5 @@ pub fn lay_out_inset(
             }
             (*n, abs)
         })
-        .collect();
-    let live = styles;
-    let styles = live.borrow().clone();
-    Laid { frames, styles, live, h, root, _mounted: Box::new(realized) }
+        .collect()
 }

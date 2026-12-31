@@ -46,7 +46,7 @@ pub use adaptive_popover::{AdaptivePopover, AdaptivePopoverProps};
 pub(crate) use dialog::DialogHeadRow;
 pub use dialog::{Dialog, DialogFrame, DialogHeight, DialogPhone, DialogProps, DIALOG_WIDTH};
 pub use dialog_footer::{DialogFooter, DialogFooterProps};
-pub use drill_sheet::{DrillCx, DrillSheet, DrillSheetProps};
+pub use drill_sheet::{DrillCx, DrillHeight, DrillSheet, DrillSheetProps, DRILL_SHEET_HEIGHT_FRACTION};
 pub use rows::{
     SheetActionRow, SheetActionRowProps, SheetCheckRow, SheetCheckRowProps, SheetHeading, SheetHeadingProps,
     SheetPickRow, SheetPickRowProps, SheetPushRow, SheetPushRowProps, SHEET_ROW_MIN_HEIGHT,

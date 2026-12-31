@@ -73,8 +73,9 @@ install_layout_defaults(LayoutDefaults { phone_primary: PhonePrimary::Bare });
 ## Robot waits
 
 Give a Sheet, Dialog, AdaptivePopover or DrillSheet a `test_id` to wait
-on its open and close animations. A sheet named `picker` exposes
-`picker_backdrop` and `picker_panel`. AppFrame forwards its id to the
-navigation shell, which exposes `_scrim` and `_panel`. ListStates holds
+on its open and close animations. A sheet named `picker` has the parts
+`backdrop` and `panel`, and a DrillSheet's pane adds `back`:
+`app.test_id("picker").part("back")`. AppFrame forwards its id to the
+navigation shell, whose parts are `scrim` and `panel`. ListStates holds
 its id during `ListPhase::Loading` and releases it on success or failure.
 See [component ids](../idea-ui/TESTING.md#robot-ids-and-settling).

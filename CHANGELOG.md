@@ -11,6 +11,28 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`DrillSheet` keeps one height across its levels and pushes panes like a
+  stack** (`idea-ui-layout` major, `idea-ui` minor; #4316). A pane slides in
+  from the right while the root drifts left under it, and back reverses that;
+  with reduced motion they swap at once. What an existing sheet shows
+  differently:
+  - It is 74% of the window tall at every level, where it was as tall as the
+    level on show. `height = DrillHeight::Content` brings that back, and
+    `height_fraction` sets another height.
+  - Each level scrolls by itself, inside the sheet's own padding. A pane's
+    title is centred at H4 in a header row, beside a back chevron.
+  - The root stays built while a pane covers it, so it keeps its scroll
+    position. The system Back pops a pane before it closes the sheet.
+  - New props: `title`, `action`, `pane_action`, `back_label`, `footer`,
+    `height` and `height_fraction`. Give a sheet that drew its own heading in
+    `root` a `title` instead, which also labels the back chevron.
+  - `LayoutLabels::back_to` words that chevron for a screen reader ("Back to
+    Filters"), and `ModalProps::sheet_height` holds any idea-ui `Sheet`
+    presentation at one height.
+  - **Breaking** for code that writes out every field of `DrillSheetProps`,
+    `LayoutLabels` or `ModalProps`: end the literal with
+    `..Default::default()`.
+
 - **Android honours `pointer_events`** (`backend-android-mobile` minor;
   #4355). A `None` view and its subtree no longer take touches, hover or the
   wheel, and an `Auto` descendant still does, as on web, iOS and macOS. Before,

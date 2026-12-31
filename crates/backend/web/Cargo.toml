@@ -140,7 +140,8 @@ idea-theme = { workspace = true }
 # which needs the table SDK's web handlers registered.
 table = { workspace = true }
 # `src/header_layout_tests.rs`: idea-ui-layout's PageHeader laid out by a
-# real browser at a phone's width.
+# real browser at a phone's width, and `src/drill_sheet_tests.rs`: its
+# DrillSheet sliding in one.
 idea-ui-layout = { workspace = true }
 icons-lucide = { workspace = true }
 # `src/declarative_pixel_tests.rs` calls components through `ui!`, the one

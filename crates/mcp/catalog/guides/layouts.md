@@ -777,7 +777,35 @@ Dialog(
 - `Sheet` with `SheetActionRow` (does something and closes),
   `SheetCheckRow` (toggles and stays), `SheetPickRow` (one of a set: a
   check at the end of the chosen row) and `SheetPushRow` (pushes a pane)
-  is for building your own. `DrillSheet` is a sheet with levels.
+  is for building your own.
+- `DrillSheet` is a sheet with levels: a filter sheet, a menu with
+  submenus. A push row calls `cx.push(i)`; pane `i` slides in over the
+  root, and its back chevron (or the system Back) slides it out.
+  - The sheet keeps one height at every level, 74% of the window
+    (`height_fraction`), and a long level scrolls inside it. A sheet
+    whose levels are all short can hug them with
+    `height = DrillHeight::Content`.
+  - Each level has a header row. `title` and `action` are the root's,
+    `pane_title` and `pane_action` a pane's. Don't draw a `SheetHeading`
+    or a back button of your own.
+  - `footer` is pinned under every level: a full-width "Apply".
+  - The back chevron is labelled with `title`; `back_label` rewords it,
+    and `LayoutLabels::back_to` is what a screen reader hears.
+
+```rust
+DrillSheet(
+    open = rx!(open.get()),
+    on_dismiss = close.clone(),
+    level = level,
+    title = "Filters".to_string(),
+    action = move || ui! { Button(label = "Clear all", variant = variant::Ghost, size = size::Sm, on_click = clear_all.clone()) },
+    root = Rc::new(move |cx| filter_rows(cx)),
+    pane_title = Rc::new(move |i| FILTERS[i].to_string()),
+    pane = Rc::new(move |i, cx| filter_choices(i, cx)),
+    footer = move || ui! { Button(label = "Apply", block = true, on_click = apply.clone()) },
+)
+```
+
 - A slot (`Sheet`'s `content`, `ListStates`' rows) takes a closure or
   a builder you already hold as `Rc<dyn Fn() -> Element>`.
 

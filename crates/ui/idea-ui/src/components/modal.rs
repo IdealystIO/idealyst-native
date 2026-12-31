@@ -99,6 +99,8 @@
 //! view *inside* the scroller. The cap is public as [`modal_max_height`]
 //! (with [`MODAL_EDGE_MARGIN`], [`MODAL_MIN_HEIGHT_FIT`] and
 //! [`SHEET_MAX_HEIGHT_FRACTION`]) for an app that sizes something to it.
+//! [`ModalProps::sheet_height`] holds a sheet at one height instead, for
+//! content that changes height while the sheet is open.
 //!
 //! ## Fixed header and footer
 //! [`ModalProps::header`] and [`ModalProps::footer`] render OUTSIDE the
@@ -281,8 +283,11 @@ const SHEET_SLIDE_PX: f32 = 32.0;
 /// short reads as the sheet vanishing, not departing. A sheet is the one
 /// surface whose whole identity is the edge it came from, so it has to
 /// go back there.
-fn sheet_exit_travel(avail_h: f32) -> f32 {
-    modal_max_height(ModalPresentation::Sheet, avail_h, None)
+///
+/// `asked` is [`ModalProps::sheet_height`], which may be taller than the cap.
+fn sheet_exit_travel(avail_h: f32, asked: Option<f32>) -> f32 {
+    let cap = modal_max_height(ModalPresentation::Sheet, avail_h, None);
+    asked.map_or(cap, |h| cap.max(set_sheet_height(h, avail_h)))
 }
 
 /// The height a modal may take: the viewport less the safe-area insets
@@ -306,6 +311,17 @@ fn modal_room(presentation: ModalPresentation, viewport_h: f32) -> f32 {
 /// visible above it is what says "layered over what you were reading"
 /// rather than "a new screen". One input to [`modal_max_height`].
 pub const SHEET_MAX_HEIGHT_FRACTION: f32 = 0.78;
+/// The tallest [`ModalProps::sheet_height`] may make a sheet, as a fraction
+/// of the safe height above the keyboard. Higher than
+/// [`SHEET_MAX_HEIGHT_FRACTION`] because the height was asked for, and
+/// still short of the whole, so a strip of the page shows above it.
+const SHEET_SET_HEIGHT_LIMIT: f32 = 0.92;
+
+/// A sheet's height when [`ModalProps::sheet_height`] asks for one:
+/// `asked`, within the room it has. `room` is [`modal_room`]'s.
+fn set_sheet_height(asked: f32, room: f32) -> f32 {
+    asked.min(room * SHEET_SET_HEIGHT_LIMIT).max(0.0)
+}
 /// A top-anchored card's default distance below the top of the SAFE rect,
 /// as a fraction of the safe height. A fraction rather than a fixed DIP
 /// value because the command palettes this presentation exists for float
@@ -502,6 +518,14 @@ pub struct ModalProps {
     /// (the default) keeps the viewport's cap. Read live. Ignored by
     /// `Sheet` and `FullScreen`.
     pub max_height: Option<f32>,
+    /// A sheet's height in DIPs, held whatever its content's height, so the
+    /// top edge stays put while the content changes (a sheet of levels).
+    /// The content then has a definite height to fill, as with `fill`. May
+    /// pass the cap a content-sized sheet stops at
+    /// ([`SHEET_MAX_HEIGHT_FRACTION`]), but not 92% of the safe height above
+    /// the keyboard. `None` (the default) hugs the content. Read live.
+    /// Ignored by the other presentations.
+    pub sheet_height: Option<f32>,
     /// The dialog's name for assistive tech: the surface is a dialog
     /// (`Role::Dialog`, modal on the web) and this is what a screen reader
     /// calls it, usually the title. Read live, so a signal or `rx!` renames
@@ -643,6 +667,7 @@ impl Default for ModalProps {
             scrolls: true,
             fill: false,
             max_height: Reactive::Static(None),
+            sheet_height: Reactive::Static(None),
             accessibility_label: Reactive::Static(None),
             on_back: None,
             mount_at_rest: false,
@@ -1233,6 +1258,7 @@ pub fn Modal(props: ModalProps) -> Element {
     let scrolls = props.scrolls;
     let fill = props.fill;
     let max_height = props.max_height;
+    let sheet_height = props.sheet_height;
     let accessibility_label = props.accessibility_label;
     let styles = props.styles;
 
@@ -1259,6 +1285,7 @@ pub fn Modal(props: ModalProps) -> Element {
                 scrolls,
                 fill,
                 max_height: max_height.clone(),
+                sheet_height: sheet_height.clone(),
                 label: accessibility_label.clone(),
                 on_back: on_back.clone().filter(|_| dismissable.get()),
                 at_rest: at_rest.replace(false),
@@ -1304,6 +1331,7 @@ fn build_overlay(
 ) -> Element {
     runtime_core::mark_overlay();
     let at_rest = parts.at_rest;
+    let sheet_height = parts.sheet_height.clone();
     let DismissRouting { backdrop: backdrop_handler, platform: platform_dismiss } =
         DismissRouting::resolve(on_dismiss, on_backdrop_press, dismissable);
 
@@ -1367,7 +1395,7 @@ fn build_overlay(
             let avail_h = viewport_for_exit.get().height - insets.top - insets.bottom;
             let ms = SHEET_EXIT_MS;
             bd_opacity.animate(tween(0.0, ms));
-            card_slide.animate(tween(sheet_exit_travel(avail_h), ms));
+            card_slide.animate(tween(sheet_exit_travel(avail_h, sheet_height.get()), ms));
         } else {
             bd_opacity.animate(tween(0.0, EXIT_MS));
             card_opacity.animate(tween(0.0, EXIT_MS));
@@ -1434,6 +1462,8 @@ struct ModalParts {
     fill: bool,
     /// The author's lower cap ([`ModalProps::max_height`]).
     max_height: Reactive<Option<f32>>,
+    /// The height a sheet holds ([`ModalProps::sheet_height`]).
+    sheet_height: Reactive<Option<f32>>,
     /// The dialog's accessible name ([`ModalProps::accessibility_label`]).
     label: Reactive<Option<String>>,
     /// The system Back alone ([`ModalProps::on_back`]).
@@ -1456,6 +1486,7 @@ impl ModalParts {
             scrolls: true,
             fill: false,
             max_height: Reactive::Static(None),
+            sheet_height: Reactive::Static(None),
             label: Reactive::Static(None),
             on_back: None,
             at_rest: false,
@@ -1490,7 +1521,7 @@ fn assemble_overlay(
     on_dismiss: Option<Rc<dyn Fn()>>,
     styles: &ModalSlotStyles,
 ) -> Element {
-    let ModalParts { test_id, header, content, footer, scrolls, fill, max_height, label, on_back, at_rest } = parts;
+    let ModalParts { test_id, header, content, footer, scrolls, fill, max_height, sheet_height, label, on_back, at_rest } = parts;
     // Backdrop layer: a full-bleed view (scrim color) that fades, with a
     // transparent pressable inside catching taps.
     let backdrop = {
@@ -1558,10 +1589,12 @@ fn assemble_overlay(
     let viewport_for_scroll = viewport_size();
     let top_offset_for_scroll = top_offset.clone();
     let asked_for_scroll = max_height.clone();
+    let is_sheet = matches!(presentation, ModalPresentation::Sheet);
+    let set_height_for_scroll = sheet_height.clone();
     let scroll_style = move || {
         // A surface of definite height: the scroller takes what the fixed
         // sections leave.
-        if fills_viewport(presentation) || fill {
+        if fills_viewport(presentation) || fill || (is_sheet && set_height_for_scroll.get().is_some()) {
             return StyleApplication::new(modal_scroll_fill_sheet());
         }
         // Cap to the SAFE height: subtract the top + bottom safe-area
@@ -1633,11 +1666,15 @@ fn assemble_overlay(
             if fills_viewport(presentation) {
                 return full_screen_surface_rules(insets, runtime_core::keyboard_inset().get().height);
             }
-            let max_h = author_capped(
-                presentation,
-                modal_max_height(presentation, modal_room(presentation, vp.height), top_offset_for_surface.get()),
-                max_height.get(),
-            );
+            let room = modal_room(presentation, vp.height);
+            let set_h = sheet_height.get().filter(|_| is_sheet).map(|asked| set_sheet_height(asked, room));
+            let max_h = set_h.unwrap_or_else(|| {
+                author_capped(
+                    presentation,
+                    modal_max_height(presentation, room, top_offset_for_surface.get()),
+                    max_height.get(),
+                )
+            });
             // A card is width-capped and centered; a sheet takes the
             // viewport's width up to the surface slot's `max_width`, centered
             // by the animation wrapper (`card_anim_sheet`).
@@ -1678,7 +1715,7 @@ fn assemble_overlay(
                 max_height: Some(Tokenized::Literal(Length::Px(max_h))),
                 // A filling surface is its cap tall, so its content has a
                 // definite height to lay out against.
-                height: fill.then_some(Tokenized::Literal(Length::Px(max_h))),
+                height: (fill || set_h.is_some()).then_some(Tokenized::Literal(Length::Px(max_h))),
                 // Clip the scroll content to the frame's rounded corners.
                 overflow: Some(Overflow::Hidden),
                 // A sheet always states its inset, zero included: an unset
@@ -2473,6 +2510,7 @@ mod tests {
                 scrolls: true,
                 fill: false,
                 max_height: Reactive::Static(None),
+                sheet_height: Reactive::Static(None),
                 label: Reactive::Static(None),
                 on_back: None,
                 at_rest: false,
@@ -2568,6 +2606,7 @@ mod tests {
                         scrolls: false,
                         fill: false,
                         max_height: Reactive::Static(None),
+                        sheet_height: Reactive::Static(None),
                         label: Reactive::Static(None),
                         on_back: None,
                         at_rest: false,
@@ -2633,6 +2672,7 @@ mod tests {
                         scrolls: true,
                         fill: false,
                         max_height: Reactive::Static(None),
+                        sheet_height: Reactive::Static(None),
                         label: Reactive::Static(None),
                         on_back: None,
                         at_rest: false,
@@ -2799,6 +2839,58 @@ mod tests {
                 Some(Length::Px(crate::modal_max_height(ModalPresentation::Sheet, 1000.0, None))),
                 "a sheet keeps its own cap"
             );
+        });
+    }
+
+    /// LumiTask #4316: a sheet whose content changes while it is open needs
+    /// one height. `sheet_height` sets it, past the content cap but never
+    /// past the room above the keyboard; a card ignores it.
+    #[test]
+    fn a_sheet_holds_the_height_it_is_given() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            runtime_core::viewport_size().set(runtime_core::ViewportSize { width: 400.0, height: 1000.0 });
+            idea_theme::testing::commit();
+            let heights = |presentation, asked: Option<f32>| {
+                let parts = ModalParts {
+                    sheet_height: Reactive::Static(asked),
+                    ..ModalParts::body(runtime_core::text("levels").into_element())
+                };
+                let rules = surface_rules(assemble_overlay(
+                    parts,
+                    Ref::new(),
+                    Ref::new(),
+                    None,
+                    DEFAULT_MODAL_WIDTH,
+                    presentation,
+                    Reactive::Static(None),
+                    None,
+                    &ModalSlotStyles::default(),
+                ));
+                let len = |t: &Option<Tokenized<Length>>| t.as_ref().map(|t| t.resolve());
+                (len(&rules.height), len(&rules.max_height))
+            };
+            let px = |v: f32| Some(Length::Px(v));
+            let cap = modal_max_height(ModalPresentation::Sheet, 1000.0, None);
+            assert_eq!(heights(ModalPresentation::Sheet, None), (None, px(cap)), "unset hugs the content");
+            assert_eq!(heights(ModalPresentation::Sheet, Some(500.0)), (px(500.0), px(500.0)));
+            assert!(850.0 > cap);
+            assert_eq!(heights(ModalPresentation::Sheet, Some(850.0)), (px(850.0), px(850.0)), "past the content cap");
+            let limit = 1000.0 * SHEET_SET_HEIGHT_LIMIT;
+            assert_eq!(heights(ModalPresentation::Sheet, Some(5000.0)), (px(limit), px(limit)), "a strip of page stays");
+            assert_eq!(heights(ModalPresentation::Centered, Some(500.0)).0, None, "a card ignores it");
+        });
+    }
+
+    /// A sheet taller than the content cap must still travel its whole
+    /// height to leave, or it unmounts with its top still on screen.
+    #[test]
+    fn a_tall_set_sheet_leaves_by_its_whole_height() {
+        with_test_world(|| {
+            let cap = modal_max_height(ModalPresentation::Sheet, 1000.0, None);
+            assert_eq!(sheet_exit_travel(1000.0, None), cap);
+            assert_eq!(sheet_exit_travel(1000.0, Some(300.0)), cap);
+            assert_eq!(sheet_exit_travel(1000.0, Some(900.0)), 900.0);
         });
     }
 
