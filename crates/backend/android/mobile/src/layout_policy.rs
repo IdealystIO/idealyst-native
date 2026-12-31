@@ -38,6 +38,44 @@ pub(crate) fn insert_needs_layout_pass(
     is_portal_parent || parent_attached_to_window
 }
 
+/// Whether a restyle schedules a layout pass: only one that changed layout
+/// (`layout_changed`: the node's Taffy geometry, a measured leaf's
+/// text-measure inputs, or the size hint the style writes on its
+/// `LayoutParams`), on a view live in the window (`attached`, read only
+/// when it matters: it is a JNI call). A paint-only restyle (a press
+/// tint, a theme colour) changes none of these. Its pass recomputed and
+/// re-applied every frame unchanged, and on a large screen that cost a
+/// JNI crossing per view and an Android measure and layout of the tree
+/// on every press. A floating view defers to the build's `finish()`
+/// pass, as an insert does (`insert_needs_layout_pass`).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn restyle_needs_layout_pass(layout_changed: bool, attached: impl FnOnce() -> bool) -> bool {
+    layout_changed && attached()
+}
+
+/// The width and height a style writes on a view's `LayoutParams`
+/// (`MATCH_PARENT`, `WRAP_CONTENT` or px), each `None` when the style
+/// leaves it alone.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) type SizeHint = (Option<i32>, Option<i32>);
+
+/// Whether a style apply writes its size hint onto the view's
+/// `LayoutParams`. `last` is the hint the style last wrote (`None` before
+/// one, or after a style that set neither width nor height).
+///
+/// Only a changed hint is written. Once the layout pass has placed the
+/// view, its `LayoutParams` hold the computed frame, so writing the same
+/// hint again (MATCH_PARENT for a percent width) only undoes that frame
+/// until the next pass, and then a restyle would always need one. A
+/// changed hint is written: the view is resized before the pass that
+/// follows, and a hint of 0 still holds a view the pass leaves alone
+/// (it skips a 0×0 frame). A hint that sets neither leaves the parent's
+/// defaults.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn size_hint_needs_write(last: Option<SizeHint>, next: SizeHint) -> bool {
+    next != (None, None) && last != Some(next)
+}
+
 /// `Gravity.VERTICAL_GRAVITY_MASK`.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 const VERTICAL_GRAVITY_MASK: i32 = 0x70;
@@ -492,6 +530,84 @@ mod tests {
     fn portal_parent_always_schedules() {
         assert!(insert_needs_layout_pass(true, false));
         assert!(insert_needs_layout_pass(true, true));
+    }
+}
+
+#[cfg(test)]
+mod restyle_tests {
+    use super::{restyle_needs_layout_pass, size_hint_needs_write, MATCH_PARENT, WRAP_CONTENT};
+    use runtime_layout::{AvailableSpace, LayoutTree, Size};
+    use runtime_shared::{Color, Length, StyleRules, Tokenized};
+    use std::rc::Rc;
+
+    fn style(width: f32, background: &str) -> StyleRules {
+        StyleRules {
+            width: Some(Tokenized::Literal(Length::Percent(width))),
+            height: Some(Tokenized::Literal(Length::Px(40.0))),
+            background: Some(Tokenized::Literal(Color(background.to_string()))),
+            ..Default::default()
+        }
+    }
+
+    /// What `apply_style_impl` decides for one restyle of an attached view:
+    /// the Taffy side from `set_author_style`, the native side from the
+    /// size hint the style writes.
+    fn restyle(tree: &mut LayoutTree, node: runtime_layout::LayoutNode, last: &mut Option<super::SizeHint>, next: &StyleRules) -> bool {
+        let hint = (next.width.as_ref().map(|_| MATCH_PARENT), next.height.as_ref().map(|_| 40));
+        let written = size_hint_needs_write(*last, hint);
+        *last = (hint != (None, None)).then_some(hint);
+        let changed = tree.set_author_style(node, next) | written;
+        restyle_needs_layout_pass(changed, || true)
+    }
+
+    /// Every restyle of an attached view ran a layout pass, a colour-only
+    /// one too, and each pass re-applied every view's frame. A press tint on
+    /// a 500-view screen cost 500 JNI crossings and a full Android measure
+    /// and layout. Its style also rewrote the view's width and height hint
+    /// each time, which undid the pass's frame and needed the pass back.
+    /// `apply_style_impl` itself needs a JVM, so this drives the decision
+    /// it makes over a real layout tree.
+    #[test]
+    fn regression_a_colour_only_restyle_ran_a_layout_pass() {
+        let mut tree = LayoutTree::new();
+        let node = tree.new_node();
+        let mut last = None;
+        assert!(restyle(&mut tree, node, &mut last, &style(100.0, "#ffffff")), "the first style lays the view out");
+        assert!(!restyle(&mut tree, node, &mut last, &style(100.0, "#ff0000")), "a new background moves nothing");
+        assert!(restyle(&mut tree, node, &mut last, &style(50.0, "#ff0000")), "a new width does");
+    }
+
+    /// A measured leaf's font is not in its Taffy style, and a bigger one
+    /// still resizes it: `set_author_style` counts it, so the restyle runs
+    /// a pass.
+    #[test]
+    fn a_font_change_on_a_measured_text_still_runs_a_pass() {
+        let mut tree = LayoutTree::new();
+        let node = tree.new_node();
+        tree.set_measure_fn(node, Rc::new(|_: Size<Option<f32>>, _: Size<AvailableSpace>| Size { width: 10.0, height: 10.0 }));
+        let font = |px: f32| StyleRules { font_size: Some(Tokenized::Literal(Length::Px(px))), ..Default::default() };
+        let mut last = None;
+        restyle(&mut tree, node, &mut last, &font(14.0));
+        assert!(restyle(&mut tree, node, &mut last, &font(20.0)));
+        assert!(!restyle(&mut tree, node, &mut last, &font(20.0)));
+    }
+
+    #[test]
+    fn a_floating_view_defers_to_the_build_pass_and_is_not_asked() {
+        assert!(!restyle_needs_layout_pass(true, || false));
+        assert!(!restyle_needs_layout_pass(false, || panic!("a paint-only restyle reads no attachment")));
+    }
+
+    #[test]
+    fn the_size_hint_is_written_when_it_changes() {
+        let hint = (Some(MATCH_PARENT), Some(40));
+        assert!(size_hint_needs_write(None, hint), "the first hint");
+        assert!(!size_hint_needs_write(Some(hint), hint), "the same hint again");
+        assert!(size_hint_needs_write(Some(hint), (Some(WRAP_CONTENT), Some(40))));
+        assert!(!size_hint_needs_write(Some(hint), (None, None)), "a style that sets neither leaves the parent's defaults");
+        // After a style that set neither, `last` is `None`: the same hint
+        // as before is written again, over whatever the pass left.
+        assert!(size_hint_needs_write(None, (Some(0), Some(0))));
     }
 }
 

@@ -294,6 +294,10 @@ pub(crate) struct NodeAnim {
     /// node's stacking value; `None` = never written (still `0`). See
     /// `crate::z_index_policy`.
     pub(crate) last_translation_z: Option<f32>,
+    /// The `LayoutParams` width and height the style last wrote, each
+    /// `None` when the style left it alone; `None` while no style has set
+    /// either. See `crate::layout_policy::size_hint_needs_write`.
+    pub(crate) last_size_hint: Option<crate::layout_policy::SizeHint>,
     /// `true` once the view's outline shadow colors were cleared so its
     /// stacking Z casts no elevation shadow (API 28+). Set by
     /// `style::suppress_z_shadow`.
@@ -4366,8 +4370,13 @@ impl AndroidBackend {
         let image_state = self.image_states.get(&key).cloned();
         let state = self.anim_state.entry(key).or_default();
         let font_registry = &self.font_registry;
-        with_env(|env| {
-            style::apply_rules(env, node, state, style, font_registry, is_external_scroller);
+        // Whether this restyle moved anything a layout pass places: the
+        // view's LayoutParams size hint here, its Taffy style below. A
+        // paint-only restyle (a press tint, a theme colour) moves neither and
+        // runs no pass.
+        let mut layout_changed = with_env(|env| {
+            let size_hint_written =
+                style::apply_rules(env, node, state, style, font_registry, is_external_scroller);
             // Image content-fit and position. `object_fit` maps to the
             // ImageView's `ScaleType`; `None` ⇒ the framework default
             // `Contain`. An off-centre `object_position` places the bitmap
@@ -4381,6 +4390,7 @@ impl AndroidBackend {
                 style.object_fit.unwrap_or(runtime_shared::ObjectFit::Contain),
                 style.object_position.unwrap_or_default(),
             );
+            size_hint_written
         });
         // Mirror the style into Taffy so flex direction, gaps,
         // `position: absolute`, percent widths, inset top/right/
@@ -4418,19 +4428,22 @@ impl AndroidBackend {
         // includes the view's padding in its measured size.
         // Border widths go with the padding: `apply_rules` insets by both.
         // A scroll view's go to the inner that holds its content (below).
-        if is_text_view || is_external_scroller || self.scroll_view_inner.contains_key(&key) {
-            self.layout.set_author_style(layout_node, &style.without_content_insets());
+        // `set_author_style` says whether the node's geometry or a measured
+        // leaf's text-measure inputs changed (`LayoutTree::set_style`).
+        layout_changed |= if is_text_view || is_external_scroller || self.scroll_view_inner.contains_key(&key) {
+            self.layout.set_author_style(layout_node, &style.without_content_insets())
         } else if let Some(rules) = primitives::overlay::overlay_layout_style(self, node, style) {
             self.live.portal_styles.insert(key, style.clone());
-            self.layout.set_author_style(layout_node, &rules);
+            self.layout.set_author_style(layout_node, &rules)
         } else {
-            self.layout.set_author_style(layout_node, style);
-        }
+            self.layout.set_author_style(layout_node, style)
+        };
         // A scroll view's content-arranging rules belong to the inner that
         // holds its children — see `scroll_axis_policy::inner_forwarded_rules`.
         if let Some(inner) = self.scroll_view_inner.get(&key).cloned() {
             let inner_layout = self.layout_for_view(&inner);
-            self.layout
+            layout_changed |= self
+                .layout
                 .set_author_style(inner_layout, &crate::scroll_axis_policy::inner_forwarded_rules(style));
         }
 
@@ -4550,7 +4563,8 @@ impl AndroidBackend {
         // already-attached view the initial build's `finish()` pass is long
         // gone, so without kicking a pass the new geometry never reaches the
         // native `LayoutParams`: e.g. a reactive box that grows from 0×0 to its
-        // real size when a signal flips stays invisible. Kick a coalesced pass.
+        // real size when a signal flips stays invisible. Kick a coalesced pass,
+        // when the restyle changed layout (`layout_policy::restyle_needs_layout_pass`).
         //
         // Gate on window-attachment exactly like `insert`
         // (`layout_policy::insert_needs_layout_pass`): a mid-build `apply_style`
@@ -4558,12 +4572,14 @@ impl AndroidBackend {
         // then would compute against a partial tree. The coalescing flag
         // (LAYOUT_PASS_QUEUED) collapses the per-node `apply_style` storm of a
         // theme switch into a single pass.
-        let attached = with_env(|env| {
-            jcall!(env, node.as_obj(), "android/view/View", "isAttachedToWindow", "()Z", [])
-                .and_then(|v| v.z())
-                .unwrap_or(false)
-        });
-        if attached {
+        let attached = || {
+            with_env(|env| {
+                jcall!(env, node.as_obj(), "android/view/View", "isAttachedToWindow", "()Z", [])
+                    .and_then(|v| v.z())
+                    .unwrap_or(false)
+            })
+        };
+        if crate::layout_policy::restyle_needs_layout_pass(layout_changed, attached) {
             crate::imp::scheduler::schedule_layout_pass_retry(0);
         }
     }

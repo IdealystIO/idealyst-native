@@ -15,6 +15,22 @@ the debug CLI built, run `bash tests/keyed-move/build.sh` from this crate,
 then `ANDROID_SERIAL=emulator-… python3 tests/keyed-move/check.py` on
 a dedicated emulator to check native order and EditText focus.
 
+## Layout passes
+
+A layout pass computes the layout tree and hands every view's frame to
+`RustLayoutApply.applyFrames` in one call. That writes the frame onto the
+view's `MarginLayoutParams` only when it differs from what they hold, so
+only views whose frame moved ask Android to lay out again. A restyle runs
+a pass only when it changed layout: the node's geometry, a text's font
+metrics, or the width and height hint its style writes on the view's
+`LayoutParams`. A paint-only restyle, such as a press tint or a theme
+colour, runs none.
+
+Run `cargo test -p backend-android-mobile --test layout_apply_host` for
+the Kotlin side under Android's own views, from the layoutlib Android
+Studio ships. `layout_policy::restyle_tests` covers when a restyle runs a
+pass.
+
 ## Architecture
 
 Two pieces ship together, both inside this crate's directory:

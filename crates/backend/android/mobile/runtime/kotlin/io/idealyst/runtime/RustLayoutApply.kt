@@ -35,6 +35,13 @@ import androidx.drawerlayout.widget.DrawerLayout
  *    margins can be written.
  *  - Trailing margins are zeroed so stale values from a prior pass
  *    don't leak through.
+ *  - A view whose `MarginLayoutParams` already hold the frame is left
+ *    alone. `setLayoutParams` always calls `requestLayout`, so writing an
+ *    unchanged frame onto every view made each pass an Android measure
+ *    and layout of the whole tree. Only the views whose frame moved are
+ *    written, and only they request layout. The check reads the view's
+ *    own params, so a frame something else rewrote since (a style's size
+ *    hint, a parent that swapped the params) is still put back.
  *
  * Rust pre-filters zero-size views and detached window roots, so every
  * entry handed here is meant to be applied.
@@ -56,6 +63,7 @@ object RustLayoutApply {
             val w = frames[base + 2]
             val h = frames[base + 3]
             val existing = v.layoutParams
+            if (existing is ViewGroup.MarginLayoutParams && existing.holds(left, top, w, h)) continue
             val mlp = if (existing is ViewGroup.MarginLayoutParams) {
                 existing
             } else {
@@ -70,4 +78,9 @@ object RustLayoutApply {
             v.layoutParams = mlp
         }
     }
+
+    /** These params place a view at ([left], [top]), [w] by [h] px, as
+     *  [applyFrames] writes a frame. */
+    private fun ViewGroup.MarginLayoutParams.holds(left: Int, top: Int, w: Int, h: Int) =
+        width == w && height == h && leftMargin == left && topMargin == top && rightMargin == 0 && bottomMargin == 0
 }

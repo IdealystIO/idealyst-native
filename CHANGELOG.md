@@ -8775,6 +8775,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Android re-lays out only what changed** (`backend-android-mobile` patch;
+  #4265). Every layout pass wrote every view's frame onto its
+  `LayoutParams`, and `setLayoutParams` asks the view to lay out again
+  whether or not the frame moved. Every restyle also ran a pass, a
+  colour-only one included. So a press tint, a theme colour or a text
+  update on a large screen cost a JNI crossing per view and an Android
+  measure and layout of the whole tree. Now a frame is written only when
+  it differs from what the view holds. A restyle runs a pass only when it
+  changes layout: geometry, a text's font metrics, or its width and height
+  hint, which is written only when it changes.
 - **Form widgets fade with their view on the GPU engine** (`render-wgpu`
   patch; #4357). A text input's or text area's text, placeholder, caret,
   selection and composition underline, a toggle, a slider, a spinner, a

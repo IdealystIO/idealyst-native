@@ -15,6 +15,9 @@ use runtime_shared::StyleRules;
 use jni::objects::{GlobalRef, JObject, JValue};
 use jni::JNIEnv;
 
+/// Returns whether it wrote the view's `LayoutParams` size (see the width /
+/// height section below): the caller must then run a layout pass, which
+/// puts back the frame the layout computed.
 pub(crate) fn apply_rules(
     env: &mut JNIEnv,
     node: &GlobalRef,
@@ -29,7 +32,7 @@ pub(crate) fn apply_rules(
     // would inset + clip the scroll viewport. The caller strips the
     // padding from the Taffy style, mirroring the TextView pairing below.
     force_view_padding: bool,
-) {
+) -> bool {
     let _t_total = crate::phase_timer::PhaseTimer::start("apply_style_total");
     let view = node.as_obj();
 
@@ -126,15 +129,17 @@ pub(crate) fn apply_rules(
         }
     }
 
-    // --- Width / height. Read the current LayoutParams, mutate the
-    //     relevant fields, and set them back. Length::Px is
-    //     interpreted as dp (matches how `padding_*` is treated).
-    //     Length::Percent isn't expressible in Android's flat
-    //     LayoutParams; treat as MATCH_PARENT (-1). Length::Auto
-    //     means WRAP_CONTENT (-2). If neither width nor height is
-    //     set, we don't touch LayoutParams at all so the parent's
-    //     defaults stand.
-    if rules.width.is_some() || rules.height.is_some() {
+    // --- Width / height: a size hint on the view's LayoutParams, for the
+    //     view before the layout pass places it and for a frame the pass
+    //     leaves alone (it skips a 0×0 frame). Length::Px is dp (as
+    //     `padding_*` is); Percent, which flat LayoutParams can't say, is
+    //     MATCH_PARENT and Auto is WRAP_CONTENT. Written only when it
+    //     changed (`layout_policy::size_hint_needs_write`): once placed,
+    //     the view's LayoutParams hold the pass's frame, and rewriting the
+    //     same hint on every restyle undid that frame until a layout pass,
+    //     which every restyle then had to run. With neither width nor
+    //     height set, LayoutParams are left to the parent's defaults.
+    let size_hint_written = {
         // Resolve up front to avoid mutably borrowing `env` from
         // inside a closure (the JNI calls all take `&mut JNIEnv`).
         // `.resolve()` materializes a `Tokenized<Length>` to its current
@@ -158,38 +163,44 @@ pub(crate) fn apply_rules(
                     _ => unreachable!("non_px_layout_param covers every non-Px length"),
                 })
         });
-        // getLayoutParams() may return null if the view hasn't been
-        // attached to a parent yet. Build a fresh
-        // ViewGroup.LayoutParams in that case; the parent will swap
-        // it for its own subclass on attach, copying our width/height
-        // values across.
-        let lp_obj = env
-            .call_method(
-                &view,
-                "getLayoutParams",
-                "()Landroid/view/ViewGroup$LayoutParams;",
-                &[],
-            )
-            .ok()
-            .and_then(|v| v.l().ok());
-        let lp = match lp_obj {
-            Some(o) if !o.is_null() => o,
-            _ => {
-                let lp_class = env
-                    .find_class("android/view/ViewGroup$LayoutParams")
-                    .unwrap();
-                env.new_object(&lp_class, "(II)V", &[JValue::Int(-2), JValue::Int(-2)])
-                    .unwrap()
+        let hint = (w_lp, h_lp);
+        let write = crate::layout_policy::size_hint_needs_write(state.last_size_hint, hint);
+        state.last_size_hint = (hint != (None, None)).then_some(hint);
+        if write {
+            // getLayoutParams() may return null if the view hasn't been
+            // attached to a parent yet. Build a fresh
+            // ViewGroup.LayoutParams in that case; the parent will swap
+            // it for its own subclass on attach, copying our width/height
+            // values across.
+            let lp_obj = env
+                .call_method(
+                    &view,
+                    "getLayoutParams",
+                    "()Landroid/view/ViewGroup$LayoutParams;",
+                    &[],
+                )
+                .ok()
+                .and_then(|v| v.l().ok());
+            let lp = match lp_obj {
+                Some(o) if !o.is_null() => o,
+                _ => {
+                    let lp_class = env
+                        .find_class("android/view/ViewGroup$LayoutParams")
+                        .unwrap();
+                    env.new_object(&lp_class, "(II)V", &[JValue::Int(-2), JValue::Int(-2)])
+                        .unwrap()
+                }
+            };
+            if let Some(w) = w_lp {
+                let _ = env.set_field(&lp, "width", "I", JValue::Int(w));
             }
-        };
-        if let Some(w) = w_lp {
-            let _ = env.set_field(&lp, "width", "I", JValue::Int(w));
+            if let Some(h) = h_lp {
+                let _ = env.set_field(&lp, "height", "I", JValue::Int(h));
+            }
+            let _ = jcall!(env, &view, "android/view/View", "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", [JValue::Object(&lp)]);
         }
-        if let Some(h) = h_lp {
-            let _ = env.set_field(&lp, "height", "I", JValue::Int(h));
-        }
-        let _ = jcall!(env, &view, "android/view/View", "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", [JValue::Object(&lp)]);
-    }
+        write
+    };
 
     // --- Text color + font size (no-op for views that aren't TextView).
     // Reuse the `is_text_view` we computed above so we don't pay for a
@@ -609,6 +620,8 @@ pub(crate) fn apply_rules(
     apply_overflow(env, &view, state, rules);
 
     apply_box_shadow(env, &view, state, rules);
+
+    size_hint_written
 }
 
 /// `shadow` → `setElevation` plus the outline shadow colors (API 28+);
@@ -750,11 +763,12 @@ fn apply_transform(
     //
     // On every SUBSEQUENT apply (theme swap re-firing the cohort
     // driver, reactive style change, etc.) the view DOES have real
-    // pixel dimensions — resolve immediately. Without this, the
-    // `applied_frames` cache in the layout pass short-circuits the
-    // post-frame sync (frame unchanged → skip), so the stashed
-    // `transform_translate_*` never gets re-applied and the
-    // disc shifts from `translate(45%, -45%)` to identity.
+    // pixel dimensions — resolve immediately. A restyle that changes
+    // no layout runs no layout pass
+    // (`layout_policy::restyle_needs_layout_pass`), so without this
+    // the pass's `sync_transform_translate_percent` never re-applies
+    // the stashed `transform_translate_*` and the disc shifts from
+    // `translate(45%, -45%)` to identity.
     let mut tx_px = dp_to_px(env, view, tx_dp) as f32;
     let mut ty_px = dp_to_px(env, view, ty_dp) as f32;
     if pct_x.is_some() || pct_y.is_some() {
