@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.16.0 |
+| Version | 0.17.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -3278,7 +3278,7 @@ this spec. Each needs a WP or a D item before it is closed.
 | G-10 | no app or navigator module codegen for a format-3 app | `design_generate` writes definitions and tokens, not the app | WP-H |
 | G-11 | codegen refuses a number prop's `min`/`max`: `#[prop]` has no range | | WP-H |
 | G-12 | **Closed** by WP-X4 (#4080; c448152c6: the `generated-v3` gate is gone and every fixture definition compiles). the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile. Q-11 is decided (D-45, D-46): WP-X4 does the ones with events | `design_generate check=true`, WP-K's "generated crate compiles", and write-back to source (9.6) | WP-H; WP-V3 closed it for event-free definitions (`generated_definition_modules_compile` runs, `design_generate check=true` passes on the four event-free ones; 81cdafa7c); WP-X4 closes the remainder |
-| G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stays JSON or ordinary Rust. Decided by D-85 (9.7), built by WP-X8c | 0.6.0 |
+| G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stayed JSON or ordinary Rust. Closed by WP-X8c (D-85, 9.7) | 0.6.0 |
 | G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Decided by D-55, built by WP-X6; until then the caller passes formatted text | 0.6.0 |
 | G-15 | the static site export has no host op or tool for format 3: `export_site_v3` exists as a library function (`host/src/site.rs`), but the `export_site` protocol op took format 2 only and goes with it (WP-Z) | exporting a format-3 app's pages from the tools | WP-Z survey |
 | G-16 | the stock renderer registers no icon choices (`previews::set_icon_choices`), so an icon given to a native component's icon prop matches none and isn't drawn, with no note. Format 3 never had them: only the format-2 path registered any | `{"icon": …}` on a native component such as `idea_ui::Button`, in the stock preview; the `icon` primitive isn't affected | WP-Z review |
@@ -3443,7 +3443,7 @@ runs the existing tests of the crates it touches.
 | WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started | |
 | WP-X8a (#4084, #4317) | done 2026-12-30 | e27bf4973, ccb262120, c6833e31a, e18104c0b, 79fb5aa5b |
 | WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
-| WP-X8c | added in 0.13.0 (D-85); Nicho's go given 2026-12-30, form as written in 9.7; WP-X8a has landed, so it can start | |
+| WP-X8c (#4320) | done 2026-12-30; closes G-13. Beyond 9.7's list, `.tone(…)` on another theme's group is data too. Generating a theme that extends a Rust one writes its values out, and a design whose only theme is Rust, with no theme file, gets no token module. Past Owns: `design/{preview,host,fixture}` and `runtime/core`'s exports. Release together: runtime-shared, runtime-macros-declarative, runtime-macros-expand, runtime-macros, runtime-vocabulary, runtime-core, mcp-catalog, catalog-scan, design-model, design-source, design-codegen, design-mcp, design-preview, design-host, idea-theme, idea-ui-layout | a6e9db2d3 |
 | WP-X11 (#4155) | done 2026-12-29 | 33976bb42 |
 | WP-ST1 (#4149) | done | 5d7863884, 289da2dab |
 | WP-ST2 (#4150) | done | ce51ce799 |
@@ -5400,3 +5400,5 @@ manager to confirm.
 - 0.15.0 (2026-12-30): `link` moved (D-87).
 - 0.16.0 (2026-12-30): WP-X8a is done. Added D-88; changed 9.6, T-29's
   point 1 and 12.0 to match.
+- 0.17.0 (2026-12-30): WP-X8c is done and G-13 closed; 12.0 records its
+  deviations and the crates that release together.
