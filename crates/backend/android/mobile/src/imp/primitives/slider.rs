@@ -1,7 +1,8 @@
 //! `SliderPrim` — `android.widget.SeekBar` with the user's
 //! f32 range mapped to an integer progress.
 
-use crate::imp::callbacks::{leak, SliderChangeCallback};
+use crate::callback_registry::Pending;
+use crate::imp::callbacks::SliderChangeCallback;
 use backend_android_core::helpers::apply_default_layout_params;
 use crate::imp::{with_env, AndroidBackend};
 use jni::objects::{GlobalRef, JValue};
@@ -33,7 +34,8 @@ pub(crate) fn create(
         let _ = env.call_method(&local, "setMax", "(I)V", &[JValue::Int(at.resolution)]);
         let _ = env.call_method(&local, "setProgress", "(I)V", &[JValue::Int(at.progress(initial_value))]);
         // Wire the listener via Kotlin trampoline.
-        let ptr: jlong = leak(SliderChangeCallback { on_change, range });
+        let mut pending = Pending::new();
+        let ptr: jlong = pending.register(SliderChangeCallback { on_change, range });
         let listener_class = env
             .find_class("io/idealyst/runtime/RustSliderListener")
             .unwrap();
@@ -47,7 +49,9 @@ pub(crate) fn create(
             &[JValue::Object(&listener)],
         );
         apply_default_layout_params(env, &local);
-        env.new_global_ref(local).unwrap()
+        let node = env.new_global_ref(local).unwrap();
+        pending.own(AndroidBackend::node_key_of(&node));
+        node
     })
 }
 

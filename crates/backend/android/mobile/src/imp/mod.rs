@@ -398,10 +398,10 @@ pub(crate) struct NodeAnim {
     pub(crate) gradient_radial_extent: Option<runtime_shared::RadialExtent>,
     pub(crate) gradient_radial_radius_factor: Option<f32>,
 
-    /// Raw pointer to the leaked `Box<StateCallback>` held by the
-    /// JVM-side `RustStateListener`. Blanked (inner closure cleared)
-    /// — not freed — when the node is unstyled; see the `StateCallback`
-    /// doc for why. Zero means none allocated yet.
+    /// Handle of the node's `StateCallback` (`callback_registry`), held
+    /// by the JVM-side `RustStateListener`. Freed when the node is
+    /// unstyled; a late dispatch then finds nothing. Zero means none
+    /// made yet.
     pub(crate) state_callback_ptr: jlong,
 }
 
@@ -1701,6 +1701,9 @@ impl AndroidBackend {
         self.layout.remove_node(layout_node);
         self.view_to_layout.remove(&key);
         soft_keyboard::unregister(self, key);
+        // A detached window root is left to this release by
+        // `drain_released_subtrees`.
+        crate::callback_registry::release_view(key);
     }
 
     /// Get or create a Taffy layout node for the given view. Called
@@ -3443,7 +3446,7 @@ impl AndroidBackend {
         content_sensitivity::created(&node);
         // The field's focus listener: `on_blur` now, `on_focus` when the
         // framework installs it (`text_focus`).
-        with_env(|env| text_focus::install(env, node.as_obj(), on_blur));
+        with_env(|env| text_focus::install(env, &node, on_blur));
         // `secure` and the keyboard hint share `setInputType`; record the
         // pair (the hint arrives right after via
         // `update_text_input_keyboard`) and mask now. `create` already set
@@ -3518,7 +3521,7 @@ impl AndroidBackend {
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> GlobalRef {
         let node = primitives::text_input::create_multiline(self, initial_value, placeholder, wrap, on_change, on_key_down);
-        with_env(|env| text_focus::install(env, node.as_obj(), None));
+        with_env(|env| text_focus::install(env, &node, None));
         // Intrinsic content sizing in wrap mode (only): give the EditText
         // a `View.measure`-based measure_fn so Taffy sizes it to the
         // height the wrapped text needs. With no pinned height it grows to
@@ -4220,6 +4223,7 @@ impl AndroidBackend {
     /// view whose global reference lands at the same address from
     /// inheriting a dead view's entry.
     fn forget_view_key(&mut self, key: usize) {
+        crate::callback_registry::release_view(key);
         self.live.forget(key);
         self.scroll_view_inner.remove(&key);
         self.image_states.remove(&key);
@@ -4955,26 +4959,12 @@ impl AndroidBackend {
         // GlobalRef so the JVM can GC the inner LinearLayout once
         // the outer is released.
         primitives::scroll_view::forget_inner(self, node);
-        // Free per-node animator state + the leaked state-callback
-        // box when the node detaches. Drops the held `GlobalRef`s,
-        // which lets the JVM GC the animator/listener objects.
+        // Free per-node animator state + the state callback when the
+        // node detaches. Drops the held `GlobalRef`s, which lets the JVM
+        // GC the animator/listener objects. A late touch/focus dispatch
+        // to the listener finds nothing and is dropped.
         if let Some(entry) = self.anim_state.remove(&Self::node_key(node)) {
-            if entry.state_callback_ptr != 0 {
-                // Blank the inner closure instead of freeing the box.
-                // See the type doc on `StateCallback` — a late
-                // touch/focus dispatch could otherwise read a freed
-                // pointer. With the inner cleared, the dispatch is a
-                // harmless no-op.
-                //
-                // SAFETY: the pointer was produced by Box::into_raw
-                // on a `Box<StateCallback>` in `attach_states`, so
-                // the pointer remains valid for the program's
-                // lifetime (we never free it).
-                unsafe {
-                    let cb = &*(entry.state_callback_ptr as *const StateCallback);
-                    cb.inner.borrow_mut().take();
-                }
-            }
+            crate::callback_registry::release(entry.state_callback_ptr);
         }
     }
 
@@ -5019,27 +5009,32 @@ impl AndroidBackend {
         node: &GlobalRef,
         setter: Rc<dyn Fn(runtime_shared::StateBits, bool)>,
     ) {
-        // Box the setter behind a stable raw pointer the JVM can hand
-        // back via JNI on event firings, mirroring the
-        // RustClickListener pattern. The Kotlin side holds the
-        // pointer in a small wrapper class (RustStateListener) whose
-        // listener methods call back into `nativeStateEvent` with the
-        // bit (PRESSED/FOCUSED) and on/off boolean.
+        // Register the setter behind a handle the JVM hands back via JNI
+        // on event firings, as RustClickListener does. The Kotlin side
+        // holds the handle in a small wrapper class (RustStateListener)
+        // whose listener methods call back into `nativeStateEvent` with
+        // the bit (PRESSED/FOCUSED) and on/off boolean. The node owns
+        // the setter; a new one frees the one the replaced listener held.
         //
         // Note: Android has no `hovered` for touch devices. We wire
         // only PRESSED + FOCUSED — HOVERED bit never flips on mobile,
         // which is the intended cross-platform no-op.
-        let boxed: Box<StateCallback> = Box::new(StateCallback {
-            inner: std::cell::RefCell::new(Some(setter)),
-        });
-        let ptr = Box::into_raw(boxed) as jlong;
+        let ptr = crate::callback_registry::register_named(
+            Self::node_key(node),
+            "states",
+            StateCallback(setter),
+        );
 
         with_env(|env| {
             let listener_class = match env.find_class("io/idealyst/runtime/RustStateListener") {
                 Ok(c) => c,
-                Err(_) => return,
+                Err(_) => {
+                    crate::callback_registry::release(ptr);
+                    return;
+                }
             };
             let Ok(listener) = env.new_object(&listener_class, "(J)V", &[JValue::Long(ptr)]) else {
+                crate::callback_registry::release(ptr);
                 return;
             };
             // Touch listener — drives PRESSED.
@@ -5055,9 +5050,8 @@ impl AndroidBackend {
             text_focus::set_other_focus_listener(env, node.as_obj(), &listener);
         });
 
-        // Stash the pointer in the per-node state so we can blank it
-        // on unstyle. The animation cache already keys by node;
-        // reuse it.
+        // Stash the handle in the per-node state so unstyle frees it.
+        // The animation cache already keys by node; reuse it.
         let key = Self::node_key(node);
         let entry = self.anim_state.entry(key).or_default();
         entry.state_callback_ptr = ptr;

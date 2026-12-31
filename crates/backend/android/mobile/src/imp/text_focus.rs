@@ -1,6 +1,7 @@
 //! A text field's focus listener: `RustFocusListener` (Kotlin) on every
-//! `text_input` / `text_area` `EditText`, holding a leaked
-//! [`TextFocusSlots`] the framework fills — the author's `on_focus`
+//! `text_input` / `text_area` `EditText`, holding the handle of a
+//! [`TextFocusSlots`] the field owns (`callback_registry`) and the framework
+//! fills — the author's `on_focus`
 //! (`set_text_input_focus_handler`) and cancelable `on_blur`. Dispatch rules
 //! are in `text_focus_policy` (host-tested).
 //!
@@ -20,8 +21,7 @@ use jni::sys::jlong;
 use jni::JNIEnv;
 use std::rc::Rc;
 
-use crate::imp::callbacks::leak;
-use crate::imp::with_env;
+use crate::imp::{with_env, AndroidBackend};
 use crate::text_focus_policy::TextFocusSlots;
 use runtime_shared::primitives::text_input::BlurHandler;
 
@@ -29,23 +29,24 @@ const LISTENER_CLASS: &str = "io/idealyst/runtime/RustFocusListener";
 
 /// Put a `RustFocusListener` on a freshly created field, carrying its
 /// `on_blur` (a `text_area` has none).
-pub(crate) fn install(env: &mut JNIEnv, field: &JObject, on_blur: Option<BlurHandler>) {
+pub(crate) fn install(env: &mut JNIEnv, field: &GlobalRef, on_blur: Option<BlurHandler>) {
     let slots = TextFocusSlots::default();
     *slots.on_blur.borrow_mut() = on_blur;
-    let ptr: jlong = leak(slots);
+    let ptr: jlong = crate::callback_registry::register_for(AndroidBackend::node_key_of(field), slots);
     let installed = env.call_static_method(
         LISTENER_CLASS,
         "install",
         "(Landroid/view/View;J)V",
-        &[JValue::Object(field), JValue::Long(ptr)],
+        &[JValue::Object(field.as_obj()), JValue::Long(ptr)],
     );
     if installed.is_err() {
         let _ = env.exception_clear();
+        crate::callback_registry::release(ptr);
     }
 }
 
-/// The field's slots, when its focus listener is ours.
-fn slots_of<'a>(env: &mut JNIEnv, field: &JObject) -> Option<&'a TextFocusSlots> {
+/// The field's slots, when its focus listener is ours and the field is live.
+fn slots_of(env: &mut JNIEnv, field: &JObject) -> Option<Rc<TextFocusSlots>> {
     let listener = env
         .call_method(field, "getOnFocusChangeListener", "()Landroid/view/View$OnFocusChangeListener;", &[])
         .and_then(|v| v.l());
@@ -68,9 +69,7 @@ fn slots_of<'a>(env: &mut JNIEnv, field: &JObject) -> Option<&'a TextFocusSlots>
         let _ = env.exception_clear();
         return None;
     };
-    // SAFETY: `install` leaked a `Box<TextFocusSlots>` at this address and
-    // never frees it (late focus events can reach a detached view).
-    (ptr != 0).then(|| unsafe { &*(ptr as *const TextFocusSlots) })
+    crate::callback_registry::get::<TextFocusSlots>(ptr)
 }
 
 /// `TextInputOps::set_text_input_focus_handler`.

@@ -4,11 +4,13 @@
 //!
 //! Implementation: a `FrameLayout` (`RustFrameLayout`) with `setClickable(true)` and a
 //! `setOnClickListener` wired to a `RustClickListener` whose
-//! `nativePtr` is a leaked `ClickCallback`. `Host::insert` then
+//! `nativePtr` is the handle of a `ClickCallback` the link owns
+//! (`callback_registry`). `Host::insert` then
 //! attaches the link's child views via the normal view-tree path — no
 //! special-casing needed since a link is just a container to realize.
 
-use crate::imp::callbacks::{leak, ClickCallback};
+use crate::callback_registry::Pending;
+use crate::imp::callbacks::ClickCallback;
 use crate::imp::{with_env, AndroidBackend};
 use backend_android_core::helpers::apply_default_layout_params;
 use jni::objects::{GlobalRef, JValue};
@@ -45,7 +47,8 @@ pub(crate) fn create_as(b: &AndroidBackend, class: &str, on_activate: std::rc::R
             &[JValue::Object(&local)],
         );
 
-        let ptr: jlong = leak(ClickCallback(on_activate));
+        let mut pending = Pending::new();
+        let ptr: jlong = pending.register(ClickCallback(on_activate));
         let listener_class = env
             .find_class("io/idealyst/runtime/RustClickListener")
             .unwrap();
@@ -60,6 +63,8 @@ pub(crate) fn create_as(b: &AndroidBackend, class: &str, on_activate: std::rc::R
         );
 
         apply_default_layout_params(env, &local);
-        env.new_global_ref(local).unwrap()
+        let node = env.new_global_ref(local).unwrap();
+        pending.own(AndroidBackend::node_key_of(&node));
+        node
     })
 }

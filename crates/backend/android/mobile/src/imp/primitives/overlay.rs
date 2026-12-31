@@ -107,7 +107,7 @@
 //! overlay's frames. This replaced a `PopupWindow` placed once with an
 //! unmeasured (0×0) content size; see `crate::anchored_portal_policy`.
 
-use crate::imp::callbacks::{leak, OverlayDismissCallback};
+use crate::imp::callbacks::OverlayDismissCallback;
 use crate::imp::{with_env, AndroidBackend};
 use crate::anchored_portal_policy::{anchored_container_rules, AnchorTracker};
 use runtime_shared::primitives::portal::{
@@ -153,10 +153,11 @@ pub(crate) struct PortalInstance {
     /// The overlay view (+ anchored placement state). Held as a
     /// `GlobalRef` so the JVM doesn't GC it while shown.
     pub(crate) host: PortalHost,
-    /// Raw pointer to the leaked `OverlayDismissCallback`. Used by
-    /// `release_portal` to blank the inner closure before tearing
-    /// down the host (otherwise the host's dismiss listener would
-    /// re-fire the user closure during framework-driven teardown).
+    /// Handle of the overlay's `OverlayDismissCallback`, owned by the
+    /// overlay view (`callback_registry`). `set_on_back` fills it;
+    /// `release` frees it before tearing down the host, so a dismiss
+    /// already queued finds nothing instead of re-firing the user
+    /// closure during framework-driven teardown.
     pub(crate) dismiss_cb_ptr: jlong,
     /// Hidden by `set_portal_hidden` because its screen is behind the one
     /// shown. The first reveal (`run_layout_pass`'s `pending_reveal`)
@@ -219,7 +220,7 @@ fn create_overlay_portal(
     // used to render identically here (content at the top, full width),
     // so a `Bottom` toast host drew at the top on Android alone.
 
-    let dismiss_cb_ptr = leak(OverlayDismissCallback {
+    let dismiss_cb_ptr = crate::callback_registry::register(OverlayDismissCallback {
         inner: RefCell::new(on_dismiss.clone()),
         back: RefCell::new(None),
     });
@@ -232,6 +233,7 @@ fn create_overlay_portal(
     b.pending_reveal.push(overlay.clone());
 
     let key = AndroidBackend::node_key_of(&overlay);
+    crate::callback_registry::own(key, dismiss_cb_ptr);
     b.portal_instances.insert(
         key,
         PortalInstance {
@@ -560,7 +562,7 @@ fn create_anchored_portal(
     on_dismiss: Option<Rc<dyn Fn()>>,
     trap_focus: bool,
 ) -> GlobalRef {
-    let dismiss_cb_ptr = leak(OverlayDismissCallback {
+    let dismiss_cb_ptr = crate::callback_registry::register(OverlayDismissCallback {
         inner: RefCell::new(on_dismiss.clone()),
         back: RefCell::new(None),
     });
@@ -592,6 +594,7 @@ fn create_anchored_portal(
     let tracker = runtime_shared::raf_loop(move || track_anchor(&per_frame));
 
     let key = AndroidBackend::node_key_of(&overlay);
+    crate::callback_registry::own(key, dismiss_cb_ptr);
     b.portal_instances.insert(
         key,
         PortalInstance {
@@ -849,11 +852,9 @@ pub(crate) fn update_target(b: &mut AndroidBackend, node: &GlobalRef, target: Po
 pub(crate) fn set_on_back(b: &mut AndroidBackend, node: &GlobalRef, on_back: Rc<dyn Fn()>) {
     let key = AndroidBackend::node_key_of(node);
     let Some(instance) = b.portal_instances.get(&key) else { return };
-    if instance.dismiss_cb_ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<OverlayDismissCallback>(instance.dismiss_cb_ptr) else {
         return;
-    }
-    // SAFETY: the box `create_portal` leaked, never freed.
-    let cb = unsafe { &*(instance.dismiss_cb_ptr as *const OverlayDismissCallback) };
+    };
     if cb.inner.borrow().is_none() {
         log::warn!("a portal's on_back needs an on_dismiss on Android; the system Back passes the portal by");
     }
@@ -925,18 +926,14 @@ pub(crate) fn release(b: &mut AndroidBackend, node: &GlobalRef) {
         return;
     };
 
-    // Step 1: blank the user closure so any in-flight dismiss event
-    // (a back key already queued for the overlay) becomes a no-op for
-    // user code. Without this the framework-driven teardown would
-    // re-fire on_dismiss, flipping the open-state signal that's
-    // already off, which is harmless but noisy.
-    unsafe {
-        if instance.dismiss_cb_ptr != 0 {
-            let cb = &*(instance.dismiss_cb_ptr as *const OverlayDismissCallback);
-            *cb.inner.borrow_mut() = None;
-            *cb.back.borrow_mut() = None;
-        }
-    }
+    // Step 1: free the overlay's holders, the dismiss callback among
+    // them, so any in-flight dismiss event (a back key already queued for
+    // the overlay) finds nothing and never reaches user code. Without this
+    // the framework-driven teardown would re-fire on_dismiss, flipping the
+    // open-state signal that's already off, which is harmless but noisy.
+    // The overlay is a portal root, which `drain_released_subtrees` leaves
+    // to this release.
+    crate::callback_registry::release_view(key);
 
     // Step 2: tear down the host — both kinds are an overlay on the decor view:
     // remove it (so it stops painting + receiving input) and drop its
@@ -974,12 +971,6 @@ pub(crate) fn release(b: &mut AndroidBackend, node: &GlobalRef) {
     b.layout.remove_node(layout_node);
     b.view_to_layout.remove(&AndroidBackend::node_key_of(&overlay));
     drop(instance.host);
-
-    // Step 3: deliberately leak `instance.dismiss_cb_ptr` — Android
-    // can dispatch a queued dismiss event after we've returned (a
-    // back-key already in flight), and the
-    // trampoline would dereference a freed pointer. Same posture as
-    // `StateCallback`: leak rather than risk UAF.
 }
 
 // ---------------------------------------------------------------------------

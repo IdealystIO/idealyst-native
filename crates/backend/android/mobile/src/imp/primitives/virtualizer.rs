@@ -100,15 +100,19 @@ fn first_laid_out(env: &mut jni::JNIEnv, rv: &jni::objects::JObject) -> Option<(
     Some((out[0] as usize, out[1] as f32, out[2] as usize))
 }
 
+/// List `ptr`'s callbacks, while the list is live. `ptr` is the list's
+/// handle in `callback_registry`, which the list owns; it also keys the
+/// list in [`OFFSETS`] and [`ROWS`].
+fn callbacks_of(ptr: jlong) -> Option<std::rc::Rc<crate::imp::jni_exports::AndroidVirtCallbacks>> {
+    crate::callback_registry::get::<crate::imp::jni_exports::AndroidVirtCallbacks>(ptr)
+}
+
 /// The list's scroll offset along its axis, in dp, summed from its rows'
 /// sizes; see `list_offset_policy`. `None` before the first layout, or for
 /// a view that is not a live list.
 fn exact_offset(env: &mut jni::JNIEnv, rv: &jni::objects::JObject, ptr: jlong) -> Option<f32> {
     let (first, leading, lanes) = first_laid_out(env, rv)?;
-    // SAFETY: `ptr` is a live list's callbacks box: it is only looked up
-    // through `LIST_CALLBACKS` / a listener of the list, both dropped with
-    // the list.
-    let cbs = unsafe { &*(ptr as *const crate::imp::jni_exports::AndroidVirtCallbacks) };
+    let cbs = callbacks_of(ptr)?;
     OFFSETS.with(|o| {
         let mut o = o.borrow_mut();
         let list = o.get_mut(&ptr)?;
@@ -130,8 +134,7 @@ pub(crate) fn exact_offset_of(rv: &jni::objects::JObject, ptr: jlong) -> Option<
 /// Where offset `y` falls in list `ptr`: the first item of its row and that
 /// row's leading edge relative to the viewport's, in dp.
 fn locate(ptr: jlong, lanes: usize, y: f32) -> Option<(usize, f32)> {
-    // SAFETY: as in `exact_offset`.
-    let cbs = unsafe { &*(ptr as *const crate::imp::jni_exports::AndroidVirtCallbacks) };
+    let cbs = callbacks_of(ptr)?;
     OFFSETS.with(|o| {
         let mut o = o.borrow_mut();
         let list = o.get_mut(&ptr)?;
@@ -301,8 +304,8 @@ pub(crate) fn note_row(
 
 /// Tear down the list `node`: its adapter goes, recycling every bound row
 /// (each release is a no-op by now, the handler drained them first), so
-/// nothing the toolkit still has queued can ask freed state for a count, and
-/// no row stays behind in [`ROWS`].
+/// nothing the toolkit still has queued can ask freed state for a count;
+/// no row stays behind in [`ROWS`]; and the list's callbacks are freed.
 pub(crate) fn release(node: &GlobalRef) {
     let key = AndroidBackend::node_key_of(node);
     with_env(|env| {
@@ -322,6 +325,9 @@ pub(crate) fn release(node: &GlobalRef) {
     if let Some(list) = LIST_CALLBACKS.with(|l| l.borrow_mut().remove(&key)) {
         ROWS.with(|r| r.borrow_mut().retain(|_, row| row.list != list));
         OFFSETS.with(|o| o.borrow_mut().remove(&list));
+        // After the adapter is gone: a count or bind still queued finds
+        // nothing.
+        crate::callback_registry::release(list);
     }
 }
 
@@ -580,11 +586,9 @@ pub(crate) fn create(
     // conditionally and the callbacks are unreachable afterwards.
     let has_on_scroll = callbacks.on_scroll.is_some();
 
-    // We leak the box to get a stable pointer; `nativeDrop` (called
-    // from the adapter teardown path, if ever wired) frees it. The
-    // Activity outlives the list in this demo so the leak is bounded.
-    let boxed = Box::new(callbacks);
-    let ptr = Box::into_raw(boxed) as jlong;
+    // The adapter and the scroll listener keep this handle; the list owns
+    // the callbacks (`callback_registry`) and `release` frees them.
+    let ptr = crate::callback_registry::register(callbacks);
 
 
     with_env(|env| {
@@ -672,6 +676,7 @@ pub(crate) fn create(
 
         apply_default_layout_params(env, &rv);
         let node = env.new_global_ref(rv).unwrap();
+        crate::callback_registry::own(AndroidBackend::node_key_of(&node), ptr);
         LIST_CALLBACKS.with(|l| l.borrow_mut().insert(AndroidBackend::node_key_of(&node), ptr));
         SHAPES.with(|s| {
             s.borrow_mut().insert(AndroidBackend::node_key_of(&node), Shape { layout, decoration })
@@ -722,8 +727,7 @@ pub(crate) fn scroll_to_index(node: &GlobalRef, index: usize) {
     if first != index {
         return;
     }
-    // SAFETY: as in `exact_offset`.
-    let cbs = unsafe { &*(ptr as *const crate::imp::jni_exports::AndroidVirtCallbacks) };
+    let Some(cbs) = callbacks_of(ptr) else { return };
     let key = runtime_world::untrack(|| (cbs.item_key)(index));
     state.hold(key, leading);
 }
@@ -742,8 +746,7 @@ pub(crate) fn hold_leading(node: &GlobalRef, key: runtime_shared::primitives::vi
 /// The offset, in dp, that puts item `index`'s row of list `ptr` at its
 /// leading edge.
 fn index_offset(ptr: jlong, lanes: usize, index: usize) -> Option<f32> {
-    // SAFETY: as in `exact_offset`.
-    let cbs = unsafe { &*(ptr as *const crate::imp::jni_exports::AndroidVirtCallbacks) };
+    let cbs = callbacks_of(ptr)?;
     OFFSETS.with(|o| {
         let mut o = o.borrow_mut();
         let list = o.get_mut(&ptr)?;

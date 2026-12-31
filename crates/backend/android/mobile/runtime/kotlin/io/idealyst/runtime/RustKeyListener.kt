@@ -9,8 +9,8 @@ import android.widget.TextView
 
 /**
  * `View.OnKeyListener` that forwards keydown events into Rust via a
- * cached native pointer. The Rust side hands us a raw pointer to a
- * leaked `Box<KeyDownCallback>`; we pass it back on each keydown
+ * cached native handle. The Rust side hands us the handle of a
+ * `KeyDownCallback` the field owns; we pass it back on each keydown
  * along with the key code, modifier metaState, the unicode character
  * (zero if the key has no printable representation), and the
  * EditText's current selection range.

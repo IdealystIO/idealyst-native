@@ -483,9 +483,13 @@ pub(crate) fn set_link_handler(view: &GlobalRef, on_activate: std::rc::Rc<dyn Fn
         if !activator {
             return;
         }
-        // Leaked, as the other listener holders are (see `callbacks`): the
-        // Kotlin listener keeps the pointer for the label's life.
-        let ptr = Box::into_raw(Box::new(crate::imp::callbacks::LinkCallback(on_activate))) as jni::sys::jlong;
+        // The label owns the holder (`callback_registry`); a new handler
+        // frees the one the replaced listener held.
+        let ptr = crate::callback_registry::register_named(
+            AndroidBackend::node_key_of(view),
+            "link",
+            crate::imp::callbacks::LinkCallback(on_activate),
+        );
         let listener = env
             .find_class("io/idealyst/runtime/RustLinkListener")
             .and_then(|cls| env.new_object(&cls, "(J)V", &[JValue::Long(ptr)]));
@@ -503,6 +507,7 @@ pub(crate) fn set_link_handler(view: &GlobalRef, on_activate: std::rc::Rc<dyn Fn
                     let _ = env.exception_clear();
                 }
                 log::error!("RustLinkListener construction failed: {e}");
+                crate::callback_registry::release(ptr);
             }
         }
     });

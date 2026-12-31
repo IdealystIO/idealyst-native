@@ -14,11 +14,10 @@ import android.content.DialogInterface
  * then Rust's `on_dismiss` user closure. The framework's host code then
  * flips its open-state signal, the surrounding `when` rebuilds, and the
  * overlay's enclosing scope drops — which calls `release_overlay` to
- * actually dismiss the dialog and free the leaked callback.
+ * actually dismiss the dialog and free the callback.
  *
- * The pointer is *not* freed when this listener is GC'd; `nativeDrop` is
- * exposed for parity with the other listener classes but the demo
- * Activity outlives every overlay so the leak is bounded.
+ * [nativePtr] is a `callback_registry` handle: a cancel after the release
+ * finds nothing. `nativeDrop` frees it early and is unused.
  */
 class RustOverlayDismissListener(private val nativePtr: Long) : DialogInterface.OnCancelListener {
     override fun onCancel(dialog: DialogInterface?) {

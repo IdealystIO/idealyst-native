@@ -3,11 +3,11 @@
 //!
 //! Every `view` is a `RustView` (Kotlin; its docs cover the Android side:
 //! focus on a press, `dispatchKeyEvent`, the `TYPE_NULL` input connection).
-//! The first focus call on a view leaks one [`FocusSlot`] and hands its
-//! pointer to the view; the JNI exports in `jni_exports.rs` deref it. Leaked
-//! like the other per-view JNI callbacks (`callbacks::leak`): the input
-//! dispatcher can reach a detached view after its scope dropped, and the
-//! handlers are scope-guarded by the vocabulary, so a late event is inert.
+//! The first focus call on a view makes one [`FocusSlot`], owned by the
+//! view (`callback_registry`), and hands its handle to the view; the JNI
+//! exports in `jni_exports.rs` look it up. The input dispatcher can reach a
+//! detached view after it was released; the handle then finds nothing and
+//! the event is dropped.
 //!
 //! Key order, swallowing and which keys are text are the host-tested
 //! `focus_view_policy`. Paste reads the clipboard through the clipboard SDK.
@@ -24,8 +24,9 @@ use runtime_shared::primitives::key::{KeyDownHandler, KeyOutcome, KeySource};
 use runtime_shared::{FocusWithinHandler, KeyUpHandler, TextEvent, TextEventSource, TextHandler};
 
 use crate::focus_view_policy::{plan_down, DownKey, DownPlan, SwallowedKeys};
-use crate::imp::callbacks::leak;
-use crate::imp::with_env;
+use std::rc::Rc;
+
+use crate::imp::{with_env, AndroidBackend};
 
 /// What `RustView`'s natives deref.
 #[derive(Default)]
@@ -40,7 +41,8 @@ pub(crate) struct FocusSlot {
 }
 
 /// `node`'s slot, made on first use. `None` when `node` isn't a `RustView`.
-fn slot_of(env: &mut JNIEnv, node: &GlobalRef) -> Option<&'static FocusSlot> {
+/// A view that was released finds nothing and gets `None` too.
+fn slot_of(env: &mut JNIEnv, node: &GlobalRef) -> Option<Rc<FocusSlot>> {
     let ptr = match env.call_method(node.as_obj(), "getFocusPtr", "()J", &[]).and_then(|v| v.j()) {
         Ok(p) => p,
         Err(_) => {
@@ -49,19 +51,15 @@ fn slot_of(env: &mut JNIEnv, node: &GlobalRef) -> Option<&'static FocusSlot> {
         }
     };
     if ptr != 0 {
-        // SAFETY: a pointer `RustView` holds came from `leak(FocusSlot)`
-        // below and is never freed.
-        return Some(unsafe { &*(ptr as *const FocusSlot) });
+        return crate::callback_registry::get::<FocusSlot>(ptr);
     }
-    let ptr = leak(FocusSlot::default());
+    let ptr = crate::callback_registry::register_for(AndroidBackend::node_key_of(node), FocusSlot::default());
     if env.call_method(node.as_obj(), "setFocusPtr", "(J)V", &[JValue::Long(ptr)]).is_err() {
         let _ = env.exception_clear();
-        // SAFETY: just leaked, never handed out.
-        unsafe { drop(Box::from_raw(ptr as *mut FocusSlot)) };
+        crate::callback_registry::release(ptr);
         return None;
     }
-    // SAFETY: as above; the view now holds it for good.
-    Some(unsafe { &*(ptr as *const FocusSlot) })
+    crate::callback_registry::get::<FocusSlot>(ptr)
 }
 
 fn call_void(env: &mut JNIEnv, node: &GlobalRef, name: &str, on: bool) {

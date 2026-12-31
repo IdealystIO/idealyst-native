@@ -1,12 +1,12 @@
 //! `view` / `pressable` `on_focus` (`InputOps::install_focus_handler`):
 //! a `RustFocusWithinListener` (Kotlin — see its docs for the window-wide
-//! focus observer and the touch-mode gate) per node, holding a leaked
-//! [`FocusWithinSlot`] it reports into through `nativeFocusWithin`.
+//! focus observer and the touch-mode gate) per node, holding the handle of
+//! a [`FocusWithinSlot`] it reports into through `nativeFocusWithin`.
 //!
-//! Leaked like the other per-view JNI callbacks (`callbacks::leak`): the
-//! listener can outlive the node's scope (a detach reports after a route
-//! change dropped it), and the handler is scope-guarded by the vocabulary,
-//! so a late report is inert rather than a use-after-free.
+//! The node owns the slot (`callback_registry`) and frees it when the node
+//! is released. The listener can outlive that (a detach reports after a
+//! route change dropped the node); its handle then finds nothing and the
+//! report is dropped.
 //!
 //! A staged Kotlin runtime without the class (CLI not reinstalled) throws
 //! `NoClassDefFoundError`; the pending exception is cleared and `on_focus`
@@ -15,8 +15,7 @@
 use jni::objects::{GlobalRef, JValue};
 use runtime_shared::FocusWithinHandler;
 
-use crate::imp::callbacks::leak;
-use crate::imp::with_env;
+use crate::imp::{with_env, AndroidBackend};
 
 const LISTENER_CLASS: &str = "io/idealyst/runtime/RustFocusWithinListener";
 
@@ -27,7 +26,7 @@ pub(crate) struct FocusWithinSlot {
 
 /// Attach a `RustFocusWithinListener` for `handler` to `node`.
 pub(crate) fn install(node: &GlobalRef, handler: FocusWithinHandler) {
-    let ptr = leak(FocusWithinSlot { handler });
+    let ptr = crate::callback_registry::register_for(AndroidBackend::node_key_of(node), FocusWithinSlot { handler });
     with_env(|env| {
         let made = env.find_class(LISTENER_CLASS).and_then(|class| {
             env.new_object(
@@ -39,6 +38,7 @@ pub(crate) fn install(node: &GlobalRef, handler: FocusWithinHandler) {
         // The view keeps the listener alive (its attach-state listeners).
         if made.is_err() {
             let _ = env.exception_clear();
+            crate::callback_registry::release(ptr);
         }
     });
 }

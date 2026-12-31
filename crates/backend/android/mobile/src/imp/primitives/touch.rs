@@ -1,8 +1,10 @@
 //! Raw touch event delivery for the Android backend.
 //!
 //! Installs a `RustTouchListener` (a Kotlin
-//! `View.OnTouchListener`) on the given View, with a leaked
-//! `TouchCallback` carrying the framework's [`TouchHandler`].
+//! `View.OnTouchListener`) on the given View, holding the handle of a
+//! `TouchCallback` that carries the framework's [`TouchHandler`]. The view
+//! owns the holder (`callback_registry`); a new handler frees the one the
+//! replaced listener held.
 //! Each `MotionEvent` dispatch trampolines into Rust via
 //! `nativeInvokeTouch`; see `jni_exports::Java_..._nativeInvokeTouch`.
 //!
@@ -12,18 +14,18 @@
 //! gesture" flag. See `docs/native-touch-backends-plan.md` for the
 //! design.
 
-use super::super::callbacks::{leak, TouchCallback};
+use super::super::callbacks::TouchCallback;
 use crate::imp::{with_env, AndroidBackend};
 use jni::objects::{GlobalRef, JValue};
 use jni::sys::jlong;
-use std::cell::RefCell;
 
 pub(crate) fn install(_b: &AndroidBackend, node: &GlobalRef, handler: runtime_shared::TouchHandler) {
     with_env(|env| {
-        let ptr: jlong = leak(TouchCallback {
-            inner: RefCell::new(Some(handler)),
-            node: node.clone(),
-        });
+        let ptr: jlong = crate::callback_registry::register_named(
+            AndroidBackend::node_key_of(node),
+            "touch",
+            TouchCallback { handler, node: node.clone() },
+        );
         let listener_class = env
             .find_class("io/idealyst/runtime/RustTouchListener")
             .expect("RustTouchListener class missing — bundle the kotlin runtime");

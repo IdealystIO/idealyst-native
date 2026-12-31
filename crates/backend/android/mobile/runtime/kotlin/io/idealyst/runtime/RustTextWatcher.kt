@@ -5,8 +5,8 @@ import android.text.TextWatcher
 
 /**
  * `TextWatcher` that forwards `afterTextChanged` into Rust via a
- * cached native pointer. The Rust side hands us a raw pointer to a
- * leaked `Box<TextChangeCallback>`; we pass it back on each text
+ * cached native handle. The Rust side hands us the handle of a
+ * `TextChangeCallback` the field owns; we pass it back on each text
  * change along with the new string content.
  *
  * Only `afterTextChanged` fires the callback — `beforeTextChanged`

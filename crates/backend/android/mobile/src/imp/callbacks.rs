@@ -1,26 +1,21 @@
-//! Owned holders for each kind of JNI-bridged callback. Each is leaked
-//! at construction (`Box::into_raw`) so the JVM-side listener can
-//! hold a `jlong` pointer to it; the matching JNI export dereferences
-//! the pointer and invokes the inner closure.
+//! Owned holders for each kind of JNI-bridged callback. The JVM-side
+//! listener holds a `jlong` and passes it back with every event; the
+//! matching JNI export looks the holder up and invokes the inner closure.
 //!
-//! Lifetime: most of these leak for the activity's lifetime. The
-//! state-callback case is special — see [`StateCallback`] — and
-//! supports clearing the inner closure without freeing the box, since
-//! late touch/focus events from Android's input dispatcher can fire
-//! after the view detaches.
+//! Lifetime: a view's holders live in `crate::callback_registry`, owned
+//! by the view and freed when it is released, so the listener's `jlong`
+//! is a handle and a late event (Android's input dispatcher can deliver
+//! one to a detached view) finds nothing. The app-level keyboard and
+//! pointer sinks are raw pointers instead ([`leak`]), freed by their
+//! owners, and [`HeaderButtonCallback`] belongs to the SDK that builds
+//! the toolbar; their docs give their lifetimes.
 
 use jni::sys::jlong;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// `Button.onClick`. JVM-side `RustClickListener` holds the pointer
+/// `Button.onClick`. JVM-side `RustClickListener` holds the handle
 /// and dispatches via `nativeInvoke`.
-///
-/// Lifetime: leaked at the listener's construction. The Activity
-/// owning the view tree lives for the app's lifetime in this demo,
-/// so explicit drop-on-detach isn't wired. A production backend
-/// would call back into Rust from the Kotlin listener's `finalize`
-/// to drop these.
 pub(crate) struct ClickCallback(pub(crate) Rc<dyn Fn()>);
 
 /// `ScreenOptions.header_left.on_press` for drawer navigators.
@@ -35,25 +30,13 @@ pub(crate) struct ClickCallback(pub(crate) Rc<dyn Fn()>);
 /// screen) doesn't warrant the complexity today.
 pub struct HeaderButtonCallback(pub Rc<dyn Fn()>);
 
-/// Owned holder for the per-node state setter the framework hands
-/// us in `attach_states`. JVM side keeps the raw pointer in
-/// `RustStateListener` and passes it back via `nativeStateEvent` on
-/// every touch/focus transition.
-///
-/// `inner` is a `RefCell<Option<...>>` so `on_node_unstyled` can
-/// blank it out (drop the inner closure + the `Signal` setter it
-/// captures) without freeing the box itself. Freeing the box is
-/// unsafe: the Kotlin `RustStateListener` is wired as an
-/// `OnTouchListener` + `OnFocusChangeListener` on the row view, and
-/// Android's input dispatcher can deliver an event to a detached
-/// View moments after we drop the per-item Scope. A freed pointer
-/// here was the source of a SIGSEGV inside `nativeStateEvent`.
-/// Leaking the wrapper box is the simple safe fix — at recycler
-/// scale only a handful of holders are alive at once, so the bound
-/// on accumulated boxes is small.
-pub(crate) struct StateCallback {
-    pub(crate) inner: RefCell<Option<Rc<dyn Fn(runtime_shared::StateBits, bool)>>>,
-}
+/// The per-node state setter the framework hands us in
+/// `attach_states`. JVM side keeps the handle in `RustStateListener`
+/// and passes it back via `nativeStateEvent` on every touch/focus
+/// transition. `on_node_unstyled` frees it; the listener, wired as an
+/// `OnTouchListener` + `OnFocusChangeListener`, can still hear an event
+/// for the detached view, and its handle then finds nothing.
+pub(crate) struct StateCallback(pub(crate) Rc<dyn Fn(runtime_shared::StateBits, bool)>);
 
 /// A styled text's link handler (`TextOps::set_text_link_handler`).
 /// JVM-side `RustLinkListener.activate` calls `nativeActivate(ptr, target)`.
@@ -85,8 +68,8 @@ pub(crate) struct KeyDownCallback(pub(crate) runtime_shared::primitives::key::Ke
 
 /// The app-level keyboard sink (`AppEnvOps::set_keyboard_sink`). JVM-side
 /// `RustGlobalKeyListener` holds the pointer and calls `nativeGlobalKey`
-/// (key down / up) and `nativeKeyFocusLost`. Unlike most holders here it is
-/// FREED, not leaked: `keyboard::set_keyboard_sink` frees it when the sink is
+/// (key down / up) and `nativeKeyFocusLost`. A raw pointer ([`leak`]), not
+/// a registry handle: `keyboard::set_keyboard_sink` frees it when the sink is
 /// replaced or removed, after the listener's `detach()` has zeroed its copy
 /// of the pointer. The trampolines clone the sink out before calling it,
 /// because a call can itself trigger that free.
@@ -121,41 +104,34 @@ pub(crate) struct SliderChangeCallback {
 
 /// Portal dismiss callback. JVM-side `RustOverlayDismissListener`
 /// (wired as `Dialog.OnCancelListener`) fires `nativeDismiss(ptr)`
-/// on back-button press. `inner` is an `Option` so that
-/// `release_portal` can clear it before the dialog finishes
-/// dismissing — otherwise the framework-driven dismissal would
-/// re-fire the user's `on_dismiss` and create a feedback loop
-/// (user closure flips signal → surrounding `when` rebuilds →
-/// `release_portal` runs → Android dismisses the dialog → cancel
-/// listener fires → user closure runs again).
+/// on back-button press; `inner` is the portal's `on_dismiss`, if it has
+/// one. `release_portal` frees the holder before the overlay goes, so
+/// the framework-driven dismissal finds nothing instead of re-firing the
+/// user's `on_dismiss` in a feedback loop (user closure flips signal →
+/// surrounding `when` rebuilds → `release_portal` runs → Android
+/// dismisses the overlay → cancel listener fires → user closure runs
+/// again).
 pub(crate) struct OverlayDismissCallback {
     pub(crate) inner: RefCell<Option<Rc<dyn Fn()>>>,
     /// The portal's `on_back`, which the system Back runs in place of
-    /// `inner`. Blanked with it.
+    /// `inner`. Set by `set_portal_on_back`.
     pub(crate) back: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
-/// Leak a `Box<T>` and return its raw pointer as a `jlong`. Trivial
-/// helper exposed for symmetry with the per-callback construction
-/// sites scattered across the primitive modules.
+/// Box `value` and return its raw pointer as a `jlong`, for the app-level
+/// sinks, whose owners free it explicitly (`Box::from_raw`). A view's
+/// holder goes in `crate::callback_registry` instead.
 pub(crate) fn leak<T>(value: T) -> jlong {
     Box::into_raw(Box::new(value)) as jlong
 }
 
 /// Owned holder for a framework-installed [`TouchHandler`].
-/// `RustTouchListener` keeps a `jlong` pointing here; each
-/// `MotionEvent` dispatch trampolines into Rust via
-/// `nativeInvokeTouch`, which derefs this pointer and invokes the
-/// inner handler.
-///
-/// `inner` is a `RefCell<Option<...>>` so a future
-/// `release_touch_handler` path could swap or drop the handler
-/// without freeing the box itself. Same posture as
-/// [`StateCallback`] — late touch events from Android's input
-/// dispatcher can fire after the View detaches, and a freed box
-/// would SIGSEGV.
+/// `RustTouchListener` keeps its handle; each `MotionEvent` dispatch
+/// trampolines into Rust via `nativeInvokeTouch`, which looks the holder
+/// up and invokes the handler. A late touch to a released view finds
+/// nothing, as for [`StateCallback`].
 pub(crate) struct TouchCallback {
-    pub(crate) inner: RefCell<Option<runtime_shared::TouchHandler>>,
+    pub(crate) handler: runtime_shared::TouchHandler,
     /// The View this handler is installed on, kept so the trampoline can
     /// publish a node-bound claim closure (cancel ancestor scroll interception)
     /// for recognizers that commit off the touch stream — e.g. a long-press

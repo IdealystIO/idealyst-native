@@ -1,7 +1,10 @@
 //! `#[no_mangle]` JNI trampolines — one per Kotlin runtime class.
-//! Each export downcasts its `jlong` pointer back to a leaked
-//! callback box and invokes the inner closure, wrapped in
-//! `catch_unwind` because Rust panics across the FFI boundary are UB.
+//! Each export looks its `jlong` up and invokes the inner closure, wrapped
+//! in `catch_unwind` because Rust panics across the FFI boundary are UB.
+//! A view's listener passes a `callback_registry` handle: one whose view
+//! was released finds nothing and the event is dropped. The header
+//! button, keyboard, pointer and graphics exports take raw pointers their
+//! owners manage; their `# Safety` sections say how.
 //!
 //! Project policy is crash-loud: when the inner closure panics, the
 //! trampoline logs the panic message via `log::error!` (which hits
@@ -78,25 +81,17 @@ fn log_then_abort(label: &'static str, payload: &Box<dyn std::any::Any + Send>) 
 
 /// `RustClickListener.onClick` calls `nativeInvoke(nativePtr)`, which
 /// dispatches here.
-///
-/// # Safety
-///
-/// `ptr` must have been produced by `Box::into_raw` on a
-/// `Box<ClickCallback>` in `create_button` and must still be live.
-/// The pointer is *not* freed here — it stays valid for as long as
-/// the listener object is alive.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustClickListener_nativeInvoke(
+pub extern "system" fn Java_io_idealyst_runtime_RustClickListener_nativeInvoke(
     _env: JNIEnv,
     // Instance method on RustClickListener; second JNI arg is `this`.
     // We don't need it — `ptr` carries everything.
     _this: JObject,
     ptr: jlong,
 ) {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<ClickCallback>(ptr) else {
         return;
-    }
-    let cb = &*(ptr as *const ClickCallback);
+    };
     run_void_callback("click", std::panic::AssertUnwindSafe(|| (cb.0)()));
 }
 
@@ -125,18 +120,11 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustActionBarHelper_nativ
     run_void_callback("header-button", std::panic::AssertUnwindSafe(|| (cb.0)()));
 }
 
-/// Free a leaked `ClickCallback`. Currently unused (see lifetime
-/// note on `ClickCallback`); exposed so the Kotlin side can call it
-/// from `RustClickListener.finalize()` once we wire that.
+/// Free a click listener's holder ahead of its view. Kotlin does not
+/// call it: the view's release frees the holder.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustClickListener_nativeDrop(
-    _env: JNIEnv,
-    _this: JObject,
-    ptr: jlong,
-) {
-    if ptr != 0 {
-        drop(Box::from_raw(ptr as *mut ClickCallback));
-    }
+pub extern "system" fn Java_io_idealyst_runtime_RustClickListener_nativeDrop(_env: JNIEnv, _this: JObject, ptr: jlong) {
+    crate::callback_registry::release(ptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -147,36 +135,20 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustClickListener_nativeD
 /// the integer value of the `StateBits` flag to flip (matches
 /// `StateBits::PRESSED.0` etc.); `on` is the new value of that bit
 /// (1 for entering the state, 0 for leaving).
-///
-/// # Safety
-///
-/// `ptr` must have been produced by `Box::into_raw` on a
-/// `Box<StateCallback>` in `attach_states` and must still be live.
-/// The pointer is *never* freed; `on_node_unstyled` blanks the inner
-/// closure instead (see `StateCallback` doc).
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustStateListener_nativeStateEvent(
+pub extern "system" fn Java_io_idealyst_runtime_RustStateListener_nativeStateEvent(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
     bit: jint,
     on: jint,
 ) {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<StateCallback>(ptr) else {
         return;
-    }
-    let cb = &*(ptr as *const StateCallback);
+    };
     let bit = runtime_shared::StateBits(bit as u8);
     let on = on != 0;
-    // Clone the inner Rc out of the RefCell so we can release the
-    // borrow before invoking — the callback flips a Signal which
-    // might (transitively) re-enter Rust code that also reads
-    // backend state. Holding the borrow across the call would risk a
-    // re-entrant borrow_mut.
-    let maybe_cb = cb.inner.borrow().clone();
-    if let Some(setter) = maybe_cb {
-        run_void_callback("state", std::panic::AssertUnwindSafe(|| setter(bit, on)));
-    }
+    run_void_callback("state", std::panic::AssertUnwindSafe(|| (cb.0)(bit, on)));
 }
 
 // ---------------------------------------------------------------------------
@@ -237,15 +209,8 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustPressDownLayout_nativ
 /// ```
 ///
 /// See [`pack_response`](crate::touch_response_policy::pack_response).
-///
-/// # Safety
-///
-/// `ptr` must have been produced by `Box::into_raw` on a
-/// `Box<TouchCallback>` from `primitives::touch::install` and must
-/// still be live. The pointer is *not* freed here; late touch events
-/// can arrive after the View detaches.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeInvokeTouch(
+pub extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeInvokeTouch(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
@@ -258,9 +223,9 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeI
     timestamp_ns: jlong,
     force: jfloat,
 ) -> jint {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<TouchCallback>(ptr) else {
         return 0;
-    }
+    };
     use runtime_shared::{TouchEvent, TouchId, TouchPhase, TouchPoint};
     let phase = match phase {
         0 => TouchPhase::Began,
@@ -291,11 +256,7 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeI
         timestamp_ns: timestamp_ns as u64,
         force: force_opt,
     };
-    let cb = &*(ptr as *const TouchCallback);
-    let handler_opt = cb.inner.borrow().clone();
-    let Some(handler) = handler_opt else {
-        return 0;
-    };
+    let handler = &cb.handler;
     // On Began, publish a node-bound claim closure so a recognizer that commits
     // OFF the touch stream (a long-press drag, whose timer fires while the finger
     // is held still) can disable ancestor scroll interception at the moment it
@@ -320,18 +281,11 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeI
     crate::touch_response_policy::pack_response(response)
 }
 
-/// Free a leaked `TouchCallback`. Currently unused (the Kotlin
-/// `RustTouchListener.finalize` isn't wired) — exposed for symmetry
-/// and future cleanup.
+/// Free a touch listener's holder ahead of its view. Kotlin does not
+/// call it: the view's release frees the holder.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeDrop(
-    _env: JNIEnv,
-    _this: JObject,
-    ptr: jlong,
-) {
-    if ptr != 0 {
-        drop(Box::from_raw(ptr as *mut TouchCallback));
-    }
+pub extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeDrop(_env: JNIEnv, _this: JObject, ptr: jlong) {
+    crate::callback_registry::release(ptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -341,42 +295,40 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeD
 /// `RustLinkListener.activate` dispatch: a link run of a styled text was
 /// activated; hands its target to the text's link handler.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustLinkListener_nativeActivate<'l>(
+pub extern "system" fn Java_io_idealyst_runtime_RustLinkListener_nativeActivate<'l>(
     mut env: JNIEnv<'l>,
     _this: JObject<'l>,
     ptr: jlong,
     target: jni::objects::JString<'l>,
 ) {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<crate::imp::callbacks::LinkCallback>(ptr) else {
         return;
-    }
+    };
     let target = env
         .get_string(&target)
         .ok()
         .map(|js| js.to_str().unwrap_or("").to_string())
         .unwrap_or_default();
-    let cb = &*(ptr as *const crate::imp::callbacks::LinkCallback);
     run_void_callback("text-link", std::panic::AssertUnwindSafe(|| (cb.0)(&target)));
 }
 
 /// `RustTextWatcher.afterTextChanged` dispatch. Hands the new string
 /// content to the Rust `on_change` closure.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTextWatcher_nativeChanged<'l>(
+pub extern "system" fn Java_io_idealyst_runtime_RustTextWatcher_nativeChanged<'l>(
     mut env: JNIEnv<'l>,
     _this: JObject<'l>,
     ptr: jlong,
     text: jni::objects::JString<'l>,
 ) {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<TextChangeCallback>(ptr) else {
         return;
-    }
+    };
     let s = env
         .get_string(&text)
         .ok()
         .map(|js| js.to_str().unwrap_or("").to_string())
         .unwrap_or_default();
-    let cb = &*(ptr as *const TextChangeCallback);
     run_void_callback("text-change", std::panic::AssertUnwindSafe(|| (cb.0)(s)));
 }
 
@@ -384,7 +336,7 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTextWatcher_nativeCha
 /// UTF-16 offsets as Java counts them. Android reports `-1` for a field
 /// with no selection yet; that is no selection to report.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativeSelectionChanged(
+pub extern "system" fn Java_io_idealyst_runtime_RustEditText_nativeSelectionChanged(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
@@ -394,7 +346,9 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativeSelect
     if ptr == 0 || start < 0 || end < 0 {
         return;
     }
-    let cb = &*(ptr as *const SelectionCallback);
+    let Some(cb) = crate::callback_registry::get::<SelectionCallback>(ptr) else {
+        return;
+    };
     let (a, b) = (start.min(end) as usize, start.max(end) as usize);
     run_void_callback("selection-change", std::panic::AssertUnwindSafe(|| (cb.0)(a, b)));
 }
@@ -404,7 +358,7 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativeSelect
 /// field's `on_paste` (`runtime_shared::paste::deliver`) and returns
 /// whether the text should still go in.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativePaste<'l>(
+pub extern "system" fn Java_io_idealyst_runtime_RustEditText_nativePaste<'l>(
     mut env: JNIEnv<'l>,
     _this: JObject<'l>,
     ptr: jlong,
@@ -413,9 +367,9 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativePaste<
     datas: jni::objects::JObjectArray<'l>,
     has_text: jboolean,
 ) -> jboolean {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<crate::imp::callbacks::PasteCallback>(ptr) else {
         return 1;
-    }
+    };
     let count = env.get_array_length(&datas).unwrap_or(0);
     let mut items = Vec::with_capacity(count.max(0) as usize);
     for i in 0..count {
@@ -434,7 +388,6 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativePaste<
         items.push(crate::paste_policy::ClipItem { name, mime, bytes });
     }
     let files = crate::paste_policy::pasted_files(items);
-    let cb = &*(ptr as *const crate::imp::callbacks::PasteCallback);
     let insert = run_returning_callback(
         "paste",
         std::panic::AssertUnwindSafe(|| runtime_shared::paste::deliver(&*cb.0, files, has_text != 0)),
@@ -457,7 +410,7 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativePaste<
 /// [`crate::app_key_policy::key_name`] (shared with the app-level
 /// `nativeGlobalKey`).
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustKeyListener_nativeKey(
+pub extern "system" fn Java_io_idealyst_runtime_RustKeyListener_nativeKey(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
@@ -469,10 +422,9 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustKeyListener_nativeKey
     composing: jboolean,
     soft: jboolean,
 ) -> jboolean {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<KeyDownCallback>(ptr) else {
         return 0;
-    }
-    let cb = &*(ptr as *const KeyDownCallback);
+    };
     let key = crate::app_key_policy::key_name(key_code, unicode_char, meta_state);
     let m = crate::app_key_policy::Modifiers::from_meta_state(meta_state);
     let event = runtime_shared::primitives::key::KeyEvent {
@@ -914,16 +866,15 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustKeyboardInsets_native
 
 /// `RustToggleListener.onCheckedChanged` dispatch.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustToggleListener_nativeChanged(
+pub extern "system" fn Java_io_idealyst_runtime_RustToggleListener_nativeChanged(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
     checked: jint,
 ) {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<ToggleChangeCallback>(ptr) else {
         return;
-    }
-    let cb = &*(ptr as *const ToggleChangeCallback);
+    };
     let v = checked != 0;
     run_void_callback("toggle-change", std::panic::AssertUnwindSafe(|| (cb.0)(v)));
 }
@@ -932,16 +883,15 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustToggleListener_native
 /// SeekBar's integer progress back to the user's [min, max] f32 range
 /// using the stashed callback metadata.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustSliderListener_nativeChanged(
+pub extern "system" fn Java_io_idealyst_runtime_RustSliderListener_nativeChanged(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
     progress: jint,
 ) {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<SliderChangeCallback>(ptr) else {
         return;
-    }
-    let cb = &*(ptr as *const SliderChangeCallback);
+    };
     // Map int progress in [0, resolution] back to f32 [min, max].
     let value = cb.range.get().value(progress);
     let on_change = cb.on_change.clone();
@@ -1015,23 +965,15 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustStickyScrollListener_
 /// `on_dismiss` closure (if still set). `release_portal` clears the
 /// `inner` slot before tearing down the dialog, so framework-driven
 /// dismissal doesn't re-fire and feedback-loop the open-state signal.
-///
-/// # Safety
-///
-/// `ptr` must point to a live `Box<OverlayDismissCallback>` produced
-/// by `create_portal`. Stays valid until `release_portal` (which
-/// blanks the inner closure but does NOT free the box — see the doc
-/// on `OverlayDismissCallback` for why we leak rather than drop).
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustOverlayDismissListener_nativeDismiss(
+pub extern "system" fn Java_io_idealyst_runtime_RustOverlayDismissListener_nativeDismiss(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
 ) {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<OverlayDismissCallback>(ptr) else {
         return;
-    }
-    let cb = &*(ptr as *const OverlayDismissCallback);
+    };
     // Clone out of the RefCell so we release the borrow before
     // invoking the user closure — it flips a Signal which may
     // re-enter framework code that also reads backend state.
@@ -1041,41 +983,30 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustOverlayDismissListene
     }
 }
 
-/// Free a leaked `OverlayDismissCallback`. Currently unwired in the
-/// demo (Activity outlives all overlays); exposed so a long-lived
-/// app can call this from the Kotlin listener's `finalize()` to
-/// release the box.
+/// Free an overlay's dismiss holder ahead of the overlay. Kotlin does
+/// not call it: `release_portal` frees the holder.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustOverlayDismissListener_nativeDrop(
+pub extern "system" fn Java_io_idealyst_runtime_RustOverlayDismissListener_nativeDrop(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
 ) {
-    if ptr != 0 {
-        drop(Box::from_raw(ptr as *mut OverlayDismissCallback));
-    }
+    crate::callback_registry::release(ptr);
 }
 
 /// `RustModalOverlay.dispatchKeyEvent` dismiss — a modal overlay's
 /// Escape (a key nothing inside it consumed) closes it: invoke the
 /// user's `on_dismiss` if `inner` is still set, no-op once
 /// `release_portal` blanks it.
-///
-/// # Safety
-///
-/// `ptr` must point to a live `Box<OverlayDismissCallback>` produced by
-/// `create_portal`. Stays valid until `release_portal` (which blanks
-/// the inner closure but does NOT free the box).
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustModalOverlay_nativeDismiss(
+pub extern "system" fn Java_io_idealyst_runtime_RustModalOverlay_nativeDismiss(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
 ) {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<OverlayDismissCallback>(ptr) else {
         return;
-    }
-    let cb = &*(ptr as *const OverlayDismissCallback);
+    };
     // Clone out of the RefCell so we release the borrow before invoking
     // the user closure — it flips a Signal which may re-enter framework
     // code that also reads backend state.
@@ -1088,20 +1019,15 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustModalOverlay_nativeDi
 /// `RustModalOverlay.dispatchKeyEvent`'s system Back (`KEYCODE_BACK`): the
 /// portal's `on_back` if it has one, else its `on_dismiss`. No-op once
 /// `release_portal` blanks both.
-///
-/// # Safety
-///
-/// As [`Java_io_idealyst_runtime_RustModalOverlay_nativeDismiss`].
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustModalOverlay_nativeBack(
+pub extern "system" fn Java_io_idealyst_runtime_RustModalOverlay_nativeBack(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
 ) {
-    if ptr == 0 {
+    let Some(cb) = crate::callback_registry::get::<OverlayDismissCallback>(ptr) else {
         return;
-    }
-    let cb = &*(ptr as *const OverlayDismissCallback);
+    };
     // Cloned out before the call, as in `nativeDismiss`.
     let back = cb.back.borrow().clone().or_else(|| cb.inner.borrow().clone());
     if let Some(back) = back {
@@ -1115,20 +1041,18 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustModalOverlay_nativeBa
 //
 // The Kotlin adapter calls into Rust for every lifecycle event (item
 // count, key, item-changed, mount, release, measured size, drop). All the exports
-// share a leaked `VirtualizerCallbacks` pointer; `nativeDrop` is the
-// only one that frees the box.
+// share the list's `VirtualizerCallbacks` handle (`callback_registry`), which
+// `virtualizer::release` frees.
 
 pub(crate) type AndroidVirtCallbacks = runtime_shared::VirtualizerCallbacks<jni::objects::GlobalRef>;
 
-/// Catch panics + downcast the pointer in one place.
-unsafe fn with_callbacks<R>(
+/// Catch panics + look the handle up in one place. `None` for a list that
+/// was released.
+fn with_callbacks<R>(
     ptr: jlong,
     f: impl FnOnce(&AndroidVirtCallbacks) -> R,
 ) -> Option<R> {
-    if ptr == 0 {
-        return None;
-    }
-    let cbs = &*(ptr as *const AndroidVirtCallbacks);
+    let cbs = crate::callback_registry::get::<AndroidVirtCallbacks>(ptr)?;
     // Crash-loud on panic. Returning `None` instead would let the
     // adapter silently report 0 items / a missing row / a stale
     // measurement \u{2014} all visually indistinguishable from a real
@@ -1136,7 +1060,7 @@ unsafe fn with_callbacks<R>(
     // want to fail fast on.
     Some(run_returning_callback(
         "virtualizer",
-        std::panic::AssertUnwindSafe(|| f(cbs)),
+        std::panic::AssertUnwindSafe(|| f(&cbs)),
     ))
 }
 
@@ -1526,8 +1450,8 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEndReachListener_nati
 /// Forward a `RecyclerView` scroll to the author's `on_scroll`.
 ///
 /// Note the class name: this export belongs to `RustScrollListener`,
-/// not `RustListAdapter`, even though both share the same leaked
-/// `VirtualizerCallbacks` pointer. JNI resolves natives by the
+/// not `RustListAdapter`, even though both share the same
+/// `VirtualizerCallbacks` handle. JNI resolves natives by the
 /// declaring class, so the symbol must match the Kotlin class that
 /// declares `external fun nativeOnScroll`.
 ///
@@ -1552,19 +1476,11 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustScrollListener_native
     });
 }
 
-/// Free the leaked `VirtualizerCallbacks` box. Called from Kotlin
-/// when the adapter is detached or the activity tears down. Unused in
-/// the current demo (the activity outlives the list); wired so
-/// long-lived apps don't accumulate leaked callback boxes.
+/// Free a list's callbacks ahead of the list. Kotlin does not call it:
+/// `virtualizer::release` frees them.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustListAdapter_nativeDrop(
-    _env: JNIEnv,
-    _this: JObject,
-    ptr: jlong,
-) {
-    if ptr != 0 {
-        drop(Box::from_raw(ptr as *mut AndroidVirtCallbacks));
-    }
+pub extern "system" fn Java_io_idealyst_runtime_RustListAdapter_nativeDrop(_env: JNIEnv, _this: JObject, ptr: jlong) {
+    crate::callback_registry::release(ptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -1663,22 +1579,16 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustAttachFocus_nativeAtt
 /// `RustFocusListener.onFocusChange` → a text field's `on_focus` /
 /// `on_blur` (`text_focus_policy::TextFocusSlots::focus_changed`). Returns
 /// `true` when `on_blur` answered `Keep`; the listener then takes focus back.
-///
-/// # Safety
-///
-/// `ptr` is the `Box<TextFocusSlots>` `imp::text_focus::install` leaked;
-/// never freed.
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustFocusListener_nativeFocusChanged(
+pub extern "system" fn Java_io_idealyst_runtime_RustFocusListener_nativeFocusChanged(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
     has_focus: jboolean,
 ) -> jboolean {
-    if ptr == 0 {
+    let Some(slots) = crate::callback_registry::get::<crate::text_focus_policy::TextFocusSlots>(ptr) else {
         return 0;
-    }
-    let slots = &*(ptr as *const crate::text_focus_policy::TextFocusSlots);
+    };
     let keep = run_returning_callback(
         "text-focus",
         std::panic::AssertUnwindSafe(|| slots.focus_changed(has_focus != 0)),
@@ -1688,21 +1598,16 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustFocusListener_nativeF
 
 /// `RustFocusWithinListener.nativeFocusWithin` — a `view` / `pressable`
 /// `on_focus` report (`imp/focus_within.rs`).
-///
-/// # Safety
-///
-/// `ptr` must come from `focus_within::install`'s leak (never freed).
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustFocusWithinListener_nativeFocusWithin(
+pub extern "system" fn Java_io_idealyst_runtime_RustFocusWithinListener_nativeFocusWithin(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
     focused: jboolean,
 ) {
-    if ptr == 0 {
+    let Some(slot) = crate::callback_registry::get::<crate::imp::focus_within::FocusWithinSlot>(ptr) else {
         return;
-    }
-    let slot = &*(ptr as *const crate::imp::focus_within::FocusWithinSlot);
+    };
     let handler = slot.handler.clone();
     run_void_callback("focus-within", std::panic::AssertUnwindSafe(|| handler(focused != 0)));
 }
@@ -1716,13 +1621,9 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustFocusWithinListener_n
 
 /// `RustView.nativeFocusKey`: a key down or up while the view holds focus.
 /// Returns whether to swallow it.
-///
-/// # Safety
-/// `ptr` must be a `*const FocusSlot` leaked by `focus_view::slot_of`
-/// (never freed).
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusKey(
+pub extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusKey(
     mut env: JNIEnv,
     _this: JObject,
     ptr: jlong,
@@ -1734,15 +1635,14 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusKey(
     unicode_char: jint,
     soft: jboolean,
 ) -> jboolean {
-    if ptr == 0 {
+    let Some(slot) = crate::callback_registry::get::<crate::imp::focus_view::FocusSlot>(ptr) else {
         return 0;
-    }
-    let slot = &*(ptr as *const crate::imp::focus_view::FocusSlot);
+    };
     let event = crate::app_key_policy::app_key_event(up != 0, repeat != 0, key_code, scan_code, meta_state, unicode_char);
     let swallowed = run_returning_callback(
         "focus-view-key",
         std::panic::AssertUnwindSafe(|| {
-            crate::imp::focus_view::key(&mut env, slot, event, key_code, unicode_char, soft != 0)
+            crate::imp::focus_view::key(&mut env, &slot, event, key_code, unicode_char, soft != 0)
         }),
     );
     swallowed as jboolean
@@ -1750,21 +1650,17 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusKey(
 
 /// `RustView.nativeFocusText`: text from the input method (`source` is
 /// `RustView.SOURCE_*`), or characters with no key behind them.
-///
-/// # Safety
-/// As [`Java_io_idealyst_runtime_RustView_nativeFocusKey`].
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusText<'l>(
+pub extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusText<'l>(
     mut env: JNIEnv<'l>,
     _this: JObject<'l>,
     ptr: jlong,
     text: jni::objects::JString<'l>,
     source: jint,
 ) {
-    if ptr == 0 {
+    let Some(slot) = crate::callback_registry::get::<crate::imp::focus_view::FocusSlot>(ptr) else {
         return;
-    }
-    let slot = &*(ptr as *const crate::imp::focus_view::FocusSlot);
+    };
     let s: String = match env.get_string(&text) {
         Ok(js) => js.into(),
         Err(_) => {
@@ -1775,44 +1671,36 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusText<
     let source = crate::focus_view_policy::text_source(source);
     run_void_callback(
         "focus-view-text",
-        std::panic::AssertUnwindSafe(|| crate::imp::focus_view::text(slot, s, source)),
+        std::panic::AssertUnwindSafe(|| crate::imp::focus_view::text(&slot, s, source)),
     );
 }
 
 /// `RustView.nativeFocusPaste`: the input method's Paste.
-///
-/// # Safety
-/// As [`Java_io_idealyst_runtime_RustView_nativeFocusKey`].
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusPaste(
+pub extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusPaste(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
 ) {
-    if ptr == 0 {
+    let Some(slot) = crate::callback_registry::get::<crate::imp::focus_view::FocusSlot>(ptr) else {
         return;
-    }
-    let slot = &*(ptr as *const crate::imp::focus_view::FocusSlot);
-    run_void_callback("focus-view-paste", std::panic::AssertUnwindSafe(|| crate::imp::focus_view::paste(slot)));
+    };
+    run_void_callback("focus-view-paste", std::panic::AssertUnwindSafe(|| crate::imp::focus_view::paste(&slot)));
 }
 
 /// `RustView.nativeFocusChanged`: the view's own focus.
-///
-/// # Safety
-/// As [`Java_io_idealyst_runtime_RustView_nativeFocusKey`].
 #[no_mangle]
-pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusChanged(
+pub extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusChanged(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
     focused: jboolean,
 ) {
-    if ptr == 0 {
+    let Some(slot) = crate::callback_registry::get::<crate::imp::focus_view::FocusSlot>(ptr) else {
         return;
-    }
-    let slot = &*(ptr as *const crate::imp::focus_view::FocusSlot);
+    };
     run_void_callback(
         "focus-view-focus",
-        std::panic::AssertUnwindSafe(|| crate::imp::focus_view::focus_changed(slot, focused != 0)),
+        std::panic::AssertUnwindSafe(|| crate::imp::focus_view::focus_changed(&slot, focused != 0)),
     );
 }

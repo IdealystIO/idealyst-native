@@ -2,7 +2,8 @@
 //! draws the leading and trailing icons) with an `OnClickListener` that
 //! trampolines back to Rust via JNI.
 
-use crate::imp::callbacks::{leak, ClickCallback};
+use crate::callback_registry::Pending;
+use crate::imp::callbacks::ClickCallback;
 use backend_android_core::helpers::{apply_default_layout_params, set_text};
 use crate::imp::view_rect::view_viewport_rect;
 use crate::imp::{with_env, AndroidBackend};
@@ -42,10 +43,10 @@ pub(crate) fn create(b: &AndroidBackend, label: &str, on_click: Rc<dyn Fn()>) ->
             ],
         );
 
-        // Box the callback, then leak it to get a stable pointer the
-        // JVM can hold. The Kotlin listener stores this as a `Long`
-        // and passes it back via `nativeInvoke`.
-        let ptr: jlong = leak(ClickCallback(on_click));
+        let mut pending = Pending::new();
+        // The Kotlin listener stores the holder's handle as a `Long` and
+        // passes it back via `nativeInvoke`; the button owns the holder.
+        let ptr: jlong = pending.register(ClickCallback(on_click));
 
         let listener_class = env
             .find_class("io/idealyst/runtime/RustClickListener")
@@ -78,7 +79,9 @@ pub(crate) fn create(b: &AndroidBackend, label: &str, on_click: Rc<dyn Fn()>) ->
         let _ = env.call_method(&local, "setElevation", "(F)V", &[JValue::Float(0.0)]);
 
         apply_default_layout_params(env, &local);
-        env.new_global_ref(local).unwrap()
+        let node = env.new_global_ref(local).unwrap();
+        pending.own(AndroidBackend::node_key_of(&node));
+        node
     })
 }
 

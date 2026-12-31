@@ -189,9 +189,8 @@ class RustListAdapter(private val nativePtr: Long) :
     private external fun nativeReleaseItem(ptr: Long, scopeId: Long)
     private external fun nativeSetMeasuredSize(ptr: Long, scopeId: Long, size: Float)
 
-    /** Cleanup hook so the framework can drop the leaked callbacks box.
-     *  Called from the adapter's `onDetachedFromRecyclerView` or from
-     *  application teardown. */
+    /** Frees the list's callbacks ahead of the list. Unused: the list's
+     *  release frees them, and a call after that finds nothing. */
     external fun nativeDrop(ptr: Long)
 
     /** Result of `nativeMountItem`. Bundles the freshly-built native

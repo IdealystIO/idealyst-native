@@ -8,9 +8,8 @@ import android.view.View
  * the corresponding state transitions into Rust via the
  * `nativeStateEvent` JNI trampoline.
  *
- * The Rust side hands us a raw pointer to a leaked
- * `Box<StateCallback>`. On each event we re-dispatch with that
- * pointer, an integer `bit` matching one of the `StateBits`
+ * The Rust side hands us the handle of a `StateCallback` the view
+ * owns. On each event we re-dispatch with that handle, an integer `bit` matching one of the `StateBits`
  * constants (`PRESSED = 2`, `FOCUSED = 4`), and an `on` boolean
  * encoded as 0/1.
  *

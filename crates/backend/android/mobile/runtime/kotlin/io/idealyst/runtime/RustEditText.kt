@@ -31,8 +31,8 @@ import android.widget.EditText
  * It also reports selection moves: `EditText` has no selection listener,
  * only the `onSelectionChanged` override, which runs for every change —
  * typing, the arrow keys, a tap, a drag of the handles, `setSelection`.
- * `selectionPtr` is a leaked Rust `SelectionCallback` (0 until a
- * `text_area` asks for `on_selection_change`).
+ * `selectionPtr` is the handle of a Rust `SelectionCallback` the field
+ * owns (0 until a `text_area` asks for `on_selection_change`).
  *
  * The `rich-text` SDK's editor sets `richPtr` (its engine, 0 otherwise):
  * a tap on a [RustChipSpan] reports the chip, and copy or cut of a
@@ -42,8 +42,8 @@ import android.widget.EditText
  * And it takes the soft keyboard with it when it leaves the window while the
  * keyboard serves it (see [onDetachedFromWindow]).
  *
- * A field with `on_paste` sets [pastePtr] (a leaked Rust `PasteCallback`,
- * 0 otherwise): a paste first hands the clip's images and files to it
+ * A field with `on_paste` sets [pastePtr] (the handle of a Rust
+ * `PasteCallback` the field owns, 0 otherwise): a paste first hands the clip's images and files to it
  * ([pasteFiles]).
  *
  * A `text_area` with a return key other than `Default` sets [enterAction]:

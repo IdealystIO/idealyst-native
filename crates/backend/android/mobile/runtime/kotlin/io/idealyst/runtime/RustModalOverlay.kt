@@ -44,8 +44,9 @@ import android.widget.FrameLayout
  * dialog cancels, and not for a canceled key (an aborted back gesture) nor
  * for a key whose down a field below claimed ([downClaimedBelow]).
  *
- * [dismissPtr] is the `Box<OverlayDismissCallback>` from `create_portal`:
- * never freed while the view lives (`release_portal` blanks its closure).
+ * [dismissPtr] is the handle of the overlay's `OverlayDismissCallback`
+ * from `create_portal`; `release_portal` frees it, and a key after that
+ * finds nothing.
  */
 class RustModalOverlay(context: Context, private val dismissPtr: Long) : FrameLayout(context) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean =

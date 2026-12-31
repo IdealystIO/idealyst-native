@@ -8726,6 +8726,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Android frees a view's callbacks with the view** (`backend-android-mobile`
+  patch; #4264). Each Kotlin listener (click, text change, toggle, slider,
+  touch, link, focus, key, paste, style states, a list's adapter, an
+  overlay's dismiss) held a raw pointer to a Rust closure that was never
+  freed, along with everything the closure captured. A touch handler also
+  pinned its view's global reference. A long list kept making them as rows
+  rebound, so memory and the JNI global reference table grew until the app
+  died. A listener now holds a handle into a registry owned by its view.
+  Releasing the view, unstyling it, closing an overlay or tearing down a
+  list frees them, and an event that arrives later finds nothing. A new
+  touch, link, style-state, paste or selection handler frees the one it
+  replaces.
 - **Retry on a lazy component that failed to load** (`runtime-vocabulary`).
   `LazyError::retry()` called from a button panicked with
   `idealyst[created-outside-build]` when the loading UI held a signal or a

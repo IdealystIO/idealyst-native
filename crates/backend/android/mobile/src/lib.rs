@@ -100,6 +100,14 @@ mod selectable_link_source_tests;
 #[cfg(test)]
 mod jni_frame_source_tests;
 
+#[cfg(test)]
+mod callback_source_tests;
+
+/// The holders behind each view's Kotlin listeners, owned by the view and
+/// freed with it. Un-gated so its tests run on the host.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod callback_registry;
+
 /// One queued poll per async task, however often it is woken. Un-gated so
 /// its tests run on the host; `imp/async_executor.rs` holds the queue.
 #[cfg_attr(not(all(target_os = "android", feature = "async-driver")), allow(dead_code))]

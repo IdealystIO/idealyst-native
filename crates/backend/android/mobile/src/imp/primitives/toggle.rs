@@ -1,7 +1,8 @@
 //! `TogglePrim` — `android.widget.Switch` with a Kotlin-side
 //! `RustToggleListener` bridge.
 
-use crate::imp::callbacks::{leak, ToggleChangeCallback};
+use crate::callback_registry::Pending;
+use crate::imp::callbacks::ToggleChangeCallback;
 use backend_android_core::helpers::apply_default_layout_params;
 use crate::imp::{with_env, AndroidBackend};
 use jni::objects::{GlobalRef, JValue};
@@ -30,7 +31,8 @@ pub(crate) fn create(
             &[JValue::Bool(if initial_value { 1 } else { 0 })],
         );
         // Wire the listener.
-        let ptr: jlong = leak(ToggleChangeCallback(on_change));
+        let mut pending = Pending::new();
+        let ptr: jlong = pending.register(ToggleChangeCallback(on_change));
         let listener_class = env
             .find_class("io/idealyst/runtime/RustToggleListener")
             .unwrap();
@@ -53,7 +55,9 @@ pub(crate) fn create(
             &[JValue::Object(&listener)],
         );
         apply_default_layout_params(env, &local);
-        env.new_global_ref(local).unwrap()
+        let node = env.new_global_ref(local).unwrap();
+        pending.own(AndroidBackend::node_key_of(&node));
+        node
     });
     // Install a Taffy `measure_fn` so the flex parent reads the
     // Switch's real Material dimensions (~52dp × 32dp) instead of

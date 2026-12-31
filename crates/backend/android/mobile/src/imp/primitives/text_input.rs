@@ -6,7 +6,8 @@
 //! keydown). Keeping both primitives in one module mirrors that
 //! shared substrate.
 
-use crate::imp::callbacks::{leak, KeyDownCallback, SelectionCallback, TextChangeCallback};
+use crate::callback_registry::Pending;
+use crate::imp::callbacks::{KeyDownCallback, SelectionCallback, TextChangeCallback};
 use backend_android_core::helpers::{apply_default_layout_params, set_text};
 use crate::imp::{with_env, AndroidBackend};
 use runtime_shared::primitives::portal::ViewportRect;
@@ -52,9 +53,9 @@ fn create_inner(
     wrap: bool,
 ) -> GlobalRef {
     // EditText with a TextWatcher dispatched through Kotlin
-    // `RustTextWatcher`. Same lifecycle/leak pattern as
-    // RustClickListener: box + leak the on_change closure. The native
-    // widget calls back into `Java_io_idealyst_runtime_RustTextWatcher_nativeChanged`
+    // `RustTextWatcher`, holding the handle of an `on_change` holder the
+    // field owns (`callback_registry`), as `RustClickListener` does. The
+    // native widget calls back into `Java_io_idealyst_runtime_RustTextWatcher_nativeChanged`
     // on every keystroke.
     with_env(|env| {
         // `RustEditText`: an `EditText` that passes an unmodified Escape on
@@ -130,7 +131,8 @@ fn create_inner(
             );
         }
         // Wire the watcher.
-        let ptr: jlong = leak(TextChangeCallback(on_change));
+        let mut pending = Pending::new();
+        let ptr: jlong = pending.register(TextChangeCallback(on_change));
         let watcher_class = env
             .find_class("io/idealyst/runtime/RustTextWatcher")
             .unwrap();
@@ -152,13 +154,13 @@ fn create_inner(
             "(Ljava/lang/Object;)V",
             &[JValue::Object(&watcher)],
         );
-        // Wire the key listener. Same leak-pointer pattern as the
-        // text watcher: box + leak the handler, instantiate
-        // `RustKeyListener(ptr)`, and call `setOnKeyListener`. The
+        // Wire the key listener, as the text watcher: register the
+        // handler, instantiate `RustKeyListener(handle)`, and call
+        // `setOnKeyListener`. The
         // Kotlin listener dispatches into Rust via `nativeKey` (see
         // `jni_exports::Java_io_idealyst_runtime_RustKeyListener_nativeKey`).
         if let Some(handler) = on_key_down {
-            let key_ptr: jlong = leak(KeyDownCallback(handler));
+            let key_ptr: jlong = pending.register(KeyDownCallback(handler));
             let listener_class = env
                 .find_class("io/idealyst/runtime/RustKeyListener")
                 .unwrap();
@@ -188,7 +190,9 @@ fn create_inner(
         // mode, which sets the text again and puts the caret back at 0.
         caret_to_end(env, &local, initial_value);
         apply_default_layout_params(env, &local);
-        env.new_global_ref(local).unwrap()
+        let node = env.new_global_ref(local).unwrap();
+        pending.own(AndroidBackend::node_key_of(&node));
+        node
     })
 }
 
@@ -659,20 +663,28 @@ impl TextAreaOps for AndroidTextAreaOps {
 pub(crate) static ANDROID_TEXT_AREA_OPS: AndroidTextAreaOps = AndroidTextAreaOps;
 
 /// Hand `on_paste` to the field's `RustEditText.pastePtr` — see
-/// `TextInputOps::set_text_input_paste_handler`. Leaked like the
-/// selection listener.
+/// `TextInputOps::set_text_input_paste_handler`. The field owns the
+/// holder; a new handler frees the last.
 pub(crate) fn set_paste_handler(node: &GlobalRef, handler: runtime_shared::PasteHandler) {
-    let ptr: jlong = leak(crate::imp::callbacks::PasteCallback(handler));
+    let ptr: jlong = crate::callback_registry::register_named(
+        AndroidBackend::node_key_of(node),
+        "paste",
+        crate::imp::callbacks::PasteCallback(handler),
+    );
     with_env(|env| {
         let _ = env.set_field(node.as_obj(), "pastePtr", "J", JValue::Long(ptr));
     });
 }
 
 /// Hand `listener` to the field's `RustEditText.selectionPtr` — see
-/// `TextInputOps::set_text_area_selection_listener`. The box is leaked
-/// like every other callback this backend gives a Java listener.
+/// `TextInputOps::set_text_area_selection_listener`. The field owns the
+/// holder; a new listener frees the last.
 pub(crate) fn set_selection_listener(node: &GlobalRef, listener: Rc<dyn Fn(usize, usize)>) {
-    let ptr: jlong = leak(SelectionCallback(listener));
+    let ptr: jlong = crate::callback_registry::register_named(
+        AndroidBackend::node_key_of(node),
+        "selection",
+        SelectionCallback(listener),
+    );
     with_env(|env| {
         let _ = env.set_field(node.as_obj(), "selectionPtr", "J", JValue::Long(ptr));
     });

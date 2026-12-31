@@ -45,9 +45,9 @@ import android.widget.FrameLayout
  * only, so a drifted parameter list would pass garbage instead of failing.
  */
 class RustView(context: Context) : FrameLayout(context) {
-    /** The native focus slot (`imp/focus_view.rs`), 0 until the framework
-     *  installs one. Leaked on the Rust side and never freed, so a late
-     *  event on a detached view stays safe. */
+    /** The handle of the native focus slot (`imp/focus_view.rs`), 0 until
+     *  the framework installs one. The view's release frees the slot, so a
+     *  late event on a detached view finds nothing. */
     private var focusPtr = 0L
 
     /** `view(focusable = …)` is on. */
