@@ -88,6 +88,8 @@ pub(in super::super) struct DefaultSpec {
     route: &'static str,
     /// Its full path.
     path: String,
+    /// The state its route's pattern carries.
+    query: QueryParams,
     /// The path of its list: the screen a link to it would put beneath it.
     list: String,
     push_when_narrowed: bool,
@@ -103,7 +105,7 @@ impl DefaultSpec {
         base: &str,
         initial: &str,
     ) -> Self {
-        let (url, _) = split_query(&default.url);
+        let (url, query) = split_query(&default.url);
         let path = join_path(base, url);
         let presented = presentations.keys().copied().collect();
         let list = parents_of(screens, &presented, base, &path).pop().map_or_else(|| initial.to_string(), |(_, _, p)| p);
@@ -111,6 +113,7 @@ impl DefaultSpec {
             route: default.route,
             list: url_key(&list),
             path,
+            query,
             push_when_narrowed: default.push_when_narrowed,
             back_leaves: default.back_leaves,
             fold_own_link: default.fold_own_link,
@@ -665,7 +668,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
             let p = self.presenting();
             let on_stack = self.stack.borrow().iter().find(|e| e.default).map(|e| (seat_id(e), e.query.clone()));
             let waiting = || p.parked.borrow().as_ref().map(|w| (seat_id(&w.entry), w.entry.query.clone()));
-            let (id, query) = on_stack.or_else(waiting).unwrap_or_default();
+            let (id, query) = on_stack.or_else(waiting).unwrap_or_else(|| (None, d.query.clone()));
             entries.push(Projected { id, route: d.route, path: d.path.clone(), query, took_list: false });
         }
         entries
@@ -734,8 +737,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
         let Some(at) = entries.iter().position(|e| e.id == Some(id)) else { return };
         let plan = self.plan_of(&self.with_default(entries.clone()));
         let mut from = plan.surfaces.iter().find(|(_, r)| r.contains(&at)).map_or(at, |(_, r)| r.start);
+        // One above `id` doesn't stop it: what `id` is part of goes with it.
         if self.default_presenter().is_some() {
-            if let Some(kept) = entries[from..].iter().rposition(|e| e.took_list) {
+            if let Some(kept) = entries[from..=at].iter().rposition(|e| e.took_list) {
                 from += kept + 1;
             }
         }
@@ -755,17 +759,35 @@ impl<H: NavCaps + 'static> StackShared<H> {
         }
     }
 
-    /// Whether Escape and Back on entry `e` go to what is outside the stack.
+    /// Take entry `id` and what is above it off, for a Back that passed the
+    /// front screen on to it.
+    fn leave_from(&self, id: u64) {
+        let entries = self.projected(&[]);
+        let Some(at) = entries.iter().position(|e| e.id == Some(id)) else { return };
+        if at > 0 && !self.front_locks(&entries) {
+            self.dispatch_all(pops(entries.len() - at));
+        }
+    }
+
+    /// Whether Escape and Back on entry `e` go to what is outside the stack,
+    /// or to the list where that isn't the stack's root.
     fn passes_back(&self, e: &StackEntry<H::Node>) -> bool {
         e.default || (e.took_list && self.default_presenter().is_some())
     }
 
-    /// How many entries Back walks through here: not the default, and not a
-    /// detail on top that passes Back on.
-    pub(super) fn back_depth(&self) -> usize {
-        let passes = self.presenting.is_some()
+    /// How many entries one Back takes off. 0: it isn't this stack's. A
+    /// detail that took its list's place in the history goes with the list,
+    /// so Back lands under both, as the browser's does.
+    pub(super) fn back_steps(&self) -> usize {
+        let with_list = self.presenting.is_some()
             && self.stack.borrow().last().is_some_and(|top| !top.default && self.passes_back(top));
-        if passes { 1 } else { self.entry_count() }
+        let steps = if with_list { 2 } else { 1 };
+        if self.entry_count() > steps { steps } else { 0 }
+    }
+
+    /// Take `steps` entries off, as one transition.
+    pub(super) fn go_back(&self, steps: usize) {
+        self.dispatch_all(pops(steps));
     }
 
     /// What system Back does while a surface is open over a native
@@ -784,18 +806,26 @@ impl<H: NavCaps + 'static> StackShared<H> {
         if self.presenting.is_none() || self.current_plan().surfaces.is_empty() {
             return None;
         }
-        let mut front = self.stack.borrow().last().and_then(seat_id)?;
+        let front = self.stack.borrow().last().and_then(seat_id)?;
         let passes = self.stack.borrow().last().is_some_and(|top| self.passes_back(top));
+        let shared = self.wiring().shared.clone();
         if passes && !self.front_locked() {
-            // As if it weren't there: the default leaves the list to decide,
-            // a detail that took the list's place leaves nobody.
-            let under = self.committed();
-            if !self.stack.borrow().last().is_some_and(|top| top.default) || self.plan_of(&under).surfaces.is_empty() {
+            // As if it weren't there, which leaves its list to go: with the
+            // container's own pop, or here if a surface shows the list.
+            let mut under = self.committed();
+            if !self.stack.borrow().last().is_some_and(|top| top.default) {
+                under.pop();
+            }
+            if self.plan_of(&under).surfaces.is_empty() {
                 return None;
             }
-            front = under.last().and_then(|e| e.id)?;
+            let list = under.last().and_then(|e| e.id)?;
+            return Some(Rc::new(move || {
+                if let Some(shared) = shared.upgrade() {
+                    shared.leave_from(list);
+                }
+            }));
         }
-        let shared = self.wiring().shared.clone();
         Some(Rc::new(move || {
             if let Some(shared) = shared.upgrade() {
                 shared.back_from(front);
@@ -864,8 +894,8 @@ impl<H: NavCaps + 'static> StackShared<H> {
     }
 
     /// What URL sync hears for `cmd`, about to be queued, when that isn't
-    /// `cmd` itself, and whether the entry it pushes takes the list's place
-    /// in the history (`back_leaves`).
+    /// `cmd` itself, and whether the entry it moves has, or takes, the list's
+    /// place in the history (`back_leaves`).
     pub(super) fn history_step(&self, cmd: &NavCommand) -> (Option<NavCommand>, bool) {
         let d = self.presenting.as_ref().and_then(|p| p.default.as_ref()).filter(|d| d.back_leaves);
         let Some(d) = d else { return (None, false) };
@@ -886,7 +916,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
             }
             // The history has no entry for the list to go back to.
             NavCommand::Pop => match entries.as_slice() {
-                [.., below, top] if top.took_list => (Some(replace(below.route, &below.path, &below.query)), false),
+                [.., below, top] if top.took_list => (Some(replace(below.route, &below.path, &below.query)), true),
                 _ => (None, false),
             },
             _ => (None, false),
@@ -1397,7 +1427,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
             if over_list {
                 let entry = self.stack.borrow_mut().pop().expect("two entries");
                 let list = self.stack.borrow().last().and_then(seat_id).expect("two entries");
-                folded = Some(entry.history_below);
+                // One that has the list's place has no entry of the list's
+                // below it.
+                folded = Some(entry.history_below && !entry.took_list);
                 self.park(entry, list, change);
             }
         }
@@ -1419,7 +1451,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
                 None
             }
         };
-        let mut entry = waiting.unwrap_or_else(|| self.cold_entry(d.route, d.path.clone(), QueryParams::default(), None));
+        let mut entry = waiting.unwrap_or_else(|| self.cold_entry(d.route, d.path.clone(), d.query.clone(), None));
         entry.default = true;
         entry.from_default = true;
         self.stack.borrow_mut().push(entry);

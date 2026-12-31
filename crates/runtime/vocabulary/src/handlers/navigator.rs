@@ -2683,8 +2683,8 @@ impl<H: NavCaps + 'static> StackBackFallback<H> {
     fn sync(&self, back_enabled: bool) {
         use runtime_shared::system_back::{add_navigator_handler, BackOutcome};
         self.locked.set(!back_enabled);
-        let depth = self.shared.upgrade().map(|s| s.back_depth()).unwrap_or(0);
-        let needed = !back_enabled || depth > 1;
+        let steps = self.shared.upgrade().map(|s| s.back_steps()).unwrap_or(0);
+        let needed = !back_enabled || steps > 0;
         if !needed {
             drop(self.guard.borrow_mut().take());
             return;
@@ -2706,11 +2706,12 @@ impl<H: NavCaps + 'static> StackBackFallback<H> {
             if locked.get() {
                 return BackOutcome::Consume;
             }
-            if shared.back_depth() > 1 {
-                dispatch(NavCommand::Pop);
-                return BackOutcome::Consume;
+            match shared.back_steps() {
+                0 => return BackOutcome::Default,
+                1 => dispatch(NavCommand::Pop),
+                steps => shared.go_back(steps),
             }
-            BackOutcome::Default
+            BackOutcome::Consume
         });
         *self.guard.borrow_mut() = Some(handler);
     }
@@ -3289,6 +3290,11 @@ impl<H: NavCaps + 'static> StackShared<H> {
             .last()
             .map(|top| (top.route, top.path.clone(), top.query.clone()));
         if let Some((route, path, query)) = revealed {
+            // No default detail shows on this path, so the revealed screen
+            // is the front one too. Not left to the driver: a native back
+            // runs without it.
+            self.front_path.set(path.clone());
+            self.front_query.set(query.clone());
             self.active_route.set(route);
             self.active_path.set(path);
             self.active_query.set(query);
@@ -3524,15 +3530,24 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             let last = cmds.len().saturating_sub(1);
             for (i, cmd) in cmds.into_iter().enumerate() {
                 // What URL sync hears, where `back_leaves` changes it.
-                let (instead, takes_list) = weak.upgrade().map_or((None, false), |s| s.history_step(&cmd));
+                let (instead, in_lists_place) = weak.upgrade().map_or((None, false), |s| s.history_step(&cmd));
+                let is_pop = matches!(cmd, NavCommand::Pop);
                 mirror_command(&cmd, active_route, active_path, active_query);
                 let suppress = sync.before(instead.as_ref().unwrap_or(&cmd));
                 // A stack returns by popping, whatever asked for it; a walk
                 // forward is a push the driver matches against what pops
                 // left ahead.
                 let walk = suppress.then(|| sync.walk());
-                let took_list = takes_list && !suppress;
-                channel.dispatch(cmd, suppress, link.clone(), Arrival { walk, more: i < last, took_list, ..Arrival::default() });
+                // The browser walked back over the one entry a detail and
+                // its list share: both go.
+                let with_list = suppress && is_pop && in_lists_place;
+                let took_list = in_lists_place && !is_pop && !suppress;
+                let more = i < last;
+                let arrival = Arrival { walk, more: more || with_list, took_list, ..Arrival::default() };
+                channel.dispatch(cmd, suppress, link.clone(), arrival);
+                if with_list {
+                    channel.dispatch(NavCommand::Pop, suppress, link.clone(), Arrival { walk, more, ..Arrival::default() });
+                }
             }
         })
     };

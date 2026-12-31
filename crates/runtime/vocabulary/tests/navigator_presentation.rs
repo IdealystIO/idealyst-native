@@ -14,7 +14,9 @@ use std::rc::Rc;
 use host_mock::{pump, Harness, Node};
 use runtime_scene::{keyed, realize, Element, Realized};
 use runtime_shared::logging::{install_logger, LogLevel, Logger};
-use runtime_shared::primitives::navigator::{set_initial_path, NavCommand, Route, RouteParams, StackHeaderState};
+use runtime_shared::primitives::navigator::{
+    screen_query, set_initial_path, NavCommand, QueryParams, Route, RouteParams, StackHeaderState,
+};
 use runtime_shared::{AppKeyEvent, Breakpoint, KeyOutcome, Platform, ViewportSize};
 use runtime_vocabulary::builders::{
     link, navigator_outlet, overlay, scroll_view, stack_navigator, swap_navigator, text, text_input, view,
@@ -27,7 +29,8 @@ use runtime_vocabulary::handlers::nav_url_sync::{
     clear_url_sync_service, install_url_sync_service, CommittedKind, NavSyncRegistration, UrlSyncService,
 };
 use runtime_vocabulary::prims::{
-    DefaultDetail, NavHandle, Presentation, Presented, Presenter, Screen, ScreenBehavior, StackNav, StackRetention,
+    DefaultDetail, NavHandle, Presentation, Presented, Presenter, Screen, ScreenBehavior, ScreenNav, StackNav,
+    StackRetention,
 };
 use runtime_vocabulary::viewport::viewport_ctx;
 use runtime_world::{inject, on_scope_drop, signal, Signal};
@@ -1672,6 +1675,23 @@ fn a_wide_stack_opens_with_its_list_and_the_default() {
     }
 }
 
+/// API-14: the robot is told the default is on show, and that it isn't an
+/// entry.
+#[cfg(feature = "robot")]
+#[test]
+fn the_robot_sees_the_default_but_not_as_an_entry() {
+    use runtime_vocabulary::robot::{all_navigators, navigate, NavAction, NavId};
+    let fx = with_default(WIDE, StackRetention::Retain, item_one());
+    let snapshot = || all_navigators().into_iter().next().expect("registered");
+    let paths = || snapshot().stack.into_iter().map(|(_, path)| path).collect::<Vec<_>>();
+    assert_eq!(snapshot().visible, ["/", "/items/1"]);
+    assert_eq!((snapshot().depth, paths()), (1, vec!["/".to_string()]));
+    let id = NavId(snapshot().nav_id);
+    assert!(navigate(id, NavAction::Pop).is_err(), "nothing to pop");
+    fx.resize(COMPACT);
+    assert_eq!(snapshot().visible, ["/"]);
+}
+
 /// T-22.
 #[test]
 fn a_compact_stack_with_a_default_performs_the_operations_of_one_without() {
@@ -2052,4 +2072,158 @@ fn back_leaves_gives_a_picked_detail_the_lists_place() {
     assert_eq!(s.inner().depth.peek(), 1, "after narrowing, the bar's arrow gives the list");
     assert_eq!(urls.take(), ["replace /host"], "and writes its address over the detail's");
     clear_url_sync_service();
+}
+
+/// On a phone the native container pops by itself, outside the driver. The
+/// front path stayed on the popped screen, so the list counted as hidden (its
+/// portals and keys off) and marked the closed row as open.
+#[test]
+fn regression_a_native_back_on_a_phone_puts_the_list_in_front() {
+    let native = Native::install();
+    let fx = with_default(COMPACT, StackRetention::Retain, item_one());
+    fx.click("row 2");
+    assert_eq!((fx.depth(), fx.front().as_str()), (2, "/items/2"));
+    let pop = native.pop.borrow().clone().expect("wired");
+    fx.h.world.enter(|| pop());
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str(), fx.front().as_str()), (1, "/", "/"));
+    clear_stack_presenter();
+}
+
+/// `back_leaves` and `fold_own_link` together: the picked detail has the
+/// list's place in the history, so there is nothing below for a pop to go to,
+/// and the address kept the default's path.
+#[test]
+fn regression_a_fold_over_a_detail_that_took_the_lists_place_writes_the_lists_url() {
+    let urls = Urls::install();
+    let default = item_one().back_leaves(true).fold_own_link(true);
+    let fx = with_default(WIDE, StackRetention::Retain, default);
+    fx.show(2);
+    assert_eq!(urls.take(), ["replace /items/2"]);
+    fx.show(1);
+    assert_eq!((fx.depth(), fx.path().as_str(), fx.front().as_str()), (1, "/", "/items/1"));
+    assert_eq!(urls.take(), ["replace /items/1", "replace /"]);
+    // From the default itself the push has an entry below it.
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    assert_eq!(fx.depth(), 1);
+    assert_eq!(urls.take(), ["push /items/1", "pop"]);
+    clear_url_sync_service();
+}
+
+const PANEL: Route<()> = Route::new("panel", "/settings/panel");
+const OTHER: Route<()> = Route::new("other", "/settings/other");
+
+/// One stack whose list, `/settings`, is pushed over `/` or presented there
+/// by `list`. `PANEL` is its default.
+fn settings_over_home(app: &App, list: Option<Presenter>, default: DefaultDetail) -> StackNavigatorBuilder {
+    let region = app.presenter("region").modal(false);
+    let mut stack = app
+        .stack()
+        .screen(PANEL, |_| view().child(text().content("panel")).build())
+        .screen(OTHER, |_| view().child(text().content("other")).build())
+        .present(PANEL, Presentation::adaptive(region.clone()))
+        .present(OTHER, Presentation::adaptive(region))
+        .default_detail(default)
+        .layout(app.layout());
+    if let Some(list) = list {
+        stack = stack.present(SETTINGS, Presentation::adaptive(list));
+    }
+    stack
+}
+
+/// The list isn't the stack's root. A detail that took its place in the
+/// history passed Back out of the whole stack; from the default, Back goes to
+/// the screen under the list, and here it must too.
+#[test]
+fn regression_back_from_a_detail_in_the_lists_place_goes_under_the_list() {
+    for presented in [false, true] {
+        for native in [false, true] {
+            let probe = native.then(Native::install);
+            let urls = Urls::install();
+            let app = App::default();
+            let list = presented.then(|| app.presenter("modal"));
+            let fx = mount(&app, WIDE, settings_over_home(&app, list, DefaultDetail::new(PANEL, ()).back_leaves(true)));
+            fx.nav.push(&SETTINGS, ());
+            fx.h.flush();
+            assert_eq!((fx.depth(), fx.front().as_str()), (2, "/settings/panel"));
+            fx.nav.push(&OTHER, ());
+            fx.h.flush();
+            assert_eq!(fx.path(), "/settings/other");
+            urls.take();
+            let at = format!("list presented {presented}, native {native}");
+            match &probe {
+                None => assert!(system_back(&fx), "{at}: Back is this stack's"),
+                Some(probe) => {
+                    let back = probe.back.borrow().clone();
+                    assert_eq!(back.is_some(), presented, "{at}: a pushed list is the container's to pop");
+                    let back = back.unwrap_or_else(|| probe.pop.borrow().clone().expect("wired"));
+                    fx.h.world.enter(|| back());
+                    fx.h.flush();
+                }
+            }
+            assert_eq!((fx.depth(), fx.path().as_str(), fx.front().as_str()), (1, "/", "/"), "{at}");
+            if !native || presented {
+                assert_eq!(urls.take(), ["replace /settings", "pop"], "{at}");
+            }
+            clear_stack_presenter();
+            clear_url_sync_service();
+        }
+    }
+}
+
+/// The same detail, with the list in a modal of the same stack: Escape found
+/// nothing it could close.
+#[test]
+fn regression_escape_from_a_detail_in_the_lists_place_closes_the_modal_of_the_list() {
+    for back_leaves in [false, true] {
+        let app = App::default();
+        let default = DefaultDetail::new(PANEL, ()).back_leaves(back_leaves);
+        let fx = mount(&app, WIDE, settings_over_home(&app, Some(app.presenter("modal")), default));
+        fx.nav.push(&SETTINGS, ());
+        fx.h.flush();
+        let _ = escape();
+        fx.h.flush();
+        release_escape();
+        assert_eq!(fx.depth(), 1, "from the default");
+
+        fx.nav.push(&SETTINGS, ());
+        fx.h.flush();
+        fx.nav.push(&OTHER, ());
+        fx.h.flush();
+        let _ = escape();
+        fx.h.flush();
+        release_escape();
+        assert_eq!(fx.depth(), if back_leaves { 1 } else { 2 }, "back_leaves {back_leaves}");
+    }
+}
+
+/// A route's pattern can carry state of its own. The default dropped it, so
+/// its screen read none and its own row opened a second entry.
+#[test]
+fn regression_a_default_keeps_the_query_of_its_routes_pattern() {
+    const TABBED: Route<()> = Route::new("tabbed", "/tabbed?tab=notes");
+    let app = App::default();
+    type Tab = Option<String>;
+    let tab = |q: &QueryParams| q.iter().find(|(k, _)| *k == "tab").map(|(_, v)| v.to_string());
+    let read: Rc<RefCell<Vec<(Tab, ScreenNav)>>> = Rc::default();
+    let reads = read.clone();
+    let stack = app
+        .stack()
+        .screen(TABBED, move |_| {
+            reads.borrow_mut().push((tab(&screen_query()), inject::<ScreenNav>().expect("a screen")));
+            view().child(text().content("tabbed")).build()
+        })
+        .present(TABBED, Presentation::adaptive(app.presenter("region").modal(false)))
+        .default_detail(DefaultDetail::new(TABBED, ()))
+        .layout(app.layout());
+    let fx = mount(&app, WIDE, stack);
+    let notes = Some("notes".to_string());
+    assert_eq!(read.borrow().len(), 1);
+    assert_eq!(read.borrow()[0].0, notes, "at its build");
+    let live = fx.h.world.enter(|| read.borrow()[0].1.active_query());
+    assert_eq!(live.as_ref().and_then(tab), notes, "and live");
+    fx.nav.show(&TABBED, ());
+    fx.h.flush();
+    assert_eq!(fx.depth(), 1, "its own row does nothing");
 }

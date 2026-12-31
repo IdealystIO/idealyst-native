@@ -785,10 +785,11 @@ impl DefaultDetail {
     }
 
     /// A detail opened over the default takes the list's place in the
-    /// browser history: on a wide window Back and Escape on it go to
-    /// whatever is outside the stack. After narrowing, the bar's arrow and
-    /// the native Back still go to the list. Off, they return to the
-    /// default first.
+    /// browser history: on a wide window Back and Escape on it go where they
+    /// go from the default, to whatever is outside the stack. Where the list
+    /// isn't the stack's first screen, Back goes to the one under it. After
+    /// narrowing, the bar's arrow and the native Back still go to the list.
+    /// Off, they return to the default first.
     pub fn back_leaves(mut self, on: bool) -> Self {
         self.back_leaves = on;
         self

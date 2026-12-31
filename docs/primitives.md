@@ -1881,7 +1881,7 @@ default:
 | Option | Effect |
 | --- | --- |
 | `push_when_narrowed(true)` | narrowing with the default showing pushes it, as an entry |
-| `back_leaves(true)` | a detail opened over the default takes the list's place in the history: Back from it leaves the stack. A presenter draws no close button for it on a wide window |
+| `back_leaves(true)` | a detail opened over the default takes the list's place in the history: on a wide window Back from it goes where Back from the default goes, to what is outside the stack or, for a list that isn't the stack's first screen, to the screen under the list. A presenter draws no close button for it on a wide window |
 | `fold_own_link(true)` | on a wide window an entry for the default's own path becomes the default, and the URL goes back to the list's |
 
 The reason navigation is a primitive at all: retention policy, screen

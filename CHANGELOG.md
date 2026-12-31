@@ -2907,9 +2907,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
     `settings_categories` design recipe.
   - `idea-ui-nav`'s presenters draw no close button while closing would only
     bring the default back.
-  - **Breaking** for code that builds these itself: `StackNav`,
-    `StackContext`, `StackNavigatorPrim` and `Presented` have new public
-    fields.
+  - **Breaking** for code that builds these itself: `StackContext` and
+    `StackNavigatorPrim` have a new public field. A type of your own that
+    implements `StackBuilder` needs `default_detail`.
   - The remote bundle format is now version 37.
 
 - **The design tools read themes from Rust, dark mode included, with no

@@ -1974,6 +1974,225 @@ mod tests {
         }
     }
 
+    const GENERAL: Route<()> = Route::<()>::new("general", "/general");
+    const NOTIFICATIONS: Route<()> = Route::<()>::new("notifications", "/notifications");
+    const SECURITY: Route<()> = Route::<()>::new("security", "/security");
+    const CATEGORIES: Route<()> = Route::<()>::new("categories", "");
+
+    /// `/projects`, with `/settings` presented over it: a stack of its own
+    /// whose categories open in a region, General the default (UC-10).
+    struct SettingsApp {
+        outer: NavHandle,
+        inner: Rc<RefCell<Option<NavHandle>>>,
+        /// The settings layout's `StackNav`.
+        nav: Rc<RefCell<Option<runtime_vocabulary::prims::StackNav>>>,
+        viewport: runtime_world::Signal<runtime_shared::ViewportSize>,
+    }
+
+    impl SettingsApp {
+        async fn boot(default: runtime_vocabulary::prims::DefaultDetail) -> Self {
+            use runtime_shared::Breakpoint;
+            use runtime_vocabulary::prims::{Presentation, StackNav};
+            use runtime_vocabulary::{text, view};
+            let outer: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+            let inner: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+            let nav: Rc<RefCell<Option<StackNav>>> = Rc::default();
+            let viewport = Rc::new(Cell::new(None));
+            let (fill, fill_inner, fill_nav, sized) = (outer.clone(), inner.clone(), nav.clone(), viewport.clone());
+            start(move || {
+                sized.set(Some(runtime_vocabulary::viewport::viewport_ctx().size_signal()));
+                let (fill, fill_inner, fill_nav, default) =
+                    (fill.clone(), fill_inner.clone(), fill_nav.clone(), default.clone());
+                let page = |label: &'static str| move |_: ()| text().content(label).build();
+                let settings = move |_: ()| {
+                    let (fill, nav) = (fill_inner.clone(), fill_nav.clone());
+                    let beside = region();
+                    stack_navigator(&CATEGORIES)
+                        .screen(CATEGORIES, page("categories-screen"))
+                        .screen(GENERAL, page("general-screen"))
+                        .screen(NOTIFICATIONS, page("notifications-screen"))
+                        .screen(SECURITY, page("security-screen"))
+                        .present(GENERAL, Presentation::adaptive(beside.clone()))
+                        .present(NOTIFICATIONS, Presentation::adaptive(beside.clone()))
+                        .present(SECURITY, Presentation::adaptive(beside))
+                        .default_detail(default.clone())
+                        .layout(move || {
+                            let stack = runtime_world::inject::<StackNav>().expect("around the layout");
+                            let presented = (stack.presented)();
+                            *nav.borrow_mut() = Some(stack);
+                            view().child(navigator_outlet()).child(presented).build()
+                        })
+                        .on_handle(move |h| *fill.borrow_mut() = Some(h))
+                        .build()
+                };
+                stack_navigator(&PROJECTS)
+                    .screen(PROJECTS, page("projects-screen"))
+                    .screen(SETTINGS, settings)
+                    .present(SETTINGS, Presentation::adaptive(dialog()).wide_from(Breakpoint::Xs))
+                    .on_handle(move |h| *fill.borrow_mut() = Some(h))
+                    .build()
+            });
+            let outer = outer.borrow().clone().expect("NavHandle filled at mount");
+            let app = Self { outer, inner, nav, viewport: viewport.get().expect("built") };
+            app.resize(1280.0);
+            // On web a surface opens from the first frame on.
+            sleep_ms(50).await;
+            app
+        }
+
+        fn resize(&self, width: f32) {
+            self.viewport.set(runtime_shared::ViewportSize::new(width, 800.0));
+            crate::newcore::flush_sync();
+        }
+
+        async fn open(&self) {
+            self.outer.push(&SETTINGS, ());
+            crate::newcore::flush_sync();
+            // The settings stack waits for a frame of its own.
+            sleep_ms(50).await;
+        }
+
+        fn choose(&self, route: &Route<()>) {
+            self.inner.borrow().as_ref().expect("settings is open").show(route, ());
+            crate::newcore::flush_sync();
+        }
+
+        /// The settings layout's own back arrow.
+        fn arrow(&self) {
+            let pop = self.nav.borrow().as_ref().expect("settings is open").pop.clone();
+            pop();
+            crate::newcore::flush_sync();
+        }
+    }
+
+    /// Whether the settings list shows with `detail` and nothing else beside
+    /// it.
+    fn beside_the_categories(detail: &str) -> bool {
+        let all = ["general-screen", "notifications-screen", "security-screen"];
+        shows("categories-screen") && all.iter().all(|s| shows(s) == (*s == detail))
+    }
+
+    /// T-28 (UC-10, UC-12, BR-26): the default adds no history entry; two
+    /// categories share one, and Back goes to the default, then out.
+    #[wasm_bindgen_test]
+    async fn back_from_a_category_shows_the_default_then_closes_settings() {
+        let (_mount, sim) = setup_sim("/projects");
+        let app = SettingsApp::boot(runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ())).await;
+        app.open().await;
+        assert!(beside_the_categories("general-screen"), "{}", text_of(&body()));
+        assert_eq!(sim.borrow().entries, ["/projects", "/settings"], "{:?}", sim.borrow().log);
+        app.choose(&NOTIFICATIONS);
+        assert_eq!(sim.borrow().current(), "/settings/notifications");
+        app.choose(&SECURITY);
+        assert_eq!(sim.borrow().entries, ["/projects", "/settings", "/settings/security"]);
+        assert!(beside_the_categories("security-screen"), "{}", text_of(&body()));
+
+        browser_back(&sim);
+        assert_eq!(sim.borrow().current(), "/settings");
+        assert!(beside_the_categories("general-screen"), "{}", text_of(&body()));
+        browser_back(&sim);
+        assert_eq!(sim.borrow().current(), "/projects");
+        assert!(!shows("categories-screen"), "settings closed: {}", text_of(&body()));
+        assert!(shows("projects-screen"));
+        stop();
+    }
+
+    /// T-34 (BR-33), the browser half: a picked category has the list's
+    /// entry, so Back leaves. After narrowing, a pop in the app writes the
+    /// list's address over it.
+    #[wasm_bindgen_test]
+    async fn back_leaves_settings_from_a_picked_category() {
+        let default = || runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ()).back_leaves(true);
+        let (_mount, sim) = setup_sim("/projects");
+        let app = SettingsApp::boot(default()).await;
+        app.open().await;
+        app.choose(&SECURITY);
+        assert_eq!(sim.borrow().entries, ["/projects", "/settings/security"], "{:?}", sim.borrow().log);
+        browser_back(&sim);
+        assert_eq!(sim.borrow().current(), "/projects");
+        assert!(!shows("categories-screen"), "{}", text_of(&body()));
+
+        app.open().await;
+        app.choose(&SECURITY);
+        app.resize(500.0);
+        assert!(shows("security-screen") && !shows("categories-screen"), "pushed: {}", text_of(&body()));
+        app.arrow();
+        assert!(shows("categories-screen") && !shows("security-screen"), "{}", text_of(&body()));
+        assert_eq!(sim.borrow().entries, ["/projects", "/settings"], "{:?}", sim.borrow().log);
+        stop();
+    }
+
+    /// T-35 (BR-34, UC-14), the browser half: a link to the default's own
+    /// path becomes the default at the list's address, and one Back leaves.
+    #[wasm_bindgen_test]
+    async fn a_link_to_the_default_folds_to_the_lists_address() {
+        crate::url_provider::install_url_provider();
+        let (_mount, sim) = setup_sim("/settings/general");
+        runtime_shared::primitives::navigator::set_initial_path(Some("/settings/general".to_string()));
+        let default = runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ()).fold_own_link(true);
+        let _app = SettingsApp::boot(default).await;
+        assert!(beside_the_categories("general-screen"), "{}", text_of(&body()));
+        assert_eq!(sim.borrow().current(), "/settings", "{:?}", sim.borrow().log);
+        browser_back(&sim);
+        assert_eq!(sim.borrow().current(), "/projects");
+        assert!(!shows("categories-screen"), "{}", text_of(&body()));
+        stop();
+    }
+
+    /// A list that isn't its stack's root, `/projects` over `/`, with a
+    /// detail that took its place in the history. The browser walks over one
+    /// entry for the two screens; only the detail was popped, and the list
+    /// stayed up at the address of the screen under it.
+    #[wasm_bindgen_test]
+    async fn regression_browser_back_over_a_detail_in_the_lists_place_leaves_the_list_too() {
+        use runtime_shared::Breakpoint;
+        use runtime_vocabulary::prims::{DefaultDetail, Presentation};
+        const FIRST: Route<()> = Route::<()>::new("first", "/projects/first");
+        let (mount, sim) = setup_sim("/");
+        let handle: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let fill = handle.clone();
+        start(move || {
+            let page = |label: &'static str| move |_: ()| runtime_vocabulary::text().content(label).build();
+            let beside = |p| Presentation::adaptive(p).wide_from(Breakpoint::Xs);
+            let region = region();
+            let fill = fill.clone();
+            stack_navigator(&ROOT)
+                .screen(ROOT, page("root-screen"))
+                .screen(PROJECTS, page("projects-screen"))
+                .screen(FIRST, page("first-screen"))
+                .screen(PROJECT, page("project-screen"))
+                .present(FIRST, beside(region.clone()))
+                .present(PROJECT, beside(region))
+                .default_detail(DefaultDetail::new(FIRST, ()).back_leaves(true).fold_own_link(true))
+                .on_handle(move |h| *fill.borrow_mut() = Some(h))
+                .build()
+        });
+        let nav = handle.borrow().clone().expect("NavHandle filled at mount");
+        sleep_ms(50).await;
+        nav.push(&PROJECTS, ());
+        crate::newcore::flush_sync();
+        assert!(text_of(&mount).contains("first-screen"), "{}", text_of(&mount));
+        nav.show(&PROJECT, ());
+        crate::newcore::flush_sync();
+        assert_eq!(sim.borrow().entries, ["/", "/projects/42"], "{:?}", sim.borrow().log);
+        browser_back(&sim);
+        assert_eq!(sim.borrow().current(), "/");
+        let text = text_of(&mount);
+        assert!(text.contains("root-screen") && !text.contains("projects-screen"), "{text}");
+
+        // Folding from that place: a pop would have gone to `/`.
+        nav.push(&PROJECTS, ());
+        crate::newcore::flush_sync();
+        nav.show(&PROJECT, ());
+        crate::newcore::flush_sync();
+        nav.show(&FIRST, ());
+        crate::newcore::flush_sync();
+        assert!(!self_back_pending(), "{:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().entries, ["/", "/projects"], "{:?}", sim.borrow().log);
+        assert!(text_of(&mount).contains("first-screen"), "{}", text_of(&mount));
+        stop();
+    }
+
     // =================================================================
     // Invariant suite, driven through the `SimHistory` fake. Each test
     // names the invariant it pins.
