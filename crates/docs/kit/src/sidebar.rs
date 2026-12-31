@@ -2,26 +2,31 @@
 //! are drawn on the page itself.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use icons_lucide::{CHEVRON_DOWN, CHEVRON_RIGHT, MOON, SEARCH, SUN};
 use idea_theme::IdeaThemeRef;
 use idea_ui::{tone, variant, IconButton};
 use idea_ui_layout::{SidebarState, SidebarToggle};
 use idealyst::accessibility::{AccessibilityTraits, Role};
+use idealyst::animation::{AnimProp, SnapTo, TweenTo};
 use idealyst::{
-    after_ms_scoped, component, component_styles, derived, memo, on_defer, signal, ui, AlignItems, DisplayKind,
-    Element, FlexDirection, FontWeight, JustifyContent, Length, ReadSignal, Ref, Route, ScrollViewHandle,
-    TextAlign, ViewHandle,
+    after_ms_scoped, animated, component, component_styles, derived, effect, memo, on_defer, signal, timeline, ui,
+    AlignItems, DisplayKind, Element, FlexDirection, FontWeight, JustifyContent, Length, ReadSignal, Ref, Route,
+    ScrollViewHandle, TextAlign, ViewHandle,
 };
 
 use crate::context;
 use crate::index::Entry;
-use crate::logo::Logo;
+use crate::logo::{self, Intro, Logo};
 use crate::theme::{mark, on_mark, scheme, space};
 use crate::{DocsCrate, Kind, Page};
 
 /// With more groups than this, each folds.
 const GROUPS_UNFOLDED: usize = 6;
+/// How far from the left the site's name slides in, in points. Less than the
+/// gap beside the logo, so it never touches the tile.
+const NAME_SLIDES: f32 = 6.0;
 const REPOSITORY: &str = "https://github.com/IdealystIO/idealyst-native";
 
 /// Where the sidebar's list is scrolled, for its current row to come into view.
@@ -32,13 +37,42 @@ struct ListScroll {
 }
 
 /// The logo and the site's name. Opens the first screen.
+///
+/// The name slides in while the logo's cube is in the air, and settles as it
+/// lands.
 #[component]
 fn Brand(#[prop(required)] home: Route<()>) -> Element {
+    let name: Ref<ViewHandle> = Ref::new();
+    let x = animated!(-NAME_SLIDES);
+    let show = animated!(0.0_f32);
+    x.bind(name, AnimProp::TranslateX);
+    show.bind(name, AnimProp::Opacity);
+    let intro = logo::intro();
+    effect!({
+        match intro.get() {
+            Intro::Waiting => {}
+            Intro::Plays => {
+                let lasts = Duration::from_millis(u64::from(logo::IN_THE_AIR));
+                timeline! {
+                    logo::LEAP => {
+                        x: TweenTo::new(0.0, lasts).ease_out(),
+                        show: TweenTo::new(1.0, lasts).ease_out(),
+                    },
+                }
+            }
+            Intro::Skipped => {
+                x.animate(SnapTo::new(0.0));
+                show.animate(SnapTo::new(1.0));
+            }
+        }
+    });
     ui! {
         link(route = &home, params = (), a11y_label = "idealyst docs, home") {
             view(style = SidebarStyles::brand()) {
-                Logo()
-                text(style = SidebarStyles::brand_name()) { "idealyst docs" }
+                Logo(intro = intro)
+                view(style = SidebarStyles::brand_reveal(), bind = name) {
+                    text(style = SidebarStyles::brand_name()) { "idealyst docs" }
+                }
             }
         }
     }
@@ -269,6 +303,8 @@ component_styles! {
                 min_height: 36.0,
             }
         }
+        // Invisible until the logo's cube jumps.
+        slot brand_reveal { base(_t) { opacity: 0.0 } }
         slot brand_name { base(t) { font_size: t.typography.body_size(), font_weight: FontWeight::SemiBold, color: t.color.text() } }
         slot search {
             base(t) {
