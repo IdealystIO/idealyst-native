@@ -227,6 +227,12 @@ status = "gap"
 reason = "a focusable view gets no on_text (#3034)"
 
 [[allow]]
+method = "InputOps::mark_keeps_keyboard"
+backends = ["web", "macos", "linux", "windows", "gpu"]
+status = "na"
+reason = "trait docs: only backends that dismiss the soft keyboard on a tap outside (iOS, Android) read it"
+
+[[allow]]
 method = "InputOps::set_focusable"
 backends = ["ssr", "cpu"]
 status = "gap"
