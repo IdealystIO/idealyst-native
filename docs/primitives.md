@@ -1825,7 +1825,8 @@ decides, never the platform. The stack's root is always drawn as pushed.
   in an `overlay` calls `p.dismiss` from the overlay's `on_dismiss` and
   `p.back` from its `on_back`, so Back goes one step while Escape closes all
   of it. An overlay without `on_back` runs `on_dismiss` for Back too. On
-  Android a stack inside the overlay takes Back before either.
+  Android a stack inside the overlay takes Back before either. A menu or
+  popover open over the overlay takes Escape and Back before all of them.
 - **Locked screens.** `back_enabled(false)` on the front screen stops
   `dismiss`, `back`, Escape, and a link or `show` that would replace it.
   While it is presented, the layout's `nav.pop` does nothing either. The

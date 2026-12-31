@@ -174,7 +174,7 @@ mod tests {
     fn regression_4330_back_pops_a_nested_stack_before_its_surface() {
         let modal = code(MODAL_OVERLAY_KT);
         assert!(
-            modal.contains("elseif(!RustStackPresenter.backWithin(this)){nativeBack(dismissPtr)}"),
+            modal.contains("elseif(!RustStackPresenter.backWithin(topmostOverlay())){nativeBack(dismissPtr)}"),
             "a stack inside the overlay is asked before the portal's on_back: {modal}"
         );
         let stack = code(STACK_KT);
@@ -186,6 +186,25 @@ mod tests {
             "if(!stack.backCallback.isEnabled)returnfalsestack.backCallback.handleOnBackPressed()",
         ] {
             assert!(stack.contains(part), "missing `{part}`: {stack}");
+        }
+    }
+
+    /// Regression (#4342): with a menu open inside a modal, the modal holds
+    /// key focus and took Back and Escape for itself. The callback side is
+    /// `escape_dismiss::act_above` (host-tested in the vocabulary); this pins
+    /// the Kotlin: Back asks the stacks of the topmost overlay, not those
+    /// under it, and an overlay over a modal handles a key it holds focus for.
+    #[test]
+    fn regression_4342_a_menu_over_a_modal_takes_back_first() {
+        let kt = code(MODAL_OVERLAY_KT);
+        for part in [
+            "if(!dismissKey||dismissPtr==0L||!(modal||overModal()))returnfalse",
+            "for(iinwindow.childCount-1downTowindow.indexOfChild(this)+1)",
+            "if(childisRustModalOverlay&&child.visibility==View.VISIBLE)returnchild",
+            "for(iin0untilwindow.indexOfChild(this))",
+            "if(childisRustModalOverlay&&child.modal&&child.visibility==View.VISIBLE)returntrue",
+        ] {
+            assert!(kt.contains(part), "missing `{part}`: {kt}");
         }
     }
 

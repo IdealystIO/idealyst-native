@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). The T-20 checks that failed passed on 2026-12-31. Open: #4333, #4342 (BR-13 on Android) |
-| Version | 0.6.0. The default detail (#4340: BR-25 to BR-34, WP-7) is approved and not built yet |
+| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). The T-20 checks that failed passed on 2026-12-31. #4342 (BR-13 on Android) is fixed and not yet run on a device. Open: #4333 |
+| Version | 0.6.1. The default detail (#4340: BR-25 to BR-34, WP-7) is approved and not built yet |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -1393,3 +1393,5 @@ No open questions.
   Still a draft.
 - 0.6.0 2026-12-31: the default detail approved by Nicho (D-25). The rules
   didn't change.
+- 0.6.1 2026-12-31: #4342 fixed: on Android a menu inside a modal or drawer
+  takes Back and Escape first. The rules didn't change.

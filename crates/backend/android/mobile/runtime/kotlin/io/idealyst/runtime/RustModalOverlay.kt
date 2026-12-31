@@ -2,6 +2,8 @@ package io.idealyst.runtime
 
 import android.content.Context
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 
 /**
@@ -13,6 +15,13 @@ import android.widget.FrameLayout
  * so one with steps of its own goes back one. A stack navigator inside the
  * overlay with somewhere to go back to takes Back ahead of both
  * ([RustStackPresenter.backWithin]).
+ *
+ * An overlay opened over this one (a menu, a popover) goes first. It doesn't
+ * trap focus, so the key still arrives here: Back asks the stacks in the
+ * topmost overlay and leaves this one's alone, and Rust passes the callback
+ * on to the portal above (`escape_dismiss::act_above`). One that does hold
+ * focus (a field in a popover) handles the key itself, as an overlay over a
+ * modal does even without trapping ([overModal]).
  *
  * The handling is in [dispatchKeyEvent], after the children: the key first
  * goes down the focus path, so a focused field inside the modal gets it, and
@@ -61,22 +70,42 @@ class RustModalOverlay(context: Context, private val dismissPtr: Long) : FrameLa
             downClaimedBelow = claimed
         }
         if (claimed) return true
-        if (!modal || !dismissKey || dismissPtr == 0L) return false
+        if (!dismissKey || dismissPtr == 0L || !(modal || overModal())) return false
         if (event.action == KeyEvent.ACTION_UP) {
             val claimedDown = downClaimedBelow
             downClaimedBelow = false
             if (claimedDown) return true
-            // Back goes one step: in a stack inside, else the portal's
-            // `on_back`. Escape dismisses.
+            // Back goes one step: in a stack inside the topmost overlay, else
+            // the portal's `on_back`. Escape dismisses.
             if (!event.isCanceled) {
                 if (event.keyCode != KeyEvent.KEYCODE_BACK) {
                     nativeDismiss(dismissPtr)
-                } else if (!RustStackPresenter.backWithin(this)) {
+                } else if (!RustStackPresenter.backWithin(topmostOverlay())) {
                     nativeBack(dismissPtr)
                 }
             }
         }
         return true
+    }
+
+    /** The last shown overlay added to the window after this one, or this. */
+    private fun topmostOverlay(): View {
+        val window = parent as? ViewGroup ?: return this
+        for (i in window.childCount - 1 downTo window.indexOfChild(this) + 1) {
+            val child = window.getChildAt(i)
+            if (child is RustModalOverlay && child.visibility == View.VISIBLE) return child
+        }
+        return this
+    }
+
+    /** Whether a shown modal overlay sits under this one. */
+    private fun overModal(): Boolean {
+        val window = parent as? ViewGroup ?: return false
+        for (i in 0 until window.indexOfChild(this)) {
+            val child = window.getChildAt(i)
+            if (child is RustModalOverlay && child.modal && child.visibility == View.VISIBLE) return true
+        }
+        return false
     }
 
     private external fun nativeDismiss(ptr: Long)

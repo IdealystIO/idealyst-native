@@ -8504,6 +8504,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   (`backend-android-mobile` patch; #4331). Tab and TalkBack reached the page
   behind any modal portal, so behind every `Modal` and drawer.
 
+- **On Android, Back and Escape close a menu or popover before the modal or
+  drawer under it** (`runtime-vocabulary` patch, `backend-android-mobile`
+  patch; #4342). One press closed both.
+
 - **On Android, Back over a modal or drawer pops a stack inside it first**
   (`backend-android-mobile` patch; #4330). It closed the whole surface.
 

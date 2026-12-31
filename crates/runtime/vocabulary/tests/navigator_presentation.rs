@@ -847,27 +847,80 @@ fn one_escape_closes_one_thing() {
 /// dismissal otherwise. Escape is the dismissal either way.
 #[test]
 fn a_portals_on_back_is_apart_from_its_on_dismiss() {
-    let h = Harness::new();
-    let calls: Rc<RefCell<Vec<&str>>> = Rc::default();
-    let (dismiss, back, plain) = (calls.clone(), calls.clone(), calls.clone());
-    let _realized = h.mount(
-        view()
-            .child(overlay().on_dismiss(move || plain.borrow_mut().push("plain")).child(text().content("a")))
-            .child(
-                overlay()
-                    .on_dismiss(move || dismiss.borrow_mut().push("dismiss"))
-                    .on_back(move || back.borrow_mut().push("back"))
-                    .child(text().content("b")),
-            )
-            .build(),
-    );
-    h.flush();
-    let backs: Vec<_> = h.shared.portal_backs.borrow().values().cloned().collect();
-    assert_eq!(backs.len(), 1, "a portal without one leaves Back on its on_dismiss");
-    (backs[0])();
-    let dismissals: Vec<_> = h.shared.portal_dismissals.borrow().iter().flatten().cloned().collect();
-    dismissals.iter().for_each(|d| d());
-    assert_eq!(*calls.borrow(), ["back", "plain", "dismiss"]);
+    // One portal at a time: a backend's press on a covered one goes to the
+    // portal over it.
+    for has_back in [false, true] {
+        let h = Harness::new();
+        let calls: Rc<RefCell<Vec<&str>>> = Rc::default();
+        let (dismiss, back) = (calls.clone(), calls.clone());
+        let mut portal = overlay().on_dismiss(move || dismiss.borrow_mut().push("dismiss"));
+        if has_back {
+            portal = portal.on_back(move || back.borrow_mut().push("back"));
+        }
+        let _realized = h.mount(view().child(portal.child(text().content("a"))).build());
+        h.flush();
+        let backs: Vec<_> = h.shared.portal_backs.borrow().values().cloned().collect();
+        assert_eq!(backs.len(), usize::from(has_back), "a portal without one leaves Back on its on_dismiss");
+        backs.iter().for_each(|b| b());
+        let dismissals: Vec<_> = h.shared.portal_dismissals.borrow().iter().flatten().cloned().collect();
+        dismissals.iter().for_each(|d| d());
+        let expected: &[&str] = if has_back { &["back", "dismiss"] } else { &["dismiss"] };
+        assert_eq!(*calls.borrow(), expected);
+    }
+}
+
+/// Regression (#4342, BR-13): Back or Escape with a menu open inside a
+/// presented modal closed the menu and the modal. Android hands both keys to
+/// the portal holding focus, the modal's, so this calls what the modal's
+/// portal gave the backend, with the menu open over it.
+#[test]
+fn regression_4342_a_menu_inside_a_modal_closes_before_the_modal() {
+    let app = App::default();
+    let menu: Rc<RefCell<Option<Signal<bool>>>> = Rc::default();
+    let slot = menu.clone();
+    let modal = Presenter::new(|p: Presented| {
+        let (dismiss, back) = (p.dismiss.clone(), p.back.clone());
+        overlay().on_dismiss(move || dismiss()).on_back(move || back()).child(p.outlet()).build()
+    });
+    let stack = app
+        .stack()
+        .retention(StackRetention::Retain)
+        .present(ITEM, Presentation::adaptive(modal))
+        .layout(app.layout())
+        .screen(ITEM, move |_| {
+            let open = signal(false);
+            *slot.borrow_mut() = Some(open);
+            view()
+                .child(text().content("detail"))
+                .child(keyed(
+                    move || if open.get() { vec![0u64] } else { Vec::new() },
+                    |k| *k,
+                    move |_| overlay().on_dismiss(move || open.set(false)).child(text().content("menu")).build(),
+                ))
+                .build()
+        });
+    let fx = mount(&app, WIDE, stack);
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    let menu = menu.borrow().expect("built");
+
+    // The modal's portal mounted first; nothing is over it yet.
+    let escape = fx.h.shared.portal_dismissals.borrow().iter().flatten().next().cloned().expect("the modal's");
+    let back = fx.h.shared.portal_backs.borrow().values().next().cloned().expect("the modal's");
+
+    for (key, press) in [("Back", &back), ("Escape", &escape)] {
+        menu.set(true);
+        fx.h.flush();
+        press();
+        fx.h.flush();
+        // Depth first: a closed modal takes the menu's signal with it.
+        assert_eq!(fx.depth(), 2, "{key} leaves the modal");
+        assert!(!menu.peek(), "{key} closes the menu");
+    }
+
+    back();
+    fx.h.flush();
+    assert_eq!(fx.depth(), 1, "the next Back closes the modal");
 }
 
 // ===========================================================================

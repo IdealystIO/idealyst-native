@@ -106,12 +106,18 @@ where
     // An Escape already spent elsewhere stops here: a navigator's surface
     // closed on it, or a field used it, and this backend runs its own
     // portal step regardless (macOS does). See `escape_dismiss`.
+    //
+    // A portal mounted over this one takes the key first: the backend may
+    // have handed it here only because this one holds focus (Android, a
+    // menu over a modal).
+    let id = escape.as_ref().as_ref().map(crate::escape_dismiss::Registration::id);
+    let taken_above = move |system_back| id.is_some_and(|id| crate::escape_dismiss::act_above(id, system_back));
     let hidden_for_backend = hidden.clone();
     let passed_over = move || leaving.get() || hidden_for_backend.get();
     let dismiss_for_backend = dismiss.map(|dismiss| {
         let passed_over = passed_over.clone();
         std::rc::Rc::new(move || {
-            if !crate::escape_dismiss::claim() {
+            if !crate::escape_dismiss::claim() || taken_above(false) {
                 return;
             }
             if passed_over() {
@@ -123,6 +129,9 @@ where
     });
     let back_for_backend = back.map(|back| {
         std::rc::Rc::new(move || {
+            if taken_above(true) {
+                return;
+            }
             if passed_over() {
                 crate::escape_dismiss::back_topmost();
             } else {

@@ -49,6 +49,15 @@
 //! well. The claim ends with the key's release or in a timer task,
 //! whichever is first: a microtask can run between the browser's two
 //! listeners. Without an open surface there is nothing to claim.
+//!
+//! # A portal that hears the key under another one
+//!
+//! A backend that routes keys by focus hands them to the portal holding it.
+//! A menu opened inside a modal takes none, so the modal underneath hears the
+//! Escape or the system Back. The portal handler therefore offers each one
+//! first to the portals mounted after its own ([`act_above`]). Surfaces are
+//! left out of that offer: one can register after the portal that draws it,
+//! and would take the key from that portal's own `on_dismiss`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -97,6 +106,11 @@ pub struct Registration {
 }
 
 impl Registration {
+    /// Its place in the order, for [`act_above`].
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
     /// The portal is leaving: its subtree was switched out and is held
     /// mounted only for an exit animation. From now on Escape passes over
     /// it to the portal beneath, as if it were already gone. A second
@@ -248,6 +262,17 @@ pub fn dismiss_topmost() -> bool {
 /// or its `on_dismiss` when it has none.
 pub(crate) fn back_topmost() -> bool {
     act_on_topmost(|e| e.back.as_ref().unwrap_or(&e.dismiss).clone())
+}
+
+/// Run the Escape (or, with `system_back`, the Back) of the topmost live
+/// portal mounted after registration `id`. `false`: nothing is over it.
+pub(crate) fn act_above(id: u64, system_back: bool) -> bool {
+    let above = STACK.with(|s| {
+        let s = s.borrow();
+        let e = s.entries.iter().rev().take_while(|e| e.id != id).find(|e| !e.surface && e.live())?;
+        Some(if system_back { e.back.as_ref().unwrap_or(&e.dismiss).clone() } else { e.dismiss.clone() })
+    });
+    above.map(|act| act()).is_some()
 }
 
 fn act_on_topmost(action: impl Fn(&Entry) -> Rc<dyn Fn()>) -> bool {

@@ -454,6 +454,8 @@ moved on: the element it was on takes it back while it is still on screen.
 **System Back.** On Android, Back closes an open surface before it pops the
 native stack beneath, and a modal portal sends Back to its `on_back` and
 Escape to its `on_dismiss`. A portal needs an `on_dismiss` to hear either.
+A menu or popover opened over a modal portal takes both first, so one press
+closes it and the next the modal.
 A stack nested inside the detail pops its own screens first, inside a modal
 portal too; a `back_enabled(false)` screen of that stack holds Back. A
 navigator without a native presenter (a swap navigator's `back_history`)
