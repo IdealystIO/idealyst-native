@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). T-20 failed on 2026-12-30. Open: #4327 to #4331 |
-| Version | 0.4.0. The default detail (#4340: BR-25 to BR-31, WP-7) is a draft and not approved. The rest is approved |
+| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). The T-20 checks that failed passed on 2026-12-31. Open: #4333, #4342 (BR-13 on Android) |
+| Version | 0.4.1. The default detail (#4340: BR-25 to BR-31, WP-7) is a draft and not approved. The rest is approved |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -1088,7 +1088,7 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
   - Depends on: WP-3
   - Done when: the two regression tests pass, the Android target and the
     Kotlin compile, and the failed Android checks of T-20 pass on a device
-  - Notes: built 2026-12-30; the device checks are still to run.
+  - Notes: built 2026-12-30; the device checks passed 2026-12-31.
     - The overlay takes Back as a key before the Activity's dispatcher, so
       it asks the stacks inside it first
       (`RustStackPresenter.backWithin`), by containment.
@@ -1107,7 +1107,7 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
   - Depends on: WP-3
   - Done when: the regression tests pass, the iOS targets compile, and the
     failed iOS checks of T-20 pass on a device
-  - Notes: built 2026-12-30; the device checks are still to run.
+  - Notes: built 2026-12-30; the device checks passed 2026-12-31.
     - The swipe is older than this feature and no part of the presenter's
       view hierarchy: UIKit's screen-edge recognizer drops touches without
       the digitizer's edge flag, and iOS 26's recognizer for the others was
@@ -1326,3 +1326,6 @@ Open questions, all for Nicho. The draft is written to the picks.
 - 0.4.0 2026-12-31: draft of the default detail (#4340): BR-25 to BR-31, UC-10
   to UC-14, DB-5, DB-6, API-11 to API-14, T-21 to T-32, WP-7, D-20 to D-22 and
   Q-7 to Q-10. Section 5 gains only the missing close button. Not approved.
+- 0.4.1 2026-12-31: the failed T-20 checks rerun on an iPad simulator and an
+  Android emulator; all passed. The run found a BR-13 failure (#4342). The
+  rules didn't change.

@@ -89,7 +89,7 @@ still waits for Nicho. The spec had one gap, which Nicho settled (D-19).
 | T-16 | Partial | The off-device half passes: iOS `stack_policy`, `walker_ports`, and the native container tests here. On devices, `restack` across a rotation passes; a swipe that pops the base couldn't be checked on iOS (#4327) |
 | T-17, T-18 | Met | `idea-ui-nav/tests/present.rs` |
 | T-19 | Met | stream-spike `remote_attr.rs` |
-| T-20 | **Failed** | Run 2026-12-30. See [Device checks](#device-checks) |
+| T-20 | Met | Failed 2026-12-30; the failed checks passed 2026-12-31. See [Device checks](#device-checks) |
 
 ### Work packages, decisions and section 6
 
@@ -211,6 +211,33 @@ these checks.
 
 Also found, older than this feature: iOS uses wrong accessibility trait bits
 (#4332).
+
+### Rerun, 2026-12-31
+
+The failed checks, once each at 06aa8b76a, after WP-5 and WP-6: an iPad Air
+11-inch (M4) simulator (iOS 26.5) and an API 34 emulator at 1200 x 540 dp with
+TalkBack. The same probe, plus a field on the list and a menu in the detail.
+
+| Check | Result |
+|---|---|
+| iOS: a swipe from x = 2 on the list beside an inline region pops it (#4327) | Pass. The list and its detail go together (BR-14) |
+| iOS: focus and typing stay in the field from drawer or inline to push and back (#4328) | Pass |
+| iOS: an inline region's contents are reachable (#4329) | Pass, by UIKit's own accessibility traversal in the running app. `idb ui describe-all` still shows the region with no children: it lists none for any labelled container, shown by switching the view's container type. VoiceOver can't run in the simulator |
+| Android: Back on step 2 of a drawer or modal goes to step 1, then closes; Escape closes it all (#4330) | Pass |
+| Android: the same after rotating from push to drawer, modal or inline | Pass |
+| Android: Tab, the compressed `uiautomator` dump and TalkBack stay in the drawer or modal (#4331; TalkBack on the modal) | Pass. Tab also stops once on the scrim |
+| Android: after closing, the list is reachable and focus returns to the row | Pass |
+| Android: a menu inside the modal is reachable and picks by touch | Pass. Back and Escape don't close the menu first (below) |
+| Android: rotating keeps focus; Back over an inline region is unchanged | Pass |
+| Android: an inline region has its title as pane title, and TalkBack walks into it | Pass |
+
+Found by the rerun, outside the checks:
+
+- Android: with a menu open in a presented modal, one Back or Escape closes the
+  menu and the modal, against BR-13 (#4342).
+- iOS: opening a region while typing in a list field takes the field's focus
+  (#4333, now seen on a device).
+- Android, not from this feature: TalkBack skips static text (#4341).
 
 ## Rework
 
