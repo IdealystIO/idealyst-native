@@ -8691,6 +8691,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A layout with a CSS-parity pass stays clean between changes**
+  (`runtime-layout` patch; #4257). Two cases get a second layout pass for
+  browser parity: a `width: %` column under a px `max_width`, and a
+  percentage child of a shrink-to-fit parent. That pass pinned widths,
+  laid the root out again, then wrote the widths back, which marked the
+  root dirty. Every later compute of that root ran both passes again with
+  nothing changed, and a backend's skip of clean roots never applied. The
+  passes also walked every root's nodes, so computing any other root
+  re-ran them there too. A pin now stays until its root is laid out again
+  (a new size, or a change under it), so an unchanged root costs nothing.
+  The passes cover only nodes under the root being computed. When both
+  patterns meet in one root, the capped column keeps its pin through the
+  percentage-child pass, so its height stays measured at the capped width.
 - **An address edited to another page's anchor goes to that page**
   (`backend-web` patch; #4356). Changing `/a` to `/b#team` by history alone
   counted as an anchor on the page already showing.

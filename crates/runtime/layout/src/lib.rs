@@ -337,6 +337,42 @@ pub struct Frame {
 // LayoutTree
 // =============================================================================
 
+/// Which nodes lie under one root in the Taffy tree: the nodes a layout of
+/// that root lays out. Each answer is kept, so the walk up from a node
+/// stops at the first ancestor already answered.
+struct Within {
+    root: NodeId,
+    known: HashMap<NodeId, bool>,
+}
+
+impl Within {
+    fn new(root: NodeId) -> Self {
+        Within { root, known: HashMap::new() }
+    }
+
+    fn contains(&mut self, tree: &TaffyTree<()>, node: NodeId) -> bool {
+        let mut path = Vec::new();
+        let mut at = Some(node);
+        let answer = loop {
+            match at {
+                None => break false,
+                Some(n) if n == self.root => break true,
+                Some(n) => {
+                    if let Some(&known) = self.known.get(&n) {
+                        break known;
+                    }
+                    path.push(n);
+                    at = tree.parent(n);
+                }
+            }
+        };
+        for n in path {
+            self.known.insert(n, answer);
+        }
+        answer
+    }
+}
+
 /// A flex layout tree. Owned by the backend; one instance per
 /// backend typically suffices (or one per render root for
 /// multi-window backends).
@@ -348,6 +384,9 @@ pub struct LayoutTree {
     /// Grids pinned since the tree was made.
     #[cfg(test)]
     table_pins: u32,
+    /// Computes that found their root clean and did nothing.
+    #[cfg(test)]
+    clean_computes: u32,
     /// Set of `NodeId`s that have been freed via [`Self::remove_node`].
     /// Guards frame reads, lifecycle assertions and backend watchers even
     /// when the Taffy slot is temporarily held.
@@ -415,6 +454,15 @@ pub struct LayoutTree {
     /// first. [`Self::compute`] restores that with a second pass; see the
     /// `percent_child` handling there. Maintained by `set_style`.
     percent_child: HashSet<NodeId>,
+    /// Widths the CSS-parity passes in [`Self::compute`] pinned, each with
+    /// the width to give back. A pin stays until its root is next laid out
+    /// for real (a new space, or something under it changed), so the
+    /// styles keep matching the frames the pass left and the root stays
+    /// clean: giving the width back at once marked the root dirty after
+    /// every compute, and the next one laid it out twice again. A style
+    /// written to the node gives its pin back first ([`Self::write_style`]),
+    /// as a backend width replaces it and removing the node drops it.
+    parity_pins: HashMap<NodeId, Dimension>,
     /// Nodes marked as horizontal scroll viewports (`overflow-x:
     /// scroll`). Their direct children hold content that is *meant* to
     /// be wider than the viewport (so it can scroll), so those children
@@ -663,11 +711,14 @@ impl LayoutTree {
             taffy_passes: 0,
             #[cfg(test)]
             table_pins: 0,
+            #[cfg(test)]
+            clean_computes: 0,
             auto_width: HashSet::new(),
             auto_height: HashSet::new(),
             auto_max_width: HashSet::new(),
             capped_percent_width: HashSet::new(),
             percent_child: HashSet::new(),
+            parity_pins: HashMap::new(),
             hscroll_parents: HashSet::new(),
             fill_seeded: HashMap::new(),
             flex_set_by_layer: HashSet::new(),
@@ -1225,6 +1276,7 @@ impl LayoutTree {
         self.auto_max_width.remove(&node.0);
         self.capped_percent_width.remove(&node.0);
         self.percent_child.remove(&node.0);
+        self.parity_pins.remove(&node.0);
         self.hscroll_parents.remove(&node.0);
         self.fill_seeded.remove(&node.0);
         self.flex_set_by_layer.remove(&node.0);
@@ -1551,6 +1603,10 @@ impl LayoutTree {
         } else {
             auto.insert(node.0);
         }
+        if horizontal {
+            // The width written below replaces any parity pin.
+            self.parity_pins.remove(&node.0);
+        }
         let Ok(existing) = self.tree.style(node.0) else { return };
         let mut style = existing.clone();
         let slot = if horizontal { &mut style.size.width } else { &mut style.size.height };
@@ -1596,8 +1652,11 @@ impl LayoutTree {
             node.0
         );
         let mut existing = self.tree.style(node.0).cloned().unwrap_or_default();
-        // The author's own width and max, not its table's track.
-        if self.unstretch(node.0) {
+        // The author's own width and max, not its table's track or a parity
+        // pass's pin.
+        let unstretched = self.unstretch(node.0);
+        let unpinned = self.unpin_parity(node.0);
+        if unstretched || unpinned {
             existing = self.tree.style(node.0).cloned().unwrap_or_default();
         }
         let mut style = existing.clone();
@@ -2718,23 +2777,28 @@ impl LayoutTree {
         let settled = self.tables_settled.get(&root.0) == Some(&(width, height))
             && !self.tree.dirty(root.0).unwrap_or(true);
         let current = self.tree.style(root.0).cloned().unwrap_or(Style::default());
-        let mut style = current.clone();
-        if self.auto_width.contains(&root.0) {
-            style.size.width = Dimension::length(width);
+        if settled && self.filled_root_style(root.0, &current, width, height) == current {
+            // Nothing under the root changed since it was laid out in this
+            // space: every frame stands, and so do the parity pins that made
+            // them. Taffy would hit the root's cache, then still round every
+            // node.
+            #[cfg(test)]
+            {
+                self.clean_computes += 1;
+            }
+            phase_timer::count("layout_compute_clean");
+            return;
         }
-        if self.auto_height.contains(&root.0) {
-            style.size.height = Dimension::length(height);
-        }
+        // Laid out again: the parity passes below start from the author's
+        // widths, and pin afresh where they still bind.
+        let mut within = Within::new(root.0);
+        self.release_parity_pins(&mut within);
+        let current = self.tree.style(root.0).cloned().unwrap_or(Style::default());
+        let style = self.filled_root_style(root.0, &current, width, height);
         // Only when it changed: `set_style` marks the root dirty, and an
         // unconditional write made every compute relay the root out.
         if style != current {
             self.tree.set_style(root.0, style).expect("taffy set_style");
-        } else if settled {
-            // Nothing under the root changed since it was laid out in this
-            // space: every frame stands. Taffy would hit the root's cache,
-            // then still round every node.
-            phase_timer::count("layout_compute_clean");
-            return;
         }
 
         let space = Size {
@@ -2766,11 +2830,18 @@ impl LayoutTree {
         // height is measured at the same width the box renders at. We only act
         // when a cap bound (resolved width == the px max), so a viewport
         // narrower than the cap — where the percent already governs and the
-        // height is correct — pays nothing. Restoring the percent afterwards
-        // keeps the node responsive on the next pass (a new viewport width).
+        // height is correct — pays nothing. The pin stays until the root is
+        // laid out again (see `parity_pins`), which gives the percent back,
+        // so a new viewport width re-resolves the cap fresh.
         if !self.capped_percent_width.is_empty() {
-            let mut pins: Vec<(NodeId, Dimension)> = Vec::new();
-            for &n in &self.capped_percent_width {
+            let capped: Vec<NodeId> = self
+                .capped_percent_width
+                .iter()
+                .copied()
+                .filter(|&n| within.contains(&self.tree, n))
+                .collect();
+            let mut pinned_any = false;
+            for n in capped {
                 let (Ok(layout), Ok(style)) = (self.tree.layout(n), self.tree.style(n)) else {
                     continue;
                 };
@@ -2779,13 +2850,14 @@ impl LayoutTree {
                 let bound = matches!(style.max_size.width.expand(), ExpandedLengthPercentageAuto::Length(m)
                     if resolved_w + 0.5 >= m && resolved_w.is_finite());
                 if bound {
-                    pins.push((n, style.size.width));
                     let mut pinned = style.clone();
+                    self.parity_pins.entry(n).or_insert(style.size.width);
                     pinned.size.width = Dimension::length(resolved_w);
                     let _ = self.tree.set_style(n, pinned);
+                    pinned_any = true;
                 }
             }
-            if !pins.is_empty() {
+            if pinned_any {
                 let _t = PhaseTimer::start("layout_capped_width_pass");
                 let mut measures = std::mem::take(&mut self.measures);
                 self.tree
@@ -2794,20 +2866,23 @@ impl LayoutTree {
                     })
                     .expect("taffy compute_layout (capped-width pass)");
                 self.measures = measures;
-                // Restore the percent widths so the next `compute()` (a resize
-                // to a new viewport) re-resolves the cap fresh. This marks the
-                // nodes dirty but leaves the just-computed frames intact for
-                // `frame_of` until that next pass.
-                for (n, original_w) in pins {
-                    if let Ok(mut style) = self.tree.style(n).cloned() {
-                        style.size.width = original_w;
-                        let _ = self.tree.set_style(n, style);
-                    }
-                }
             }
         }
 
-        self.percent_child_pass(root.0, space);
+        self.percent_child_pass(root.0, space, &mut within);
+    }
+
+    /// `current` with the root fill applied: the `Auto` axes take the
+    /// viewport.
+    fn filled_root_style(&self, root: NodeId, current: &Style, width: f32, height: f32) -> Style {
+        let mut style = current.clone();
+        if self.auto_width.contains(&root) {
+            style.size.width = Dimension::length(width);
+        }
+        if self.auto_height.contains(&root) {
+            style.size.height = Dimension::length(height);
+        }
+        style
     }
 
     /// CSS-parity pass for a percentage-width child of a shrink-to-fit
@@ -2816,16 +2891,19 @@ impl LayoutTree {
     /// its content box is pinned to the width Taffy resolved for it (its
     /// used, fit-content width) and the tree is laid out again: with a
     /// definite width the child's percentage resolves while the parent's
-    /// height is measured, as a browser does. The pins come off afterwards
-    /// so the next pass re-resolves the parent's width from its content.
-    /// Acts only where a child overflowed, so a tree without the pattern
-    /// pays one set walk.
-    fn percent_child_pass(&mut self, root: NodeId, space: Size<AvailableSpace>) {
+    /// height is measured, as a browser does. The pins stay until the root
+    /// is laid out again (see `parity_pins`), which gives each parent its
+    /// `auto` width back to re-resolve from its content. Acts only where a
+    /// child under `root` overflowed, so a tree without the pattern pays
+    /// one set walk.
+    fn percent_child_pass(&mut self, root: NodeId, space: Size<AvailableSpace>, within: &mut Within) {
         if self.percent_child.is_empty() {
             return;
         }
+        let children: Vec<NodeId> =
+            self.percent_child.iter().copied().filter(|&n| within.contains(&self.tree, n)).collect();
         let mut pins: Vec<(NodeId, Dimension)> = Vec::new();
-        for &child in &self.percent_child {
+        for child in children {
             let Some(parent) = self.tree.parent(child) else { continue };
             if pins.iter().any(|(p, _)| *p == parent) {
                 continue;
@@ -2854,10 +2932,11 @@ impl LayoutTree {
             return;
         }
         let _t = PhaseTimer::start("layout_percent_child_pass");
-        for &(parent, _) in &pins {
+        for &(parent, original_w) in &pins {
             if let (Ok(layout), Ok(style)) = (self.tree.layout(parent), self.tree.style(parent)) {
                 let mut pinned = style.clone();
                 pinned.size.width = Dimension::length(layout.size.width);
+                self.parity_pins.entry(parent).or_insert(original_w);
                 let _ = self.tree.set_style(parent, pinned);
             }
         }
@@ -2866,14 +2945,6 @@ impl LayoutTree {
             .compute_layout_with_measure(root, space, |inputs, node_id, _ctx, style| measures.leaf(inputs, node_id, style))
             .expect("taffy compute_layout (percent-child pass)");
         self.measures = measures;
-        // As in the capped-width pass: restoring marks the parents dirty
-        // and leaves this pass's frames in place for `frame_of`.
-        for (parent, original_w) in pins {
-            if let Ok(mut style) = self.tree.style(parent).cloned() {
-                style.size.width = original_w;
-                let _ = self.tree.set_style(parent, style);
-            }
-        }
     }
 
     /// Lay `root` out in `space`, resolving the tables under it.
@@ -3346,6 +3417,29 @@ impl LayoutTree {
             let _ = self.tree.set_style(cell, style);
         }
         true
+    }
+
+    /// Give a node back the width a parity pass pinned over (see
+    /// `parity_pins`). Whether it held a pin.
+    fn unpin_parity(&mut self, node: NodeId) -> bool {
+        let Some(width) = self.parity_pins.remove(&node) else { return false };
+        if let Ok(mut style) = self.tree.style(node).cloned() {
+            style.size.width = width;
+            let _ = self.tree.set_style(node, style);
+        }
+        true
+    }
+
+    /// Give back every parity pin under `within`'s root.
+    fn release_parity_pins(&mut self, within: &mut Within) {
+        if self.parity_pins.is_empty() {
+            return;
+        }
+        let under: Vec<NodeId> =
+            self.parity_pins.keys().copied().filter(|&n| within.contains(&self.tree, n)).collect();
+        for n in under {
+            self.unpin_parity(n);
+        }
     }
 
     /// Size a table's columns from its cells' content and its width `w`, and
@@ -8869,6 +8963,118 @@ mod tests {
         t.mark_dirty(leaves[3]);
         t.compute(root, 390.0, 700.0);
         assert_eq!(t.taffy_passes, passes + 2);
+    }
+
+    /// A root that takes both CSS-parity passes: a `width: 100%` column
+    /// capped at 300 holding wrapping text (the capped-width pass), and a
+    /// shrink-to-fit parent whose percentage child wraps its label (the
+    /// percent-child pass). Returns the root, the column, the parent and
+    /// its label.
+    fn parity_root(t: &mut LayoutTree) -> (LayoutNode, LayoutNode, LayoutNode, LayoutNode) {
+        let root = t.new_node();
+        let column = t.new_node();
+        let cs = StyleRules { width: Some(pct(100.0)), max_width: Some(px(300.0)), ..Default::default() };
+        t.set_style(column, &cs);
+        t.add_child(root, column);
+        let prose = t.new_node();
+        // 1400 wide on one line.
+        t.set_text_measure_fn(prose, Rc::new(|wrap| wrapped(200, wrap)));
+        t.add_child(column, prose);
+
+        let outer = t.new_node();
+        let os = StyleRules {
+            align_self: Some(runtime_shared::AlignSelf::FlexEnd),
+            align_items: Some(runtime_shared::AlignItems::FlexEnd),
+            min_width: Some(px(0.0)),
+            max_width: Some(pct(85.0)),
+            ..Default::default()
+        };
+        t.set_style(outer, &os);
+        t.add_child(root, outer);
+        let inner = t.new_node();
+        let is = StyleRules { min_width: Some(px(0.0)), max_width: Some(pct(85.0)), ..Default::default() };
+        t.set_style(inner, &is);
+        t.add_child(outer, inner);
+        let label = t.new_node();
+        // 105 wide on one line: the inner's 85% of that wraps it.
+        t.set_text_measure_fn(label, Rc::new(|wrap| wrapped(15, wrap)));
+        t.add_child(inner, label);
+        (root, column, outer, label)
+    }
+
+    /// The parity passes pinned widths, laid the root out again, then
+    /// wrote the widths back with `set_style`, which marked the root dirty
+    /// again. Every later compute of that root ran two full passes where it
+    /// had nothing to do, a backend's skip of clean roots never applied,
+    /// and another root's compute ran the passes over this root's nodes.
+    #[test]
+    fn regression_parity_passes_leave_their_root_clean() {
+        let mut t = LayoutTree::new();
+        let (b, column, outer, label) = parity_root(&mut t);
+        let a = t.new_node();
+        let leaf = t.new_node();
+        t.set_text_measure_fn(leaf, Rc::new(|wrap| wrapped(10, wrap)));
+        t.add_child(a, leaf);
+
+        t.compute(b, 676.0, 800.0);
+        // Both passes ran: the column's text is measured at the capped
+        // width (5 lines), and the parent contains its wrapped label.
+        assert_eq!((t.frame_of(column).width, t.frame_of(column).height), (300.0, 90.0));
+        assert_eq!(t.frame_of(outer).height, 36.0);
+        t.compute(a, 676.0, 800.0);
+        assert!(!t.is_dirty(b), "the parity passes left their root dirty");
+        assert!(!t.is_dirty(a));
+
+        let (passes, cleans) = (t.taffy_passes, t.clean_computes);
+        let frames = (t.frame_of(column), t.frame_of(outer), t.frame_of(label));
+        t.compute(b, 676.0, 800.0);
+        t.compute(a, 676.0, 800.0);
+        assert_eq!(t.clean_computes, cleans + 2, "an unchanged root is laid out again");
+        assert_eq!(t.taffy_passes, passes);
+        assert_eq!((t.frame_of(column), t.frame_of(outer), t.frame_of(label)), frames);
+    }
+
+    /// The pins a parity pass leaves come off when the root is laid out
+    /// in a new space: the column follows the viewport under its cap.
+    #[test]
+    fn parity_pins_come_off_for_a_new_space() {
+        let mut t = LayoutTree::new();
+        let (b, column, outer, _) = parity_root(&mut t);
+        t.compute(b, 676.0, 800.0);
+        t.compute(b, 200.0, 800.0);
+        // The percent governs: 200 wide, 7 lines.
+        assert_eq!((t.frame_of(column).width, t.frame_of(column).height), (200.0, 126.0));
+        assert_eq!(t.frame_of(outer).height, 36.0);
+        t.compute(b, 676.0, 800.0);
+        assert_eq!((t.frame_of(column).width, t.frame_of(column).height), (300.0, 90.0));
+    }
+
+    /// A new author style on a pinned node replaces the pin, and the
+    /// node's next layout is the new style's.
+    #[test]
+    fn restyling_a_parity_pinned_node_replaces_its_pin() {
+        let mut t = LayoutTree::new();
+        let (b, column, _, _) = parity_root(&mut t);
+        t.compute(b, 676.0, 800.0);
+        let cs = StyleRules { width: Some(pct(50.0)), max_width: Some(px(300.0)), ..Default::default() };
+        t.set_style(column, &cs);
+        t.compute(b, 400.0, 800.0);
+        assert_eq!(t.frame_of(column).width, 200.0, "50% of 400, under the cap");
+    }
+
+    /// A shrink-to-fit parent pinned at its fit-content width takes its
+    /// width from its content again once that content changes.
+    #[test]
+    fn a_fit_content_pin_follows_new_content() {
+        let mut t = LayoutTree::new();
+        let (b, _, outer, label) = parity_root(&mut t);
+        t.compute(b, 676.0, 800.0);
+        assert_eq!(t.frame_of(outer).width, 105.0);
+        t.set_text_measure_fn(label, Rc::new(|wrap| wrapped(40, wrap)));
+        t.mark_dirty(label);
+        t.compute(b, 676.0, 800.0);
+        assert_eq!(t.frame_of(outer).width, 280.0, "the parent fits its new label");
+        assert_eq!(t.frame_of(outer).height, 36.0);
     }
 
     /// The root fill (`Auto` axes take the viewport) still follows the
