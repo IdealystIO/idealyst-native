@@ -34,7 +34,7 @@ thin root over `runtime_vocabulary::glue` — the implementations live here:
 
 | You need… | Use | Notes |
 | --- | --- | --- |
-| Derived value read in many places / expensive | `memo(move \|\| expr)` → `Memo<T>` (use `.read_only()` for `ReadSignal<T>`) | change-gated (`PartialEq`); `memo_with(eq,f)` for no-`PartialEq`. Body must be pure — **no `.set()` inside** (panics); output is read-only by type. |
+| Derived value read in many places / expensive | `memo(move \|\| expr)` → `Memo<T>` (use `.read_only()` for `ReadSignal<T>`) | change-gated (`PartialEq`); `memo_with(eq,f)` picks the comparison (the type still needs `PartialEq`; wrap one that has none in `ByIdentity`). Body must be pure: **no `.set()` inside**. Nothing catches one, unless it makes the memo feed itself. Output is read-only by type. |
 | Prove a prop/handle only reads (or only writes) | `.read_only()` / `.write_only()` / `.split()` | zero-cost newtypes over the same slot; `ReadSignal` props for observe-only, `WriteSignal` for report-up. Unified `Signal` stays right for two-way (`CheckboxProps.value`). |
 | Inline live prop value from a computed expr | `rx!(expr)` | = `LiveValue::derive(move \|\| expr)`: owned, converts into a `Reactive` prop or a `LiveValue` data field, works outside a build. `let x: Reactive<T> = rx!(…)` needs `.into()`. Bare `Signal` prop is already live. |
 | Read a signal without subscribing | `untrack(\|\| s.get())` | |
@@ -43,7 +43,7 @@ thin root over `runtime_vocabulary::glue` — the implementations live here:
 | Async data keyed on signals | `resource(deps, \|v, _\| fetch(v))` → `Resource<T,E>` | `Loading/Error/Success/Idle`. Dep change, `refetch()` and unmount DROP the in-flight fetch (its request aborts): a fetcher may stop at any `.await`, so no writes in it. Not an `effect!` + `spawn_then` load (lint `load-in-effect`). |
 | A user action (save, submit, filter, load more) | `mutation(handler).concurrency(Concurrency::…)` | `All` (default, never drops), `Latest` (newer trigger / unmount drops the run), `IgnoreWhileBusy` (extra triggers ignored), `Queue` (one at a time, in order). `.named(id)` for robot waits; `try_trigger` / `try_run`. |
 | A loop / stream / long poll that stops with its screen | `spawn_scoped(fut)` → `ScopedTask` | dropped at scope teardown (and at the re-run of the effect that spawned it); may write signals after `.await`. Never for saves. |
-| Pass a value down the scope tree | `provide(v)` / `inject::<T>()` / `inject_or` / `with_inject` | keyed by TYPE — newtype to disambiguate; panics outside a scope. Follows the tree: visible to what the provider builds, not to siblings built after it. The entry is **owned by the providing scope** (retracted on its drop), like a signal. World-lifetime service ⇒ `unscoped(\|\| provide(v))`; bounded region ⇒ wrap the `provide` in its own `collect_owned`. |
+| Pass a value down the scope tree | `provide(v)` / `inject::<T>()` (an `Option`) | keyed by TYPE — newtype to disambiguate; panics outside a scope. Follows the tree: visible to what the provider builds, not to siblings built after it. The entry is **owned by the providing scope** (retracted on its drop), like a signal. World-lifetime service ⇒ `unscope(\|\| provide(v))`; bounded region ⇒ wrap the `provide` in its own `collect_owned`. |
 | Two-way reactive subtree | `if cond.get() { … } else { … }` inside `ui!` | lowers to `when`; dispose-on-hide. Don't hand-call `when` (lint `prefer-ui-control-flow`). |
 | Multi-way reactive subtree | `match key.get() { … }` inside `ui!` | lowers to `switch`; key is `PartialEq`. Hand-call `switch` only for the two cases in `idea-ui/src/components/mod.rs`, with a `-- reason` suppression. |
 | Several siblings from one `#[component]` | `fragment(children)` | layout-transparent, built once, not reconciled. |
@@ -68,7 +68,7 @@ The anchored fallback rebuilds rows and loses their state.
 - **`set` is equality-guarded** — `.set(v)` (`T: PartialEq`) skips the fan-out
   when the value is unchanged. A same-value write used as a retrigger must be
   explicit: `touch()` (notify, no write), `set_always(v)` (write + always
-  notify; also the only setter for non-`PartialEq` `T`), `set_untracked(v)`
+  notify), `set_untracked(v)`
   (write, never notify). `update(|&cur| next)` is guarded the same way and
   composes on the staged value. Diverges from Leptos.
 - **Writes are staged; reads see the committed value** — `s.set(v)` then
@@ -103,8 +103,8 @@ The anchored fallback rebuilds rows and loses their state.
   `Ref::with` / `handle.with` closure, which holds the arena borrow. Read the
   value out, close the `with`, then `set`. The `is_reactive_busy` guard does NOT
   catch this.
-- **Panic inside a `memo`** → you wrote `.set()`/`.update()` in the compute
-  body. Memos are pure derivations.
+- **A `memo` that panics after 100 runs** → its body writes a signal it also
+  reads. A write to any other signal goes unnoticed, so keep the body pure.
 - **A mutual write-loop panics (flush round limit 100), not hangs** — look for
   A→B→A. Re-entering `flush` on the same world from inside its own effect also
   panics; writes staged during a flush land in that flush's next round.
