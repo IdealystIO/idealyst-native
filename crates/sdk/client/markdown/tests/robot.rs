@@ -9,9 +9,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use host_mock::Harness;
-use markdown::{markdown, LinkAction};
+use markdown::{markdown, LinkAction, Markdown};
 use runtime_shared::accessibility::Role;
-use runtime_vocabulary::glue::IntoElement;
+use runtime_vocabulary::glue::{BuildElement, IntoElement};
 use runtime_vocabulary::robot::{ElementKind, Query, Robot};
 
 const DOC: &str = "# Title\n\nRead [the docs](https://example.com/docs) now.\n\n- one\n- two\n\n| A | B |\n|---|---|\n| x | y |\n\n---";
@@ -96,5 +96,50 @@ fn bridge_find_element_takes_a_role_and_reports_it() {
     assert!(found.contains("\"role\":\"Header\""), "element JSON names the role: {found}");
     let bad = runtime_vocabulary::robot::bridge::invoke_command("find_element", &json!({ "role": "Nope" }));
     assert!(bad.is_err(), "an unknown role is an error, not a match-all");
+    robot.reset();
+}
+
+/// #4362: a bare address is a link like a written one: `on_link` gets its
+/// href (`http://` added to a `www.` address), and `autolinks(false)`, or
+/// the tag's `autolinks = false`, leaves it plain text.
+#[test]
+fn regression_4362_pressing_a_bare_address_hands_on_link_its_href() {
+    Robot::new().reset();
+    let h = Harness::with_registry(|r| markdown::register(r));
+    let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen = opened.clone();
+    let element = markdown("see www.example.com/a. Or https://example.org/b_(c)")
+        .on_link(Rc::new(move |target: String| {
+            seen.borrow_mut().push(target);
+            LinkAction::Handled
+        }))
+        .into_element();
+    let _realized = h.mount(element);
+    let robot = Robot::new();
+
+    for label in ["www.example.com/a", "https://example.org/b_(c)"] {
+        let link = robot.find(Query::label(label)).unwrap_or_else(|| panic!("the {label} link"));
+        assert_eq!(link.kind, ElementKind::Link);
+        robot.click(&link).expect("a robot click presses the link");
+    }
+    assert_eq!(*opened.borrow(), ["http://www.example.com/a", "https://example.org/b_(c)"]);
+    robot.reset();
+}
+
+#[test]
+fn autolinks_off_leaves_a_bare_address_plain() {
+    Robot::new().reset();
+    let h = Harness::with_registry(|r| markdown::register(r));
+    let _built = h.mount(markdown("see www.example.com").autolinks(false).into_element());
+    // The tag's props hold a `Reactive`, so it is built in the world.
+    let element = h.world.enter(|| {
+        Markdown { source: "go to https://example.org".to_string().into(), autolinks: false, ..Default::default() }
+            .build()
+    });
+    let tag = h.mount(element);
+    let robot = Robot::new();
+    assert!(robot.find(Query::label("www.example.com")).is_none());
+    assert!(robot.find(Query::label("https://example.org")).is_none());
+    drop(tag);
     robot.reset();
 }

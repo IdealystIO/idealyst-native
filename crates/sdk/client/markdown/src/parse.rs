@@ -15,6 +15,8 @@
 //!
 //! GFM tables become an [`MdBlock::Table`], one run list per cell.
 //!
+//! Bare web addresses become links (`autolink.rs`) unless turned off.
+//!
 //! Deliberately out of scope for v1 (documented in the README): images,
 //! task-list checkboxes, footnotes, and syntax highlighting of
 //! code-block bodies. These either parse to nothing or degrade to plain
@@ -24,6 +26,7 @@ use pulldown_cmark::{
     Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
 
+use crate::autolink::{self, Autolink};
 use crate::ir::{MarkdownDoc, MdAlign, MdBlock, MdListItem, MdRun};
 
 /// Parse `source`, and with it each code block's language, in the order
@@ -31,14 +34,24 @@ use crate::ir::{MarkdownDoc, MdAlign, MdBlock, MdListItem, MdRun};
 /// first word (```` ```rust ```` is `rust`), `None` for an indented block
 /// or a bare fence. Kept beside the IR, not in `MdBlock::CodeBlock`, whose
 /// fields are public.
-pub(crate) fn parse_with_langs(source: &str) -> (MarkdownDoc, Vec<Option<String>>) {
+///
+/// `autolinks` links bare web addresses ([`autolink`]).
+pub(crate) fn parse_with_langs(source: &str, autolinks: bool) -> (MarkdownDoc, Vec<Option<String>>) {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_TASKLISTS);
 
     let mut st = Builder::default();
-    for ev in Parser::new_ext(source, opts) {
+    let protected = if autolinks { autolink::protect(source, opts) } else { None };
+    let source = match protected {
+        Some((protected, links)) => {
+            st.autolinks = links;
+            std::borrow::Cow::Owned(protected)
+        }
+        None => std::borrow::Cow::Borrowed(source),
+    };
+    for ev in Parser::new_ext(&source, opts) {
         st.event(ev);
     }
     st.finish();
@@ -95,6 +108,9 @@ struct Builder {
 
     // The table being built, while one is open.
     table: Option<TableState>,
+
+    // The addresses `source`'s placeholders stand for.
+    autolinks: Vec<Autolink>,
 }
 
 /// An open GFM table: its alignments, the rows finished so far, and the
@@ -185,7 +201,7 @@ impl Builder {
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.strike += 1,
-            Tag::Link { dest_url, .. } => self.link = Some(dest_url.to_string()),
+            Tag::Link { dest_url, .. } => self.link = Some(self.restore(&dest_url)),
             Tag::Table(aligns) => {
                 // Anything still in the run buffer belongs to the text
                 // before the table, never to its first cell.
@@ -294,14 +310,44 @@ impl Builder {
 
     fn text(&mut self, t: &str) {
         if self.in_code {
-            self.code_text.push_str(t);
+            self.code_text.push_str(&self.restore(t));
             return;
         }
-        self.push_run(self.styled(t.to_string(), false));
+        // Each placeholder becomes its address as a link run of its own.
+        let mut plain = 0;
+        for (at, c) in t.char_indices() {
+            let Some(link) = autolink::placeholder(c, &self.autolinks) else { continue };
+            let mut run = self.styled(link.text.clone(), false);
+            // Inside a `[link](url)`, the address is just its words.
+            run.link.get_or_insert_with(|| link.href.clone());
+            if at > plain {
+                self.push_run(self.styled(t[plain..at].to_string(), false));
+            }
+            self.push_run(run);
+            plain = at + c.len_utf8();
+        }
+        if plain == 0 || plain < t.len() {
+            self.push_run(self.styled(t[plain..].to_string(), false));
+        }
+    }
+
+    /// `t` with each placeholder written back out as its address, for text
+    /// that can't hold a link. Holding an address as one character can
+    /// change how what follows pairs up (a backtick inside one), so a
+    /// placeholder can turn up in code.
+    fn restore(&self, t: &str) -> String {
+        let mut out = String::with_capacity(t.len());
+        for c in t.chars() {
+            match autolink::placeholder(c, &self.autolinks) {
+                Some(link) => out.push_str(&link.text),
+                None => out.push(c),
+            }
+        }
+        out
     }
 
     fn inline_code(&mut self, t: &str) {
-        self.push_run(self.styled(t.to_string(), true));
+        self.push_run(self.styled(self.restore(t), true));
     }
 
     /// Build a run carrying the current ambient inline styles.
@@ -441,7 +487,7 @@ mod tests {
     use super::*;
 
     fn doc(src: &str) -> Vec<MdBlock> {
-        parse_with_langs(src).0.blocks
+        parse_with_langs(src, true).0.blocks
     }
 
     #[test]
@@ -509,6 +555,7 @@ mod tests {
     fn code_block_languages_follow_the_code_blocks() {
         let (doc, langs) = super::parse_with_langs(
             "```rust title=x\nfn main() {}\n```\n\ntext\n\n    indented\n\n```\nbare\n```",
+            true,
         );
         let code = doc.blocks.iter().filter(|b| matches!(b, MdBlock::CodeBlock { .. })).count();
         assert_eq!(code, 3);

@@ -49,6 +49,9 @@
 //! markdown::markdown("# Hi").styles(MarkdownSlotStyles::default().root(my_root_rules()))
 //! ```
 //!
+//! Bare web addresses (`https://…`, `www.…`) are links, by GFM's autolink
+//! literal rules; [`MarkdownProps::autolinks`] turns that off.
+//!
 //! [`MarkdownProps::code_block`] renders each code block yourself, as the
 //! block it would draw plus anything around it (a copy button on hover).
 //!
@@ -56,6 +59,7 @@
 //! missed `register` fails loud.
 #![deny(missing_docs)]
 
+mod autolink;
 mod ir;
 mod parse;
 mod styles;
@@ -134,7 +138,13 @@ pub struct MarkdownProps {
     /// that sets its own `line_height` keeps it. `None`, the default,
     /// leaves the host's normal line height.
     pub line_height: Option<f32>,
-    /// Handle a link (`[x](url)`, an autolink) yourself: called with the
+    /// Turn bare web addresses in the text (`https://…`, `http://…`,
+    /// `www.…`) into links, by GFM's autolink literal rules for where an
+    /// address ends. A `www.` link goes to `http://www.…`. Text in code
+    /// spans, code blocks and `[x](url)` links is left as it is. `true`,
+    /// the default.
+    pub autolinks: bool,
+    /// Handle a link (`[x](url)`, `<url>` or a bare address) yourself: called with the
     /// link's target when the reader activates it. Return
     /// [`LinkAction::Handled`] to stop there, or [`LinkAction::Open`] to
     /// let the platform open it (a new tab on web, the system's URL
@@ -177,6 +187,7 @@ impl Default for MarkdownProps {
             source: Reactive::Static(String::new()),
             styles: MarkdownSlotStyles::default(),
             line_height: None,
+            autolinks: true,
             on_link: None,
             code_block: None,
         }
@@ -195,12 +206,12 @@ impl BuildElement for MarkdownProps {
     /// so a static source builds exactly once. Styles need no rebuild: a
     /// theme switch re-applies them in place.
     fn build(self) -> Element {
-        let MarkdownProps { source, styles, line_height, on_link, code_block } = self;
+        let MarkdownProps { source, styles, line_height, autolinks, on_link, code_block } = self;
         // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape: the rendered document per source
         switch(
             move || source.get(),
             move |src| {
-                let mut md = markdown(src.clone()).styles(styles.clone());
+                let mut md = markdown(src.clone()).styles(styles.clone()).autolinks(autolinks);
                 if let Some(multiple) = line_height {
                     md = md.line_height(multiple);
                 }
@@ -245,9 +256,10 @@ struct CodeBlockPrim {
 
 /// Author-side builder returned by [`markdown`].
 pub struct MarkdownBound {
-    doc: MarkdownDoc,
-    /// Each code block's language, in document order.
-    code_langs: Vec<Option<String>>,
+    /// Parsed in `into_element`, once the options that change the parse
+    /// are known.
+    source: String,
+    autolinks: bool,
     styles: MarkdownSlotStyles,
     line_height: Option<f32>,
     on_link: Option<LinkHandler>,
@@ -260,10 +272,9 @@ pub struct MarkdownBound {
 /// Prefer the [`Markdown`] tag for a reactive source; this is the escape
 /// hatch for one-shot rendering or custom plumbing.
 pub fn markdown(source: impl Into<String>) -> MarkdownBound {
-    let (doc, code_langs) = crate::parse::parse_with_langs(&source.into());
     MarkdownBound {
-        doc,
-        code_langs,
+        source: source.into(),
+        autolinks: true,
         styles: MarkdownSlotStyles::default(),
         line_height: None,
         on_link: None,
@@ -283,6 +294,13 @@ impl MarkdownBound {
     /// [`MarkdownProps::line_height`].
     pub fn line_height(mut self, multiple: f32) -> Self {
         self.line_height = Some(multiple);
+        self
+    }
+
+    /// Whether bare web addresses become links — see
+    /// [`MarkdownProps::autolinks`].
+    pub fn autolinks(mut self, autolinks: bool) -> Self {
+        self.autolinks = autolinks;
         self
     }
 
@@ -317,15 +335,16 @@ impl IntoElement for MarkdownBound {
     fn into_element(self) -> Element {
         let styles: SharedStyles = Rc::new(self.styles);
         let line_height = self.line_height;
+        let (doc, code_langs) = crate::parse::parse_with_langs(&self.source, self.autolinks);
         let code_blocks: Vec<Element> = match &self.code_block {
             None => Vec::new(),
             Some(render) => {
-                let texts = self.doc.blocks.iter().filter_map(|block| match block {
+                let texts = doc.blocks.iter().filter_map(|block| match block {
                     MdBlock::CodeBlock { text } => Some(text),
                     _ => None,
                 });
                 texts
-                    .zip(self.code_langs.iter().cloned().chain(std::iter::repeat(None)))
+                    .zip(code_langs.iter().cloned().chain(std::iter::repeat(None)))
                     .map(|(text, lang)| {
                         let block =
                             item(CodeBlockPrim { text: text.clone(), styles: styles.clone(), line_height }, Vec::new());
@@ -336,7 +355,7 @@ impl IntoElement for MarkdownBound {
         };
         item(
             MarkdownPrim {
-                doc: self.doc,
+                doc,
                 styles,
                 line_height,
                 on_link: self.on_link,

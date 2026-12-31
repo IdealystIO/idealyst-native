@@ -148,7 +148,8 @@ the item's text after the block continues as an unmarked row at the
 item's depth. Numbering carries on across the split.
 
 **Inline:** bold, italic, bold+italic, inline code, links (link color +
-underline, and openable — see below), strikethrough (GFM), soft/hard breaks.
+underline, and openable — see below), bare web addresses as links (see
+below), strikethrough (GFM), soft/hard breaks.
 
 ## Links
 
@@ -177,7 +178,31 @@ ui! {
 }
 ```
 
-The low-level builder takes it too: `markdown(src, theme).on_link(handler)`.
+The low-level builder takes it too: `markdown(src).on_link(handler)`.
+
+### Bare web addresses
+
+`https://…`, `http://…` and `www.…` written as plain text are links too, by
+GFM's [autolink literal](https://github.github.com/gfm/#autolinks-extension-)
+rules. A `www.` link goes to `http://www.…`, and that is what `on_link`
+gets.
+
+- An address starts a line or follows whitespace, `*`, `_`, `~` or `(`.
+- Its domain needs a period, with no `_` in the last two segments, so
+  `http://localhost:3000` stays plain (`<http://localhost:3000>` links it).
+- It runs to whitespace or `<`. Then trailing `?` `!` `.` `,` `:` `*` `_`
+  `~`, a `)` with no `(` of its own and a trailing `&name;` are left out. A
+  trailing quote or lone `;` is part of the address.
+- Text in code spans, code blocks, written links and images is left as it is.
+- The email and `ftp://` forms in the same GFM section are not recognised.
+
+Turn it off with `Markdown(source = text, autolinks = false)` or
+`markdown(src).autolinks(false)`. `[x](url)` and `<url>` links are
+unaffected.
+
+The parser does this (`autolink.rs`): each address is held as one private-use
+character while `pulldown-cmark` reads the source, so `…/__init__.py` is not
+split into bold text.
 
 ## Code block actions
 

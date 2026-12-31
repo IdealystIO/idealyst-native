@@ -11,6 +11,17 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`Markdown` turns bare web addresses into links** (`markdown` minor,
+  `mcp-catalog` patch; #4362). `https://…`, `http://…` and `www.…` in text are
+  links by GFM's autolink literal rules, on by default, and are pressed through
+  `on_link` like any other. `www.` links go to `http://www.…`. Code spans, code
+  blocks and written links are unchanged. An address whose domain has no period
+  (`http://localhost:3000`) stays plain.
+  - New: `MarkdownProps::autolinks` / `MarkdownBound::autolinks`; `false`
+    turns it off.
+  - **Breaking** for code that writes out every field of `MarkdownProps`: end
+    the literal with `..Default::default()`.
+
 - **`DrillSheet` keeps one height across its levels and pushes panes like a
   stack** (`idea-ui-layout` major, `idea-ui` minor; #4316). A pane slides in
   from the right while the root drifts left under it, and back reverses that;
