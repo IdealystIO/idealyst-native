@@ -83,6 +83,16 @@ pub struct UiLabels {
     /// A table pager's count, from the visible window, the total and
     /// the table's noun. See [`PagerCount`].
     pub pager_count: Rc<dyn Fn(PagerCount<'_>) -> (String, String)>,
+    /// A slider's value where its `value_text` doesn't word it, from where
+    /// it sits in its range, `0.0` at `min` to `1.0` at `max`: "40%".
+    pub slider_percent: Rc<dyn Fn(f32) -> String>,
+    /// A named slider's accessible label, from its name and its worded
+    /// value: "Volume, 40%". An unnamed slider's label is the value alone.
+    pub slider_label: Rc<dyn Fn(&str, &str) -> String>,
+    /// The assistive-tech action that moves a slider one step up.
+    pub increase: String,
+    /// The assistive-tech action that moves a slider one step down.
+    pub decrease: String,
 }
 
 /// What a table pager's count says, as its bold lead and muted tail.
@@ -139,6 +149,10 @@ impl UiLabels {
                 PagerCount::All { total, noun } => (format!("{total} {noun}"), String::new()),
                 PagerCount::Window { window, total, noun } => (window.to_string(), format!("of {total} {noun}")),
             }),
+            slider_percent: Rc::new(|fraction| format!("{}%", (fraction * 100.0).round() as i32)),
+            slider_label: Rc::new(|name, value| format!("{name}, {value}")),
+            increase: "Increase".to_string(),
+            decrease: "Decrease".to_string(),
         }
     }
 }

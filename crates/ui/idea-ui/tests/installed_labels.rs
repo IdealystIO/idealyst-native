@@ -9,7 +9,7 @@ use idea_ui::components::table::{pager_count_text, TableCards, TableCardsProps};
 use idea_ui::date::{format_date, CivilDate};
 use idea_ui::{
     install_idea_theme, install_ui_labels, light_theme, Autocomplete, Calendar, DateLabels, Pagination, PagerCount,
-    RowId, SelectOption, Table, TableCell, TableCellProps, TableColumn, TableProps, TableRow, TableRowProps,
+    RowId, SelectOption, Slider, Table, TableCell, TableCellProps, TableColumn, TableProps, TableRow, TableRowProps,
     UiLabels,
 };
 use runtime_core::{signal, ui, Element, Signal};
@@ -140,4 +140,39 @@ fn without_an_install_the_labels_are_english() {
     named("Previous page");
     named("Next page");
     assert_eq!(pager_count_text(0, 25, 6, "projects").0, "6 projects");
+}
+
+/// A slider speaks its value and names its step actions in the installed
+/// words, and a key press reaches the backend as the new spoken value.
+#[test]
+fn slider_speaks_the_installed_words() {
+    use runtime_core::accessibility::Role;
+    use runtime_core::primitives::key::{KeyEvent, KeyOutcome};
+
+    let mut fr = UiLabels::english();
+    fr.slider_percent = Rc::new(|fraction| format!("{} %", (fraction * 100.0).round() as i32));
+    fr.slider_label = Rc::new(|name, value| format!("{name} : {value}"));
+    fr.increase = "Augmenter".to_string();
+    fr.decrease = "Diminuer".to_string();
+    install_ui_labels(fr);
+
+    let (h, _r) = mount(|| {
+        let volume = signal(0.4_f32);
+        ui! {
+            Slider(
+                value = volume,
+                on_change = move |v: f32| volume.set(v),
+                accessibility_label = Some("Volume".to_string()),
+            )
+        }
+    });
+    let a11y = h.a11y_by_label("Volume : 40 %").expect("the slider speaks the installed words");
+    assert_eq!(a11y.role, Some(Role::Slider));
+    let names: Vec<&str> = a11y.actions.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Augmenter", "Diminuer"]);
+
+    let (_, down, _) = h.view_key_handlers(0);
+    assert_eq!(down.expect("the slider answers keys")(&KeyEvent::new("ArrowRight")), KeyOutcome::PreventDefault);
+    h.flush();
+    assert!(h.a11y_by_label("Volume : 41 %").is_some(), "the backend hears the stepped value");
 }

@@ -327,7 +327,12 @@ pub fn slider() -> Element {
                 fixed px `width` so the drag math (`x / width`) stays stable.".to_string())
             DemoSurface {
                 Stack(gap = StackGap::Md) {
-                    Slider(value = volume, on_change = on_volume.clone(), tone = tone::Primary)
+                    Slider(
+                        value = volume,
+                        on_change = on_volume.clone(),
+                        tone = tone::Primary,
+                        accessibility_label = Some("Volume".to_string()),
+                    )
                     readout
                 }
             }
@@ -339,6 +344,33 @@ ui! {
         value = volume,
         on_change = on_volume,
         tone = tone::Primary,
+        accessibility_label = Some("Volume".to_string()),
+    )
+}"##.to_string())
+        }
+    }, ui! {
+        Section(title = "Keyboard and screen readers".to_string()) {
+            P(content = "The drag area is a focus stop with the slider role. The arrow keys \
+                step by `step` (a hundredth of the range when continuous; right and up \
+                increase), Page Up and Page Down move a tenth of the range, and Home and \
+                End go to the ends. While focused, the thumb wears the theme's focus \
+                ring. A screen reader announces `accessibility_label` and the value: \
+                \"Volume, 40%\". `value_text` words the value (\"3 stars\"); without it the \
+                value is the percent of the range. The slider also carries Increase and \
+                Decrease actions for assistive tech, but no backend passes custom \
+                actions on to the platform yet, so a phone screen reader's swipe \
+                doesn't step it. The words come from the installed labels \
+                (`slider_percent`, `slider_label`, `increase`, `decrease`), so an app \
+                translates them once.".to_string())
+            CodePanel(src = r##"ui! {
+    Slider(
+        value = rating,
+        on_change = on_rating,
+        min = 1.0,
+        max = 5.0,
+        step = 1.0,
+        accessibility_label = Some("Rating".to_string()),
+        value_text = Some(Rc::new(|v: f32| format!("{v} stars")) as Rc<dyn Fn(f32) -> String>),
     )
 }"##.to_string())
         }
@@ -380,7 +412,7 @@ ui! {
                 Prop { name: "on_change", ty: "Rc<dyn Fn(f32)>",   desc: "Fires with the new value while the user drags." },
                 Prop { name: "min",       ty: "f32",               desc: "Lower bound. Default: 0.0." },
                 Prop { name: "max",       ty: "f32",               desc: "Upper bound. Default: 1.0." },
-                Prop { name: "step",      ty: "f32",               desc: "Snap increment. 0.0 (default) is continuous." },
+                Prop { name: "step",      ty: "f32",               desc: "Snap increment and arrow-key step. 0.0 (default) is continuous; the arrows then step a hundredth of the range. The last value is the last step not past max." },
                 Prop { name: "width",     ty: "f32",               desc: "Track width in px. Default: 184.0 — fixed so drag math stays stable." },
                 Prop { name: "tone",      ty: "ToneRef",           desc: "Semantic palette for the fill + thumb. Default: Primary." },
                 Prop { name: "variant",   ty: "SliderVariant",       desc: "Surface skeleton. Default: Filled." },
@@ -390,6 +422,8 @@ ui! {
                 Prop { name: "trailing_icon", ty: "Option<IconData>", desc: "Muted icon right of the track." },
                 Prop { name: "thumb_icon",    ty: "Option<IconData>", desc: "Icon inside the thumb, tinted with the variant foreground. Grows the thumb (Sm 20 / Md 24 / Lg 28 px)." },
                 Prop { name: "test_id", ty: "Option<&'static str>", desc: "Robot / E2E id on the drag container (the view with the touch handler)." },
+                Prop { name: "accessibility_label", ty: "Option<String>", desc: "The slider's accessible name, announced before the value (\"Volume, 40%\")." },
+                Prop { name: "value_text", ty: "Option<Rc<dyn Fn(f32) -> String>>", desc: "Words the value for assistive tech (\"3 stars\"). Default: the installed labels' percent of the range." },
             ])
         }
     }])

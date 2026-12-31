@@ -221,7 +221,7 @@ impl P {
     }
 }
 
-pub use imp::classify;
+pub use imp::{classify, keep_scope};
 
 /// The placeholder ink of every editor (`text_input` / `text_area`) in
 /// `el`'s tree, in order.
@@ -334,10 +334,17 @@ mod imp {
 
     /// Peel `Owned`/single-`Fragment` wrappers, then downcast the erased
     /// `Item` payload against each modeled prim.
+    /// Retain a component scope peeled off by hand for the rest of the
+    /// test, as [`classify`] does, so a handler taken out of its tree can
+    /// still reach the body's signals.
+    pub fn keep_scope(owned: Owned) {
+        KEEPALIVE.with(|k| k.borrow_mut().push(owned));
+    }
+
     pub fn classify(el: Element) -> P {
         match el {
             Element::Owned { element, owned, .. } => {
-                KEEPALIVE.with(|k| k.borrow_mut().push(owned));
+                keep_scope(owned);
                 classify(*element)
             }
             Element::Fragment(children) => P::Fragment { children },

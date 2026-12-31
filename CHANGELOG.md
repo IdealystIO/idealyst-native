@@ -8643,6 +8643,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **idea-ui's `Slider` can be reached by keyboard and screen reader**
+  (`idea-ui` minor; #4272). The drag area was a bare view with a touch
+  handler, with no role, focus stop, keys or value, so a VoiceOver,
+  TalkBack or keyboard user could neither find nor move it. It now has the
+  `Slider` role and a label that carries the value ("Volume, 40%"), and it
+  is a focus stop. The arrow keys step by `step` (a hundredth of the range
+  when continuous; right and up increase), Page Up / Page Down move a tenth
+  of the range, and Home / End go to the ends. While focused, the thumb
+  wears the theme's focus ring. A disabled slider leaves the tab order and
+  ignores keys.
+  - New: `SliderProps::accessibility_label` (the name) and `value_text`
+    (words the value, "3 stars"). `UiLabels` gains `slider_percent`,
+    `slider_label`, `increase` and `decrease`.
+  - With a `step` that doesn't divide the range, the far end of a drag is
+    now the last step not past `max` (0.8 for step 0.4 over 0..1), as with
+    an HTML range input. It used to report `max`, a value off the step grid.
+  - The slider also carries Increase / Decrease actions for assistive tech,
+    but no backend passes custom actions on to the platform yet (#4377), so
+    a phone screen reader's swipe doesn't step it.
 - **Reloading a page under `idealyst dev --runtime-server` no longer leaves
   the old app running** (`dev-server`; #4269). In the default per-client
   mode every connection gets its own session, and nothing closed one when
