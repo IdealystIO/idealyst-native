@@ -8,8 +8,9 @@
 //! handler focused it and blurred it at once, because the tap that dismisses
 //! the keyboard ended editing in the whole window. A test process can't send
 //! UIKit a real touch, so the test makes UIKit's calls in UIKit's order: the
-//! recognizer's delegate, the view's `touchesBegan:`, the recognizer's
-//! action. The hit-slop demo's section 12 is the check with a finger.
+//! recognizer's delegate, `touchesBegan:` on the view and up its responder
+//! chain, the recognizer's action. The hit-slop demo's section 12 is the
+//! check with a finger.
 //!
 //! A test process can't make a hardware key press (UIKit has no public way
 //! to build a `UIPress`), so the press routing (the view's handler, then the
@@ -252,7 +253,13 @@ mod imp {
     }
 
     /// A tap on `view`, as UIKit runs it: the delegate is asked, the view
-    /// gets the touch, then the recognizer fires.
+    /// gets the touch and passes it up to `host`, then the recognizer fires.
+    ///
+    /// The climb is made here. A view that doesn't consume a touch calls
+    /// `super`, and `UIResponder` passes the touches in the set to the next
+    /// responder; this set is empty, so `super` passes nothing on and a
+    /// focusable parent of `view` would never hear the tap. No view here
+    /// consumes a touch, so every responder up to `host` gets it.
     fn tap(host: &UIView, view: &UIView) {
         let mtm = MainThreadMarker::new().expect("main thread");
         let (gesture, delegate) = dismiss_recognizer(host);
@@ -263,7 +270,15 @@ mod imp {
             let receives: bool = msg_send![&delegate, gestureRecognizer: &*gesture, shouldReceiveTouch: &*touch];
             let touches: Retained<NSObject> = msg_send_id![class!(NSSet), set];
             let nil: *mut AnyObject = std::ptr::null_mut();
-            let _: () = msg_send![view, touchesBegan: &*touches, withEvent: nil];
+            let mut responder = Retained::retain(view as *const UIView as *mut UIView)
+                .map(|v| Retained::cast::<NSObject>(v));
+            while let Some(current) = responder {
+                let _: () = msg_send![&current, touchesBegan: &*touches, withEvent: nil];
+                if std::ptr::eq(Retained::as_ptr(&current).cast::<UIView>(), host) {
+                    break;
+                }
+                responder = msg_send_id![&current, nextResponder];
+            }
             if receives {
                 let _: () = msg_send![&delegate, dismiss: &*gesture];
             }
