@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (approved, D-8 and D-11) |
-| Version | 0.4.0 |
+| Version | 0.4.1 |
 | Author | "Idealyst docs system" session, Opus 5.6 |
 | LumiTask | #4358 https://lumitask.app/lumi/idealyst/p/4358 |
 | Design | Section 5, UI-1 to UI-7. [Mockups](https://claude.ai/artifact/3YcNejqKsTnSdV8yyndDhg), private to Nicho |
@@ -641,14 +641,19 @@ runs the integration and e2e tests.
   the framework's default fills a screen and takes no height from its content,
   so a chart was drawn over the source below it. By: author, while building
   WP-3.
-- **Q-2** Should each page have a "Copy as markdown" button, for pasting into
-  an agent? The export already makes that text for pages with a guide. It
-  would need the text in the site for every page, which adds to Q-1's size.
-  Owner: Nicho, who chose "Decide after sizes": left out until WP-3 has
-  numbers. Blocks: nothing. Not designed.
-- **Q-1** If page text makes `main.wasm` too large, should static export learn
-  to render lazy pages, or should text be fetched per page? Owner: Nicho, with
-  WP-3's numbers. Blocks: the SDKs after the pilots, no WP here.
+- **D-17** (answers Q-1) Page text stays in `main.wasm` for now. Measure again
+  at about 40 pages, when it would be about 1.5 MB gzipped. Why: a page adds
+  about 13 KB gzipped, and prerendered pages can be read before the file
+  arrives. By: Nicho, choosing "Keep it for now".
+- **D-18** (answers Q-2) No "Copy as markdown" button for now, and nothing is
+  built for it. By: Nicho, "I think we may want to instead find a way to just
+  parse out the docs from those components. Don't do it yet - we can hold off
+  for now, but that would allow us to do other nice stuff later". A later
+  design can start from `docs-build export` (API-9), which already reads page
+  components into markdown, though only for pages that name a guide.
+- ~~**Q-1** Should page text leave `main.wasm`?~~ Answered by D-17.
+- ~~**Q-2** Should each page have a "Copy as markdown" button?~~ Answered by
+  D-18.
 
 ## 10 Alternatives considered
 
@@ -673,3 +678,4 @@ runs the integration and e2e tests.
   `links` and `sdk`, and `platforms` holds prop names.
 - 0.4.0 2026-12-31: changes from building WP-3 (D-15, D-16), and the measured
   sizes in section 6.
+- 0.4.1 2026-12-31: Nicho answered Q-1 and Q-2 (D-17, D-18).
