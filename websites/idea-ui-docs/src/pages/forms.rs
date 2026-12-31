@@ -577,7 +577,7 @@ ui! {
                 full control, and `Adornment::Group(vec![…])` several of those side by side in one \
                 slot (how `DateInput`'s clear ✕ sits beside its calendar button). Pass \
                 `trailing_when` (or `leading_when`) to show the adornment only while a condition \
-                holds — a clear ✕ that appears once there is text; the field keeps \
+                holds; for a clear ✕ that appears once there is text, use `clearable = true`. The field keeps \
                 its layout as it comes and goes. Adornments lay out in a flex row inside the \
                 field box, so any width works.".to_string())
             DemoSurface {
@@ -776,7 +776,8 @@ ui! {
                 Prop { name: "styles",      ty: "FieldSlotStyles",           desc: "Per-instance overrides of the group / label / input / help / adornment slots." },
                 Prop { name: "secure",      ty: "bool",                      desc: "Mask the entered text (password entry)." },
                 Prop { name: "leading",     ty: "Adornment",                 desc: "Icon/element before the input (Adornment::Icon / ::element). Default None." },
-                Prop { name: "trailing",    ty: "Adornment",                 desc: "Icon/element after the input — e.g. a clear button or password-visibility toggle." },
+                Prop { name: "trailing",    ty: "Adornment",                 desc: "Icon/element after the input — e.g. a password-visibility toggle. For a clear button use clearable." },
+                Prop { name: "clearable",   ty: "bool",                      desc: "Show a clear ✕ while the field has text; pressing it calls on_change(\"\"). It sits before trailing, keeps the input focused and is disabled with the field. Its name is UiLabels::clear. Takes a Signal/rx! too. Default: false." },
                 Prop { name: "autofocus",   ty: "bool",                      desc: "Focus the input once when the Field mounts (works inside a Modal). The last autofocus field mounted wins. Default false." },
                 Prop { name: "disabled",    ty: "bool",                      desc: "Read-only and inert: not editable, not focusable, on_change never fires, dims, and disables Adornment::button. Takes a Signal/rx! too. Default: false." },
                 Prop { name: "test_id", ty: "Option<&'static str>", desc: "Robot / E2E id on the text input itself (not the label column or an adorned row), so a test's fill types into it." },

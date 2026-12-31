@@ -3123,6 +3123,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`Field(clearable = true)`** (`idea-ui` minor; #4384). The field shows a
+  clear ✕ while it holds text. Pressing it calls `on_change` with an empty
+  string and keeps the input focused. It sits where a trailing icon would,
+  before any `trailing` adornment, with a 44 pt tap area on phones, is disabled
+  with the field and is named by `UiLabels::clear`. Apps that drew their own ✕
+  with `trailing` and `trailing_when` can drop it for the prop.
+
 - **A panel for test runs: `dev_tui::test_run`** (`dev-tui` minor; spec 4383
   WP-2, #4388). Draws a run from its events: every test in every column as a
   box, the workers, a box's log or the run's, filters by suite, platform and

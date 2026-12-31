@@ -19,7 +19,7 @@
 //! (`Xs`) and a desktop width (`Lg`): the floor applies on phones and the
 //! compact size is unchanged on desktop.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -575,6 +575,138 @@ fn regression_4390_grouped_buttons_keep_separate_44_tap_areas() {
     for n in mixed.pressables() {
         assert_eq!(styles[&n].margin_left, None, "no button follows a button");
     }
+}
+
+/// #4384: `Field(clearable)` draws its ✕ only while there is text, names it,
+/// reports the empty value through `on_change`, and keeps the same input
+/// throughout.
+#[test]
+fn field_clearable_shows_a_named_x_that_clears_through_on_change() {
+    let made: Rc<Cell<Option<Signal<String>>>> = Rc::default();
+    let make = made.clone();
+    let reported: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = reported.clone();
+    let (h, _r) = mount(move || {
+        let text = signal(String::new());
+        make.set(Some(text));
+        ui! {
+            view {
+                Field(
+                    value = text,
+                    on_change = Rc::new(move |v: String| {
+                        log.borrow_mut().push(v.clone());
+                        text.set(v);
+                    }) as Rc<dyn Fn(String)>,
+                    clearable = true,
+                )
+            }
+        }
+    });
+    let text = made.get().expect("built");
+    let robot = Robot::new();
+    let clear = || Robot::new().find(Query::label("Clear").and(Query::kind(ElementKind::Pressable)));
+    let input = robot.find(Query::kind(ElementKind::TextInput)).expect("the input");
+    assert!(clear().is_none(), "no ✕ on an empty field");
+
+    h.world.enter(|| text.set("bolt".to_string()));
+    h.flush();
+    let x = clear().expect("the ✕ shows with text");
+    h.world.enter(|| text.set("bolts".to_string()));
+    h.flush();
+    assert_eq!(clear().expect("still shown").id, x.id, "typing keeps the same button");
+
+    robot.click(&clear().unwrap()).expect("the ✕ presses");
+    h.flush();
+    assert_eq!(*reported.borrow(), vec![String::new()], "cleared through on_change");
+    assert!(clear().is_none(), "and the ✕ goes with the text");
+    assert_eq!(robot.find(Query::kind(ElementKind::TextInput)).expect("the input").id, input.id);
+}
+
+/// The ✕ sits where a trailing icon would with a 44 pt tap area, keeps the
+/// input's focus, and shares the row with a trailing button without
+/// overlapping it, at every size.
+#[test]
+fn field_clearable_x_takes_the_icons_inset_and_a_44_tap_area() {
+    for size in [FieldSize::Sm, FieldSize::Md, FieldSize::Lg] {
+        let field = move |typed: &'static str, clearable: bool, trailing: Adornment| {
+            move || {
+                let text = signal(typed.to_string());
+                ui! { view { Field(value = text, size = size, clearable = clearable, trailing = trailing) } }
+            }
+        };
+        let icon = lay_out_padded(PHONE, SCREEN_PAD, field("x", false, Adornment::Icon(GLYPH)));
+        let inset = icon.insets(icon.shell_parts()[1]).1;
+
+        let alone = lay_out_padded(PHONE, SCREEN_PAD, field("x", true, Adornment::None));
+        let x = alone.pressables()[0];
+        assert_eq!(alone.insets(x).1, inset, "{size:?}: the ✕ at the icon's inset");
+        alone.assert_tap_area(x, &format!("{size:?} ✕"));
+
+        let both = lay_out_padded(PHONE, SCREEN_PAD, field("x", true, glyph_button()));
+        let buttons = both.pressables();
+        assert_eq!(buttons.len(), 2, "{size:?}: the ✕, then the author's button");
+        assert_eq!(both.insets(buttons[1]).1, inset, "{size:?}: the trailing button stays at the edge");
+        for n in buttons {
+            both.assert_tap_area(n, &format!("{size:?} ✕ beside a button"));
+        }
+
+        // Empty: the trailing button does not move, and no ✕ is drawn.
+        let empty = lay_out_padded(PHONE, SCREEN_PAD, field("", true, glyph_button()));
+        let buttons = empty.pressables();
+        assert_eq!(buttons.len(), 1, "{size:?}");
+        assert_eq!(empty.insets(buttons[0]).1, inset, "{size:?}");
+    }
+}
+
+/// A trailing button that `trailing_when` hides leaves no margin behind: the
+/// ✕ then sits at the edge.
+#[test]
+fn field_clearable_x_takes_the_edge_while_the_trailing_button_is_hidden() {
+    let field = |shown: bool| {
+        move || {
+            let text = signal("x".to_string());
+            let when: Rc<dyn Fn() -> bool> = Rc::new(move || shown);
+            let trailing = glyph_button();
+            ui! { view { Field(value = text, clearable = true, trailing = trailing, trailing_when = Some(when)) } }
+        }
+    };
+    let hidden = lay_out_padded(PHONE, SCREEN_PAD, field(false));
+    let shown = lay_out_padded(PHONE, SCREEN_PAD, field(true));
+    let x = hidden.pressables()[0];
+    assert_eq!(hidden.styles.borrow()[&x].margin_right, None);
+    assert!(shown.styles.borrow()[&shown.pressables()[0]].margin_right.is_some());
+}
+
+#[test]
+fn field_clearable_x_is_disabled_with_the_field_and_absent_by_default() {
+    let made: Rc<Cell<Option<Signal<String>>>> = Rc::default();
+    let make = made.clone();
+    let (h, _r) = mount(move || {
+        let text = signal("bolt".to_string());
+        make.set(Some(text));
+        ui! {
+            view {
+                Field(
+                    value = text,
+                    on_change = Rc::new(move |v: String| text.set(v)) as Rc<dyn Fn(String)>,
+                    clearable = true,
+                    disabled = true,
+                )
+            }
+        }
+    });
+    // A press on a disabled control is refused by the host or the gate;
+    // either way the text stays.
+    let _ = Robot::new().click(&named("Clear"));
+    h.flush();
+    let text = made.get().expect("built");
+    assert_eq!(h.world.enter(|| text.get()), "bolt", "a read-only field can't be cleared");
+
+    let (_h, _r) = mount(|| {
+        let text = signal("bolt".to_string());
+        ui! { view { Field(value = text) } }
+    });
+    assert!(Robot::new().find(Query::label("Clear")).is_none());
 }
 
 /// The field box's border width (Field's `input` slot), each side.

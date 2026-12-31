@@ -33,8 +33,8 @@ pub struct UiLabels {
     /// [`format_date`]: crate::date::format_date
     /// [`parse_date`]: crate::date::parse_date
     pub date: Rc<DateLabels>,
-    /// A ✕ that empties a field (`Autocomplete`), and a date picker's
-    /// Clear.
+    /// A ✕ that empties a field (`Field(clearable)`, `Autocomplete`), and a
+    /// date picker's Clear.
     pub clear: String,
     /// An autocomplete's chevron, which opens and closes its options.
     pub show_options: String,

@@ -51,6 +51,13 @@
 //! any slot app-wide at boot with `FieldStyles::restyle`, or one field
 //! through its `styles` prop. `Textarea` draws the same slots.
 //!
+//! ## Clearing
+//! `clearable` shows a clear ✕ while the field holds text. Pressing it calls
+//! `on_change` with an empty string, keeps the input focused, and is off while
+//! the field is disabled. It sits before any `trailing` adornment and is named
+//! by `idea_ui::UiLabels::clear`. A search or filter field wants it; a field
+//! for a title or a name usually does not.
+//!
 //! ## Adornment buttons on a phone
 //! An [`Adornment::Button`]'s box is its icon, so it sits where an
 //! [`Adornment::Icon`] sits. Its tap area reaches past that box to at least
@@ -105,6 +112,7 @@ use runtime_core::{
     FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length, Reactive, LiveValue, Signal, SlotRestyle, StyleRules, TextAlign, Tokenized, VariantEnum,
 };
 
+use crate::components::date_input::CLEAR_GLYPH;
 use crate::components::icon::Icon;
 
 /// Opacity of a disabled Field / Textarea (the input sheet's `state
@@ -132,6 +140,13 @@ const ADORNED_GAPS: [(FieldSize, f32); 3] =
 /// another one, and its one value.
 const AFTER_AXIS: &str = "after";
 const AFTER_BUTTON: &str = "button";
+
+/// The `adornment` slot's axis naming a button that another one directly
+/// follows: the `clearable` ✕ before a trailing button. Its margin is on that
+/// button, so it leaves with the ✕.
+const BEFORE_AXIS: &str = "before";
+const BEFORE_BUTTON: &str = "button";
+const BEFORE_NONE: &str = "none";
 
 /// The appearance of an adorned field's inner input: flat (`bare`) inside
 /// the row that draws the box, except an inline field's, which stays
@@ -179,8 +194,11 @@ use idea_theme::tokens;
 ///   without moving anything.
 /// - [`Adornment::Group`] — several of the above side by side in one slot.
 ///
-/// To show an adornment only while a condition holds (a clear ✕ while the
-/// field has text), pass `Field(trailing_when = …)` / `leading_when`.
+/// To clear the field, use `Field(clearable = true)` rather than a button of
+/// your own.
+///
+/// To show an adornment only while a condition holds (a scan button while the
+/// field is empty), pass `Field(trailing_when = …)` / `leading_when`.
 ///
 /// Adornments compose into a flex row alongside the input, so any width works.
 #[derive(Clone, runtime_core::Remote)]
@@ -319,36 +337,100 @@ fn render_leaves(
             vec![ui! { Icon(data = data.clone(), size = px, color = Some(muted)) }]
         }
         Adornment::Button { icon: data, label, on_press } => {
-            let px = adornment_icon_px(size);
-            let muted = adornment_icon_color();
-            let glyph = ui! { Icon(data = data.clone(), size = px, color = Some(muted)) };
-            let on_press = on_press.clone();
-            // An icon-sized pressable — no button chrome/padding, so it never
-            // inflates the field box (the whole point of `Button` vs an
-            // `IconButton` in an `Element` adornment).
             let mut style = FieldStyles::adornment().set(size);
             if std::mem::replace(after_button, true) {
                 style = style.raw(AFTER_AXIS, AFTER_BUTTON);
             }
-            let button = pressable(vec![glyph], move || on_press())
-                .with_style(style.overridden(styles.adornment.as_ref()));
-            // Bound only when the field can be disabled — an always-enabled
-            // field's button carries no disabled source (Button parity).
-            let button = match disabled.live() {
-                LiveValue::Static(false) => button,
-                LiveValue::Static(true) => button.disabled(true),
-                live => button.disabled(move || live.get()),
-            };
-            let button = match label {
-                Some(name) => button.a11y_label(name.clone()),
-                None => button,
-            };
+            let style = style.overridden(styles.adornment.as_ref());
+            let on_press = on_press.clone();
+            let button = button_adornment(data, size, label.clone(), disabled, style, move || on_press());
             vec![button.into_element()]
         }
         Adornment::Group(items) => {
             items.iter().flat_map(|a| render_leaves(a, size, disabled, styles, after_button)).collect()
         }
     }
+}
+
+/// The pressable an [`Adornment::Button`] draws: its box is the glyph, with no
+/// button chrome or padding, so it never inflates the field box (the whole
+/// point of `Button` over an `IconButton` in an [`Adornment::Element`]).
+fn button_adornment(
+    data: &IconData,
+    size: FieldSize,
+    label: Option<String>,
+    disabled: &Reactive<bool>,
+    style: impl runtime_core::IntoStyleProp,
+    on_press: impl Fn() + 'static,
+) -> runtime_core::GluePressable {
+    let px = adornment_icon_px(size);
+    let muted = adornment_icon_color();
+    let glyph = ui! { Icon(data = data.clone(), size = px, color = Some(muted)) };
+    // idealyst-lint-disable-next-line prefer-ui-macro -- the optional disabled and name bindings attach only when present
+    let button = pressable(vec![glyph], on_press).with_style(style);
+    // Bound only when the field can be disabled — an always-enabled
+    // field's button carries no disabled source (Button parity).
+    let button = match disabled.live() {
+        LiveValue::Static(false) => button,
+        LiveValue::Static(true) => button.disabled(true),
+        live => button.disabled(move || live.get()),
+    };
+    match label {
+        Some(name) => button.a11y_label(name),
+        None => button,
+    }
+}
+
+/// Whether the first thing `adornment` draws is a button.
+fn leads_with_button(adornment: &Adornment) -> bool {
+    match adornment {
+        Adornment::Button { .. } => true,
+        Adornment::Group(items) => items.iter().find(|a| !a.is_empty()).is_some_and(leads_with_button),
+        Adornment::None | Adornment::Element(_) | Adornment::Icon(_) => false,
+    }
+}
+
+/// The `clearable` ✕: one reactive region, mounted while the field holds text,
+/// whose press reports an empty value through `on_change`. It keeps the input
+/// focused, so the keyboard stays up and the next character types into the
+/// emptied field.
+fn clear_region(props: &FieldProps, size: FieldSize) -> Option<Element> {
+    if matches!(props.clearable.live(), LiveValue::Static(false)) {
+        return None;
+    }
+    let clearable = props.clearable.clone();
+    let value = props.value;
+    let on_change = props.on_change.clone();
+    let disabled = props.disabled.clone();
+    let styles = props.styles.clone();
+    // A trailing button sits right after the ✕ while it is shown.
+    let before_button = leads_with_button(&props.trailing);
+    let trailing_when = props.trailing_when.clone();
+    let clear = move || {
+        let mut style = FieldStyles::adornment().set(size);
+        if before_button {
+            style = match trailing_when.clone() {
+                None => style.raw(BEFORE_AXIS, BEFORE_BUTTON),
+                Some(shown) => style.raw_with(BEFORE_AXIS, move || if shown() { BEFORE_BUTTON } else { BEFORE_NONE }),
+            };
+        }
+        let on_change = on_change.clone();
+        button_adornment(
+            &CLEAR_GLYPH,
+            size,
+            Some(crate::labels::ui_labels().clear.clone()),
+            &disabled,
+            style.overridden(styles.adornment.as_ref()),
+            move || (on_change)(String::new()),
+        )
+        .preserves_focus(true)
+        .into_element()
+    };
+    Some(ui! {
+        if clearable.get() && !value.get().is_empty() {
+            clear()
+        }
+    })
 }
 
 /// [`render_adornment`], gated on `when` (`Field(leading_when / trailing_when)`).
@@ -682,6 +764,8 @@ fn adornment_tap_area(s: &mut SlotRestyle<'_, FieldStyles>) {
     let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
     // `Breakpoint::Xs` has no overlay: it is released everywhere already.
     let release = crate::touch::touch_target_release().axis_name();
+    // The ✕'s axis while its trailing button is hidden.
+    s.raw_arm(BEFORE_AXIS, BEFORE_NONE, StyleRules::default());
     for (size, gap) in ADORNED_GAPS {
         let key = size.as_variant_str();
         let icon = adornment_icon_px_for(key);
@@ -694,11 +778,19 @@ fn adornment_tap_area(s: &mut SlotRestyle<'_, FieldStyles>) {
             &[("size", key), (AFTER_AXIS, AFTER_BUTTON)],
             StyleRules { margin_left: px(margin), ..Default::default() },
         );
+        s.raw_compound(
+            &[("size", key), (BEFORE_AXIS, BEFORE_BUTTON)],
+            StyleRules { margin_right: px(margin), ..Default::default() },
+        );
         if let Some(release) = release {
             s.raw_compound(&[("size", key), (release, "on")], crate::touch::no_tap_area());
             s.raw_compound(
                 &[("size", key), (AFTER_AXIS, AFTER_BUTTON), (release, "on")],
                 StyleRules { margin_left: px(0.0), ..Default::default() },
+            );
+            s.raw_compound(
+                &[("size", key), (BEFORE_AXIS, BEFORE_BUTTON), (release, "on")],
+                StyleRules { margin_right: px(0.0), ..Default::default() },
             );
         }
     }
@@ -884,9 +976,10 @@ pub struct FieldProps {
     /// rebuilds or jumps. `None` (default) always shows it.
     #[prop(static)]
     pub leading_when: Option<Rc<dyn Fn() -> bool>>,
-    /// Show `trailing` only while this returns `true` — a clear ✕ while
-    /// the field has text: `trailing_when = Some(Rc::new(move ||
-    /// !query.get().is_empty()))`. Same contract as `leading_when`.
+    /// Show `trailing` only while this returns `true` — a scan button while
+    /// the field is empty: `trailing_when = Some(Rc::new(move ||
+    /// query.get().is_empty()))`. Same contract as `leading_when`. For a
+    /// clear ✕ use `clearable`.
     #[prop(static)]
     pub trailing_when: Option<Rc<dyn Fn() -> bool>>,
     /// Pin an exact minimum input height in pixels. When set, it layers a
@@ -912,6 +1005,16 @@ pub struct FieldProps {
     /// e.g. `DateInput` normalizes its text on blur. `None` (default)
     /// forwards nothing.
     pub on_focus_change: Option<Rc<dyn Fn(bool)>>,
+    /// Show a clear ✕ inside the box while the field holds text, for search
+    /// and filter fields and most free text. Pressing it calls `on_change`
+    /// with an empty string (write it to `value` as for typing), and the
+    /// input keeps focus. It sits where a trailing [`Adornment::Icon`] would,
+    /// before any `trailing` adornment, with the tap area of an
+    /// [`Adornment::Button`], and is disabled with the field. Its accessible
+    /// name is `idea_ui::UiLabels::clear`. A clearable field keeps the
+    /// adorned layout while empty. Default `false`. Reactive.
+    #[schema(constraint = "reactive: static bool or Signal/rx!")]
+    pub clearable: bool,
     /// Intercept key presses on the inner input before the platform's
     /// default handling (see [`runtime_core::primitives::key`]). Return
     /// [`KeyOutcome::PreventDefault`] to swallow a key — e.g.
@@ -998,6 +1101,7 @@ impl Default for FieldProps {
             on_paste: None,
             autofocus: false,
             disabled: Reactive::Static(false),
+            clearable: Reactive::Static(false),
             text_align: Reactive::Static(FieldAlign::default()),
             styles: Default::default(),
         }
@@ -1102,10 +1206,15 @@ pub fn Field(props: &FieldProps) -> Element {
     let secure = props.secure.clone();
     let leading = shown_adornment(&props.leading, props.leading_when.clone(), size, &props.disabled, &styles);
     let trailing = shown_adornment(&props.trailing, props.trailing_when.clone(), size, &props.disabled, &styles);
-    let adorned = !leading.is_empty() || !trailing.is_empty();
+    // The ✕ sits inward of the trailing adornment, as `DateInput`'s does.
+    let clear = clear_region(props, size);
+    // A clearable field takes its adorned layout before there is text, so
+    // the input is not swapped for another as the ✕ comes and goes.
+    let adorned = !leading.is_empty() || clear.is_some() || !trailing.is_empty();
 
     // `placeholder` is routed LIVE: a reactive source updates the native
     // placeholder in place (no rebuild); a `Static` one sets it once.
+    // idealyst-lint-disable-next-line prefer-ui-macro -- the handlers, ref and names attach only when present
     let mut input = runtime_core::text_input(value, move |v: String| (on_change)(v))
         .secure(secure)
         .keyboard(props.keyboard.clone())
@@ -1195,6 +1304,7 @@ pub fn Field(props: &FieldProps) -> Element {
             view(style = shell_style) {
                 leading
                 input_node
+                clear
                 trailing
             }
         }
