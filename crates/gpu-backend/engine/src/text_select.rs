@@ -116,15 +116,16 @@ impl WgpuBackend {
     }
 
     /// The character boundary in `node`'s text nearest the absolute point
-    /// `at`, by where the text was laid out (its content box).
+    /// `at`, by where the text was laid out (its content box), the point
+    /// taken into the text's own layout px (`placement::Drawn::local`).
     pub(crate) fn text_index_at(&self, node: &WgpuNode, at: (f32, f32)) -> usize {
-        let origin = crate::host::absolute_origin(self, node);
+        let local = crate::host::local_point(self, node, at);
         let layout = node.borrow().layout;
         let content = self.layout.content_box_of(layout);
         let mut text = self.text.borrow_mut();
         text.ensure_shaped(&mut self.font_system.borrow_mut(), layout);
         let Some(entry) = text.buffers.get(&layout) else { return 0 };
-        entry.buffer.hit(at.0 - origin.0 - content.x, at.1 - origin.1 - content.y).min(entry.buffer.text().len())
+        entry.buffer.hit(local.0 - content.x, local.1 - content.y).min(entry.buffer.text().len())
     }
 
     /// The selected text, if a non-empty selection exists: each selected
@@ -192,11 +193,8 @@ impl WgpuBackend {
     /// text the last one's end. `None` with no selectable text.
     pub(crate) fn text_point_at(&self, at: (f32, f32)) -> Option<TextPoint> {
         let texts = crate::host::selectable_texts(self);
-        let frame = |node: &WgpuNode| {
-            let origin = crate::host::absolute_origin(self, node);
-            let f = self.layout.frame_of(node.borrow().layout);
-            (origin.0, origin.1, f.width, f.height)
-        };
+        // Each text's drawn box, before any rotation.
+        let frame = |node: &WgpuNode| crate::host::absolute_drawn(self, node).map_or((0.0, 0.0, 0.0, 0.0), |d| d.rect());
         let hit = |node: &WgpuNode| TextPoint { node: node.clone(), index: self.text_index_at(node, at) };
         if let Some(node) = texts.iter().find(|n| {
             let (x, y, w, h) = frame(n);

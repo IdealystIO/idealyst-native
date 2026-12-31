@@ -55,6 +55,7 @@ pub mod nav_anim;
 mod node;
 mod painter;
 mod phase_timer;
+mod placement;
 pub mod pipeline;
 mod renderer;
 mod robot_reads;

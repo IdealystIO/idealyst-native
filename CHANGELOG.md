@@ -8753,6 +8753,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The GPU engine takes the pointer where it draws a view** (`render-wgpu`
+  patch; #4266). Hit testing, the touch, wheel and file-drop paths, hover,
+  the scroll chain and a node's origin placed every node at its layout box.
+  So a view moved, scaled or turned by a static or animated `transform` took
+  presses where it used to be. A pressable centred with `left: 50%` and
+  `translateX(-50%)` took clicks half its width to the right. A sticky header
+  pinned over a scrolled list took none where it was drawn. All of these now
+  place nodes with the renderer's own fold. A handler reads its point in the
+  node's own layout px, as on iOS and Android. A slider maps a drag along its
+  drawn track, and a portal anchored to a moved view opens at the drawn box.
 - **Android frees a view's callbacks with the view** (`backend-android-mobile`
   patch; #4264). Each Kotlin listener (click, text change, toggle, slider,
   touch, link, focus, key, paste, style states, a list's adapter, an

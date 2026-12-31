@@ -186,6 +186,23 @@ rebind is flushed before layout. Scrollbars overlay the content, so
 `VirtualGridHandle::scrollport` is the scroller's content box with no
 scrollbar thickness.
 
+## Where a node takes the pointer
+
+Every pointer walk places a node where the renderer draws it, with the same
+fold (`src/placement.rs`). The walks are hit testing, the touch, wheel and
+file-drop responder paths, the hover path, the scroll chain and a node's
+origin. The fold covers the ancestors' scale, a sticky pin, the static and
+animated transform and a keyboard avoider's lift. A rotation turns the
+pointer back by the node's angle before the box test. So a pressable moved
+by `translateX(100px)` takes presses 100px right of its layout box, and
+nothing takes them in the space it left.
+
+A touch, wheel or drop handler reads its point in the node's own layout px.
+That is the point mapped back through the node's transforms, as UIKit's
+`location(in:)` and Android's `MotionEvent` give it. A press 10px into a
+pressable drawn at twice its size reads 5. A slider maps a drag along its
+drawn track the same way.
+
 ## Animated property writes
 
 `WgpuViewOps` / `WgpuTextOps` **must override** `set_animated_f32` /

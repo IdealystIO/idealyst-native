@@ -50,6 +50,7 @@ use crate::node::{
     SLIDER_THUMB_SIZE,
 };
 use crate::painter::Painter;
+use crate::placement::{Drawn, Placement};
 use crate::text::TextStore;
 use render_api::EventSink;
 use render_api::{
@@ -941,7 +942,7 @@ impl Host {
         // Locate the input's absolute frame *and* its enclosing
         // scrollview (innermost) in a single pre-order walk.
         let Some((input_y, input_h, sv)) =
-            find_input_in_scrollview(&backend, &root, target_layout, 0.0, 0.0, None)
+            find_input_in_scrollview(&backend, &root, target_layout, Placement::at((0.0, 0.0)), None)
         else {
             return;
         };
@@ -1489,10 +1490,7 @@ impl Host {
         let mut observers: Vec<ActiveTouch> = Vec::new();
         // Deepest-first bubble.
         for entry in path.into_iter().rev() {
-            let local = (
-                ev.position.0 - entry.origin.0,
-                ev.position.1 - entry.origin.1,
-            );
+            let local = entry.drawn.local(ev.position);
             let te = TouchEvent {
                 id: touch_id,
                 phase: TouchPhase::Began,
@@ -1587,11 +1585,11 @@ impl Host {
         position: (f32, f32),
         timestamp_ns: u64,
     ) -> TouchEvent {
-        let origin = absolute_origin(&self.backend.borrow(), node);
+        let local = local_point(&self.backend.borrow(), node, position);
         TouchEvent {
             id,
             phase,
-            position: TouchPoint::new(position.0 - origin.0, position.1 - origin.1),
+            position: TouchPoint::new(local.0, local.1),
             window_position: TouchPoint::new(position.0, position.1),
             timestamp_ns,
             force: None,
@@ -1673,15 +1671,15 @@ impl Host {
         let Some(active) = self.active_touches.get(&touch_id) else {
             return false;
         };
-        // Recompute origin every event — layout can shift between
-        // events (animations, scroll, dynamic content) and stale
-        // origins would give the handler wrong-coordinate moves.
-        let origin = absolute_origin(&self.backend.borrow(), &active.node);
+        // Re-place the node every event — layout and transforms can
+        // shift between events (animations, scroll, dynamic content) and
+        // a stale placement would give the handler wrong-coordinate moves.
+        let local = local_point(&self.backend.borrow(), &active.node, ev.position);
         let handler = active.handler.clone();
         let te = TouchEvent {
             id: touch_id,
             phase: TouchPhase::Moved,
-            position: TouchPoint::new(ev.position.0 - origin.0, ev.position.1 - origin.1),
+            position: TouchPoint::new(local.0, local.1),
             window_position: TouchPoint::new(ev.position.0, ev.position.1),
             timestamp_ns: monotonic_ns(),
             force: None,
@@ -1711,7 +1709,7 @@ impl Host {
         let Some(active) = self.active_touches.remove(&touch_id) else {
             return false;
         };
-        let origin = absolute_origin(&self.backend.borrow(), &active.node);
+        let local = local_point(&self.backend.borrow(), &active.node, ev.position);
         let te = TouchEvent {
             id: touch_id,
             phase: if cancelled {
@@ -1719,7 +1717,7 @@ impl Host {
             } else {
                 TouchPhase::Ended
             },
-            position: TouchPoint::new(ev.position.0 - origin.0, ev.position.1 - origin.1),
+            position: TouchPoint::new(local.0, local.1),
             window_position: TouchPoint::new(ev.position.0, ev.position.1),
             timestamp_ns: monotonic_ns(),
             force: None,
@@ -2068,7 +2066,7 @@ impl Host {
         // dismiss it. That decision happens at `pointer_up`,
         // when we know whether the press resolved as a tap or
         // a drag.
-        let Some((node, frame_x, frame_y, frame_w, _frame_h)) = hit else {
+        let Some((node, drawn)) = hit else {
             // No interactive hit. If there's a scrollview under
             // the pointer, drag-to-scroll starts immediately —
             // the empty-area-grabs-the-scroll iOS behavior.
@@ -2082,7 +2080,7 @@ impl Host {
 
         // A link run of a styled text activates like a release-mode
         // pressable, with the target under the press.
-        let link_click = link_target_at(&self.backend.borrow(), &node, (frame_x, frame_y), ev.position)
+        let link_click = link_target_at(&self.backend.borrow(), &node, drawn.local(ev.position))
             .zip(node.borrow().link_handler.clone())
             .map(|(target, handler)| -> Rc<dyn Fn()> { Rc::new(move || handler(&target)) });
         let action = match link_click {
@@ -2125,7 +2123,9 @@ impl Host {
                 step,
                 on_change,
             } => {
-                let v = slider_value_from_pointer(ev.position.0, frame_x, frame_w, min, max, step);
+                let along = drawn.local(ev.position).0;
+                let frame_w = self.backend.borrow().layout.frame_of(node.borrow().layout).width;
+                let v = slider_value_from_pointer(along, frame_w, min, max, step);
                 on_change(v);
                 self.active_press = Some(ActivePress::SliderDrag { node: node.clone() });
             }
@@ -3008,7 +3008,7 @@ impl Host {
                 delta_y: delta.1,
                 scale,
                 rotation,
-                position: TouchPoint::new(position.0 - entry.origin.0, position.1 - entry.origin.1),
+                position: { let (x, y) = entry.drawn.local(position); TouchPoint::new(x, y) },
                 window_position: TouchPoint::new(position.0, position.1),
                 timestamp_ns,
             };
@@ -3055,7 +3055,7 @@ impl Host {
         let Some(zone) = zone else { return false };
         let ev = FileDropEvent {
             phase: FileDropPhase::Entered,
-            position: TouchPoint::new(position.0 - zone.origin.0, position.1 - zone.origin.1),
+            position: { let (x, y) = zone.drawn.local(position); TouchPoint::new(x, y) },
         };
         let accepted = (zone.handler)(&ev).consumed;
         self.file_drag = Some((zone.node, accepted));
@@ -3097,7 +3097,7 @@ impl Host {
         let Some(zone) = self.file_drop_zone_at(position) else { return false };
         let ev = FileDropEvent {
             phase: FileDropPhase::Dropped(files),
-            position: TouchPoint::new(position.0 - zone.origin.0, position.1 - zone.origin.1),
+            position: { let (x, y) = zone.drawn.local(position); TouchPoint::new(x, y) },
         };
         let _ = (zone.handler)(&ev);
         true
@@ -3273,8 +3273,7 @@ impl Host {
         let over_link = match (self.mouse.get(), path.last()) {
             (Some(point), Some(deepest)) => {
                 let backend = self.backend.borrow();
-                let origin = absolute_origin(&backend, deepest);
-                link_target_at(&backend, deepest, origin, point).is_some()
+                link_target_at(&backend, deepest, local_point(&backend, deepest, point)).is_some()
             }
             _ => false,
         };
@@ -3356,11 +3355,11 @@ impl Host {
             let active: Vec<(TouchId, ActiveTouch)> =
                 observed.collect::<Vec<_>>().into_iter().chain(self.active_touches.drain()).collect();
             for (id, at) in active {
-                let origin = absolute_origin(&backend_ref.borrow(), &at.node);
+                let local = local_point(&backend_ref.borrow(), &at.node, pointer);
                 let te = TouchEvent {
                     id,
                     phase: TouchPhase::Cancelled,
-                    position: TouchPoint::new(pointer.0 - origin.0, pointer.1 - origin.1),
+                    position: TouchPoint::new(local.0, local.1),
                     window_position: TouchPoint::new(pointer.0, pointer.1),
                     timestamp_ns: ts,
                     force: None,
@@ -3380,7 +3379,7 @@ impl Host {
         let Some(root) = backend.root() else {
             return false;
         };
-        let Some((hit, _, _, _, _)) = hit_test_at(&backend, &root, point) else {
+        let Some((hit, _)) = hit_test_at(&backend, &root, point) else {
             return false;
         };
         Rc::ptr_eq(&hit, node)
@@ -3960,7 +3959,9 @@ impl Host {
         let backend = self.backend.borrow();
         let layout = node.borrow().layout;
         let frame = backend.layout.frame_of(layout);
-        let frame_x = absolute_origin(&backend, node).0;
+        // The pointer along the track in the slider's own layout px, so a
+        // moved, scaled or turned slider maps its drawn track.
+        let along = local_point(&backend, node, self.pointer).0;
         let frame_w = frame.width;
         let (min, max, step, on_change) = match &node.borrow().kind {
             NodeKind::Slider {
@@ -3973,7 +3974,7 @@ impl Host {
             _ => return,
         };
         drop(backend);
-        let v = slider_value_from_pointer(self.pointer.0, frame_x, frame_w, min, max, step);
+        let v = slider_value_from_pointer(along, frame_w, min, max, step);
         on_change(v);
     }
 }
@@ -4427,7 +4428,7 @@ fn layer_claims(backend: &WgpuBackend, layer: &WgpuNode, point: (f32, f32)) -> b
     // passes clicks through. Use the responder walk's claim result with
     // no handlers to collect, so the empty path never allocates.
     in_flow_children(layer).iter().rev().any(|child| {
-        collect_path_inherited::<()>(backend, child, ox, oy, point, &mut Vec::new(), inherited, |_| None)
+        collect_path_inherited::<()>(backend, child, Placement::at((ox, oy)), point, &mut Vec::new(), inherited, |_| None)
     })
 }
 
@@ -4439,12 +4440,12 @@ pub(crate) fn hit_test_at(
     backend: &WgpuBackend,
     root: &WgpuNode,
     point: (f32, f32),
-) -> Option<(WgpuNode, f32, f32, f32, f32)> {
+) -> Option<(WgpuNode, Drawn)> {
     for layer in overlay_layers(root) {
         let (ox, oy) = portal_origin(&layer).unwrap_or_default();
         let inherited = effective_pointer_events(&layer, PointerEvents::Auto);
         for child in in_flow_children(&layer).iter().rev() {
-            if let Some(hit) = hit_test_inherited(backend, child, ox, oy, point, inherited) {
+            if let Some(hit) = hit_test_inherited(backend, child, Placement::at((ox, oy)), point, inherited) {
                 return Some(hit);
             }
         }
@@ -4490,12 +4491,12 @@ fn path_at<H: Clone>(
         let (ox, oy) = portal_origin(&layer).unwrap_or_default();
         let inherited = effective_pointer_events(&layer, PointerEvents::Auto);
         for child in in_flow_children(&layer).iter().rev() {
-            if collect_path_inherited(backend, child, ox, oy, point, out, inherited, pick) {
+            if collect_path_inherited(backend, child, Placement::at((ox, oy)), point, out, inherited, pick) {
                 return;
             }
         }
     }
-    collect_path_inherited(backend, root, 0.0, 0.0, point, out, PointerEvents::Auto, pick);
+    collect_path_inherited(backend, root, Placement::at((0.0, 0.0)), point, out, PointerEvents::Auto, pick);
 }
 
 /// One node on the path under a point ([`pointer_path_at`]).
@@ -4532,19 +4533,19 @@ fn cursor_for(path: &[WgpuNode], over_link: bool) -> runtime_shared::Cursor {
     Cursor::Default
 }
 
-/// The link target under `point` when `node` is a styled text with a link
+/// The link target under `local` when `node` is a styled text with a link
 /// handler (`TextOps::set_text_link_handler`) and the point is over one of
-/// its link runs' glyphs. `origin` is the node's absolute top-left; the
-/// text draws at its content box inside it (the renderer's rule).
-fn link_target_at(backend: &WgpuBackend, node: &WgpuNode, origin: (f32, f32), point: (f32, f32)) -> Option<String> {
+/// its link runs' glyphs. `local` is in the node's own layout px
+/// ([`Drawn::local`]); the text draws at its content box inside it (the
+/// renderer's rule).
+fn link_target_at(backend: &WgpuBackend, node: &WgpuNode, local: (f32, f32)) -> Option<String> {
     let data = node.borrow();
     if data.link_handler.is_none() || !matches!(data.kind, NodeKind::Text { .. }) {
         return None;
     }
     let content = backend.layout.content_box_of(data.layout);
     let text = backend.text.borrow();
-    text.link_at(data.layout, point.0 - origin.0 - content.x, point.1 - origin.1 - content.y)
-        .map(str::to_string)
+    text.link_at(data.layout, local.0 - content.x, local.1 - content.y).map(str::to_string)
 }
 
 pub(crate) struct PathEntry {
@@ -4565,12 +4566,12 @@ pub(crate) fn pointer_path_at(backend: &WgpuBackend, root: &WgpuNode, point: (f3
         let (ox, oy) = portal_origin(&layer).unwrap_or_default();
         let inherited = effective_pointer_events(&layer, PointerEvents::Auto);
         for child in in_flow_children(&layer).iter().rev() {
-            if collect_pointer_path(backend, child, ox, oy, point, &mut out, inherited) {
+            if collect_pointer_path(backend, child, Placement::at((ox, oy)), point, &mut out, inherited) {
                 return out;
             }
         }
     }
-    collect_pointer_path(backend, root, 0.0, 0.0, point, &mut out, PointerEvents::Auto);
+    collect_pointer_path(backend, root, Placement::at((0.0, 0.0)), point, &mut out, PointerEvents::Auto);
     out
 }
 
@@ -4581,28 +4582,20 @@ pub(crate) fn pointer_path_at(backend: &WgpuBackend, root: &WgpuNode, point: (f3
 fn collect_pointer_path(
     backend: &WgpuBackend,
     node: &WgpuNode,
-    parent_x: f32,
-    parent_y: f32,
+    at: Placement,
     point: (f32, f32),
     out: &mut Vec<PathEntry>,
     inherited: PointerEvents,
 ) -> bool {
     let pointer_events = effective_pointer_events(node, inherited);
-    let frame = backend.layout.frame_of(node.borrow().layout);
-    let x = parent_x + frame.x;
-    let y = parent_y + frame.y - node.borrow().keyboard_lift;
-    let inside = point.0 >= x && point.0 <= x + frame.width && point.1 >= y && point.1 <= y + frame.height;
-    if !inside {
+    let drawn = at.place(backend, node);
+    if !drawn.contains(point) {
         return false;
     }
     let mark = out.len();
     out.push(PathEntry { node: node.clone(), pointer_events });
-    let (cx, cy) = match &node.borrow().kind {
-        NodeKind::ScrollView { offset_x, offset_y, .. } => (x - *offset_x, y - *offset_y),
-        _ => (x, y),
-    };
     for child in in_flow_children(node).iter().rev() {
-        if collect_pointer_path(backend, child, cx, cy, point, out, pointer_events) {
+        if collect_pointer_path(backend, child, drawn.inner, point, out, pointer_events) {
             return true;
         }
     }
@@ -4647,7 +4640,7 @@ fn scroll_chain_at(backend: &WgpuBackend, root: &WgpuNode, point: (f32, f32)) ->
     for layer in overlay_layers(root) {
         let (ox, oy) = portal_origin(&layer).unwrap_or_default();
         for child in in_flow_children(&layer).iter().rev() {
-            if collect_scroll_chain(backend, child, ox, oy, point, &mut chain) {
+            if collect_scroll_chain(backend, child, Placement::at((ox, oy)), point, &mut chain) {
                 return chain;
             }
         }
@@ -4655,7 +4648,7 @@ fn scroll_chain_at(backend: &WgpuBackend, root: &WgpuNode, point: (f32, f32)) ->
             return chain;
         }
     }
-    collect_scroll_chain(backend, root, 0.0, 0.0, point, &mut chain);
+    collect_scroll_chain(backend, root, Placement::at((0.0, 0.0)), point, &mut chain);
     chain
 }
 
@@ -4664,34 +4657,27 @@ fn scroll_chain_at(backend: &WgpuBackend, root: &WgpuNode, point: (f32, f32)) ->
 fn collect_scroll_chain(
     backend: &WgpuBackend,
     node: &WgpuNode,
-    parent_x: f32,
-    parent_y: f32,
+    at: Placement,
     point: (f32, f32),
     out: &mut Vec<WgpuNode>,
 ) -> bool {
-    let frame = backend.layout.frame_of(node.borrow().layout);
-    let x = parent_x + frame.x;
-    let y = parent_y + frame.y - node.borrow().keyboard_lift;
-    let inside =
-        point.0 >= x && point.0 <= x + frame.width && point.1 >= y && point.1 <= y + frame.height;
-    if !inside {
+    let drawn = at.place(backend, node);
+    if !drawn.contains(point) {
         return false;
     }
     // Descend children first so the innermost scrollview comes
     // first.
-    let (child_origin, this_is_scroll) = match &node.borrow().kind {
-        NodeKind::ScrollView {
-            offset_x, offset_y, ..
-        } => ((x - *offset_x, y - *offset_y), true),
+    let this_is_scroll = match &node.borrow().kind {
+        NodeKind::ScrollView { .. } => true,
         // A text area scrolls its lines, not children; it joins the
         // chain only while they overflow it, so one that fits passes a
         // wheel or drag straight to the scroller around it.
-        NodeKind::TextArea { .. } => ((x, y), backend.text_area_scroll_max(node) > 0.0),
-        _ => ((x, y), false),
+        NodeKind::TextArea { .. } => backend.text_area_scroll_max(node) > 0.0,
+        _ => false,
     };
     let before = out.len();
     for child in in_flow_children(node).iter().rev() {
-        if collect_scroll_chain(backend, child, child_origin.0, child_origin.1, point, out) {
+        if collect_scroll_chain(backend, child, drawn.inner, point, out) {
             break;
         }
     }
@@ -4783,10 +4769,12 @@ fn pick_pan_target(backend: &WgpuBackend, chain: &[WgpuNode], delta: (f32, f32))
 }
 
 /// Returns the deepest interactive node containing `point` along
-/// with its absolute frame (x, y, w, h), or None.
+/// with where it is drawn ([`Drawn`]), or None.
 ///
-/// A node takes the points inside its drawn frame and no others, as on
-/// UIKit, AppKit, Android and the web. Not an enlarged touch target:
+/// A node takes the points inside its drawn box and no others, as on
+/// UIKit, AppKit, Android and the web: its layout frame moved by its
+/// transforms, a sticky pin and a keyboard avoider's lift
+/// (`crate::placement`). Not an enlarged touch target:
 /// adjacent rows (a sidebar's 33px items) would overlap, and since
 /// later siblings are tested first, a click near the bottom of one row
 /// would land on the row below.
@@ -4796,8 +4784,8 @@ pub(crate) fn hit_test_node(
     parent_x: f32,
     parent_y: f32,
     point: (f32, f32),
-) -> Option<(WgpuNode, f32, f32, f32, f32)> {
-    hit_test_inherited(backend, node, parent_x, parent_y, point, PointerEvents::Auto)
+) -> Option<(WgpuNode, Drawn)> {
+    hit_test_inherited(backend, node, Placement::at((parent_x, parent_y)), point, PointerEvents::Auto)
 }
 
 /// The node's effective `pointer-events`: its own explicit value, else
@@ -4822,18 +4810,14 @@ fn effective_pointer_events(node: &WgpuNode, inherited: PointerEvents) -> Pointe
 fn hit_test_inherited(
     backend: &WgpuBackend,
     node: &WgpuNode,
-    parent_x: f32,
-    parent_y: f32,
+    at: Placement,
     point: (f32, f32),
     inherited: PointerEvents,
-) -> Option<(WgpuNode, f32, f32, f32, f32)> {
+) -> Option<(WgpuNode, Drawn)> {
     let pointer_events = effective_pointer_events(node, inherited);
-    let frame = backend.layout.frame_of(node.borrow().layout);
-    let x = parent_x + frame.x;
-    // A `Translate` keyboard avoider takes taps where it is drawn.
-    let y = parent_y + frame.y - node.borrow().keyboard_lift;
-    let w = frame.width;
-    let h = frame.height;
+    // Where the renderer draws it: transformed, pinned, lifted by a
+    // `Translate` keyboard avoider (`crate::placement`).
+    let drawn = at.place(backend, node);
 
     let kind_matches = matches!(
         &node.borrow().kind,
@@ -4845,23 +4829,12 @@ fn hit_test_inherited(
             | NodeKind::TextInput { .. }
             | NodeKind::TextArea { .. }
     );
-    let inside = point.0 >= x && point.0 <= x + w && point.1 >= y && point.1 <= y + h;
-    if !inside {
+    if !drawn.contains(point) {
         return None;
     }
     // A styled text is interactive only over one of its link runs: the
     // rest of it lets the press reach what is beneath, as on web.
-    let kind_matches = kind_matches || link_target_at(backend, node, (x, y), point).is_some();
-
-    // When entering a ScrollView, descend with the scroll offset
-    // applied so children's hit rects line up with what the user
-    // sees on screen.
-    let (child_origin_x, child_origin_y) = match &node.borrow().kind {
-        NodeKind::ScrollView {
-            offset_x, offset_y, ..
-        } => (x - *offset_x, y - *offset_y),
-        _ => (x, y),
-    };
+    let kind_matches = kind_matches || link_target_at(backend, node, drawn.local(point)).is_some();
 
     // Children first (deeper hits beat shallow ones). For
     // navigator kinds we restrict the walk to the children that
@@ -4874,25 +4847,17 @@ fn hit_test_inherited(
     // pushed on top of it.
     let visible_children = in_flow_children(node);
     for child in visible_children.iter().rev() {
-        if let Some(hit) = hit_test_inherited(
-            backend,
-            child,
-            child_origin_x,
-            child_origin_y,
-            point,
-            pointer_events,
-        ) {
-            // A child reported its hit in *scrolled* coordinates;
-            // they're still valid absolute logical-px positions for
-            // the slider drag math etc., so just propagate.
+        // `drawn.inner` carries a scroll view's offset, so children's
+        // boxes line up with what the user sees on screen.
+        if let Some(hit) = hit_test_inherited(backend, child, drawn.inner, point, pointer_events) {
             return Some(hit);
         }
     }
 
     if kind_matches && pointer_events != PointerEvents::None {
-        // The slider value mapping reads this frame to map pointer
-        // x → value along the visible track.
-        Some((node.clone(), x, y, w, h))
+        // The press reads this placement to map the pointer into the
+        // node: a slider's value along its drawn track, a link run.
+        Some((node.clone(), drawn))
     } else {
         None
     }
@@ -4900,14 +4865,13 @@ fn hit_test_inherited(
 
 /// One entry on a responder path. Records the node carrying a handler
 /// (`touch_handler` for [`TouchPathEntry`], `wheel_handler` for
-/// [`WheelPathEntry`]) and its absolute origin (top-left,
-/// window-relative) at the moment of hit-test. The dispatcher subtracts
-/// `origin` from the window pointer position to produce node-local
-/// coordinates.
+/// [`WheelPathEntry`]) and where it was drawn at the moment of hit-test.
+/// The dispatcher maps the window pointer position through `drawn`
+/// ([`Drawn::local`]) to produce node-local coordinates.
 pub(crate) struct ResponderEntry<H> {
     pub node: WgpuNode,
     pub handler: H,
-    pub origin: (f32, f32),
+    pub drawn: Drawn,
 }
 
 /// A touch-responder path entry.
@@ -4961,47 +4925,27 @@ pub(crate) fn collect_touch_path(
     point: (f32, f32),
     out: &mut Vec<TouchPathEntry>,
 ) -> bool {
-    collect_touch_path_inherited(backend, node, parent_x, parent_y, point, out, PointerEvents::Auto)
+    collect_path_inherited(backend, node, Placement::at((parent_x, parent_y)), point, out, PointerEvents::Auto, pick_touch)
 }
 
-/// [`collect_touch_path`] with the inherited `pointer-events`: a node
-/// whose effective value is `None` contributes no responder (its
-/// `touch_handler` is skipped) but its subtree is still walked, the same
-/// rule [`hit_test_inherited`] applies.
-fn collect_touch_path_inherited(
-    backend: &WgpuBackend,
-    node: &WgpuNode,
-    parent_x: f32,
-    parent_y: f32,
-    point: (f32, f32),
-    out: &mut Vec<TouchPathEntry>,
-    inherited: PointerEvents,
-) -> bool {
-    collect_path_inherited(backend, node, parent_x, parent_y, point, out, inherited, pick_touch)
-}
-
-/// The responder path at `point` for whichever handler `pick` reads:
-/// the walk [`collect_touch_path_inherited`] documents, shared by the
-/// touch and wheel paths so both resolve the same nodes.
-#[allow(clippy::too_many_arguments)]
+/// The responder path at `point` for whichever handler `pick` reads,
+/// shared by the touch, wheel and file-drop paths so all resolve the same
+/// nodes ([`collect_touch_path`] documents the walk). `inherited` is the
+/// inherited `pointer-events`: a node whose effective value is `None`
+/// contributes no responder but its subtree is still walked, the rule
+/// [`hit_test_inherited`] applies.
 fn collect_path_inherited<H: Clone>(
     backend: &WgpuBackend,
     node: &WgpuNode,
-    parent_x: f32,
-    parent_y: f32,
+    at: Placement,
     point: (f32, f32),
     out: &mut Vec<ResponderEntry<H>>,
     inherited: PointerEvents,
     pick: PickHandler<H>,
 ) -> bool {
     let pointer_events = effective_pointer_events(node, inherited);
-    let frame = backend.layout.frame_of(node.borrow().layout);
-    let x = parent_x + frame.x;
-    let y = parent_y + frame.y - node.borrow().keyboard_lift;
-    let w = frame.width;
-    let h = frame.height;
-    let inside = point.0 >= x && point.0 <= x + w && point.1 >= y && point.1 <= y + h;
-    if !inside {
+    let drawn = at.place(backend, node);
+    if !drawn.contains(point) {
         return false;
     }
 
@@ -5010,35 +4954,16 @@ fn collect_path_inherited<H: Clone>(
     // touch-down which happens at human cadence.
     let self_entry = pick(&node.borrow())
         .filter(|_| pointer_events != PointerEvents::None)
-        .map(|h| ResponderEntry {
-            node: node.clone(),
-            handler: h.clone(),
-            origin: (x, y),
-        });
+        .map(|h| ResponderEntry { node: node.clone(), handler: h.clone(), drawn });
     if let Some(entry) = self_entry {
         out.push(entry);
     }
 
-    // Descend with ScrollView offset applied so children's frames
-    // line up with what's visible — mirrors `hit_test_node`.
-    let (child_origin_x, child_origin_y) = match &node.borrow().kind {
-        NodeKind::ScrollView {
-            offset_x, offset_y, ..
-        } => (x - *offset_x, y - *offset_y),
-        _ => (x, y),
-    };
+    // `drawn.inner` carries a scroll view's offset, so children's boxes
+    // line up with what's visible, as in `hit_test_node`.
     let children = in_flow_children(node);
     for child in children.iter().rev() {
-        if collect_path_inherited(
-            backend,
-            child,
-            child_origin_x,
-            child_origin_y,
-            point,
-            out,
-            pointer_events,
-            pick,
-        ) {
+        if collect_path_inherited(backend, child, drawn.inner, point, out, pointer_events, pick) {
             return true;
         }
     }
@@ -5066,52 +4991,42 @@ fn monotonic_ns() -> u64 {
 /// coordinates per event, so layout shifts between events don't
 /// hand the handler stale-origin moves.
 pub(crate) fn absolute_origin(backend: &WgpuBackend, node: &WgpuNode) -> (f32, f32) {
-    let target = node.borrow().layout;
-    for root in &backend.roots {
-        let mut out = (0.0, 0.0);
-        if walk_for_origin(backend, root, target, (0.0, 0.0), &mut out) {
-            return out;
-        }
-    }
-    (0.0, 0.0)
+    absolute_drawn(backend, node).map_or((0.0, 0.0), |drawn| drawn.origin())
 }
 
-fn walk_for_origin(
-    backend: &WgpuBackend,
-    node: &WgpuNode,
-    target: LayoutNode,
-    parent: (f32, f32),
-    out: &mut (f32, f32),
-) -> bool {
-    let frame = backend.layout.frame_of(node.borrow().layout);
-    let here = (parent.0 + frame.x, parent.1 + frame.y - node.borrow().keyboard_lift);
+/// Where `node` is drawn ([`Drawn`]), placed by the walk the pointer
+/// paths use; `None` when it isn't reachable from a root.
+pub(crate) fn absolute_drawn(backend: &WgpuBackend, node: &WgpuNode) -> Option<Drawn> {
+    let target = node.borrow().layout;
+    backend.roots.iter().find_map(|root| walk_for_origin(backend, root, target, Placement::at((0.0, 0.0))))
+}
+
+/// The window point `point` in `node`'s own layout px ([`Drawn::local`]):
+/// what its touch handler reads. The window point itself when the node
+/// isn't reachable.
+pub(crate) fn local_point(backend: &WgpuBackend, node: &WgpuNode, point: (f32, f32)) -> (f32, f32) {
+    absolute_drawn(backend, node).map_or(point, |drawn| drawn.local(point))
+}
+
+fn walk_for_origin(backend: &WgpuBackend, node: &WgpuNode, target: LayoutNode, at: Placement) -> Option<Drawn> {
+    let drawn = at.place(backend, node);
     if node.borrow().layout == target {
-        *out = here;
-        return true;
+        return Some(drawn);
     }
-    // Same scroll-offset descent rule as hit-test so coordinates
-    // line up with what the user sees on screen.
-    let (child_parent_x, child_parent_y) = match &node.borrow().kind {
-        NodeKind::ScrollView {
-            offset_x, offset_y, ..
-        } => (here.0 - *offset_x, here.1 - *offset_y),
-        // A portal's content sits where the overlay pass placed it.
-        NodeKind::Portal { origin, .. } => origin.get(),
-        _ => here,
+    // The pointer walks' descent, so coordinates line up with what the
+    // user sees on screen; a portal's content sits where the overlay
+    // pass placed it.
+    let inner = match &node.borrow().kind {
+        NodeKind::Portal { origin, .. } => Placement::at(origin.get()),
+        _ => drawn.inner,
     };
     let children: Vec<WgpuNode> = node.borrow().children.clone();
     for child in &children {
-        if walk_for_origin(
-            backend,
-            child,
-            target,
-            (child_parent_x, child_parent_y),
-            out,
-        ) {
-            return true;
+        if let Some(found) = walk_for_origin(backend, child, target, inner) {
+            return Some(found);
         }
     }
-    false
+    None
 }
 
 /// Total extent (width, height) of `sv`'s laid-out content in the
@@ -5193,30 +5108,23 @@ fn find_input_in_scrollview(
     backend: &WgpuBackend,
     node: &WgpuNode,
     target: LayoutNode,
-    parent_x: f32,
-    parent_y: f32,
+    at: Placement,
     enclosing_sv: Option<WgpuNode>,
 ) -> Option<(f32, f32, WgpuNode)> {
-    let frame = backend.layout.frame_of(node.borrow().layout);
-    let x = parent_x + frame.x;
-    let y = parent_y + frame.y - node.borrow().keyboard_lift;
-
+    let drawn = at.place(backend, node);
     if node.borrow().layout == target {
-        return enclosing_sv.map(|sv| (y, frame.height, sv));
+        let (_, y, _, h) = drawn.rect();
+        return enclosing_sv.map(|sv| (y, h, sv));
     }
-
-    // Descend with scroll offset applied + scrollview tracking.
-    let (child_x, child_y, new_enclosing) = match &node.borrow().kind {
-        NodeKind::ScrollView {
-            offset_x, offset_y, ..
-        } => (x - *offset_x, y - *offset_y, Some(node.clone())),
-        _ => (x, y, enclosing_sv),
+    // Descend with scroll offset applied (`drawn.inner`) + scrollview
+    // tracking.
+    let new_enclosing = match &node.borrow().kind {
+        NodeKind::ScrollView { .. } => Some(node.clone()),
+        _ => enclosing_sv,
     };
     let children = node.borrow().children.clone();
     for c in &children {
-        if let Some(found) =
-            find_input_in_scrollview(backend, c, target, child_x, child_y, new_enclosing.clone())
-        {
+        if let Some(found) = find_input_in_scrollview(backend, c, target, drawn.inner, new_enclosing.clone()) {
             return Some(found);
         }
     }
@@ -5331,20 +5239,14 @@ impl EventSink for Host {
     }
 }
 
-/// Map a pointer x position to a slider value, honoring optional
-/// step quantization.
-fn slider_value_from_pointer(
-    point_x: f32,
-    frame_x: f32,
-    frame_w: f32,
-    min: f32,
-    max: f32,
-    step: Option<f32>,
-) -> f32 {
+/// Map a pointer to a slider value, honoring optional step quantization.
+/// `along` is the pointer's x in the slider's own layout px
+/// ([`Drawn::local`]) and `frame_w` the slider's layout width.
+fn slider_value_from_pointer(along: f32, frame_w: f32, min: f32, max: f32, step: Option<f32>) -> f32 {
     let inset = SLIDER_THUMB_SIZE * 0.5;
-    let track_x = frame_x + inset;
+    let track_x = inset;
     let track_w = (frame_w - inset * 2.0).max(1.0);
-    let t = ((point_x - track_x) / track_w).clamp(0.0, 1.0);
+    let t = ((along - track_x) / track_w).clamp(0.0, 1.0);
     let raw = min + t * (max - min);
     match step {
         Some(s) if s > 0.0 => {
@@ -7143,7 +7045,7 @@ mod tests {
         let mut path = Vec::new();
         collect_touch_path(&backend.borrow(), &root, 0.0, 0.0, (50.0, 50.0), &mut path);
         assert_eq!(path.len(), 1);
-        assert_eq!(path[0].origin, (0.0, 0.0));
+        assert_eq!(path[0].drawn.origin(), (0.0, 0.0));
     }
 
     // -------------------------------------------------------------

@@ -2518,18 +2518,19 @@ impl WgpuBackend {
         if self.layout.is_dropped(layout) {
             return None;
         }
-        // Walk down from each root accumulating origins until we
-        // hit `node`. `absolute_origin` already does this for the
-        // host's pointer dispatch; the rect's size is just the
-        // Taffy frame at the node.
-        let origin = crate::host::absolute_origin(self, node);
-        let size = self.layout.frame_of(layout);
-        Some(runtime_shared::primitives::portal::ViewportRect {
-            x: origin.0,
-            y: origin.1,
-            width: size.width,
-            height: size.height,
-        })
+        // Where the node is drawn, found by the walk the host's pointer
+        // dispatch places nodes with: its transforms move and scale the
+        // rect, as a web `getBoundingClientRect` and a UIKit
+        // `convert(_:to:)` include them. Before any rotation. A node no
+        // root reaches reads its layout size at the origin.
+        let (x, y, width, height) = crate::host::absolute_drawn(self, node).map_or_else(
+            || {
+                let size = self.layout.frame_of(layout);
+                (0.0, 0.0, size.width, size.height)
+            },
+            |drawn| drawn.rect(),
+        );
+        Some(runtime_shared::primitives::portal::ViewportRect { x, y, width, height })
     }
 
     // -----------------------------------------------------------------
@@ -3026,7 +3027,7 @@ pub(crate) fn init_node_a11y(node: &WgpuNode, a11y: &AccessibilityProps, kind: P
 /// user-space address reaches.
 fn build_a11y_node(layout: &LayoutTree, text: &TextStore, node: &WgpuNode) -> AccessibilityNode {
     let frame = layout.frame_of(node.borrow().layout);
-    let (props, role, children) = {
+    let (mut props, role, words, children) = {
         let data = node.borrow();
         let role = data
             .accessibility
@@ -3034,9 +3035,27 @@ fn build_a11y_node(layout: &LayoutTree, text: &TextStore, node: &WgpuNode) -> Ac
             .or(data.inferred_role)
             .unwrap_or(Role::Group);
         let children: Vec<WgpuNode> = data.children.clone();
-        (data.accessibility.clone(), role, children)
+        let words = match &data.kind {
+            NodeKind::Text { content } => Some(content.clone()),
+            NodeKind::Button { label, .. } => Some(label.clone()),
+            _ => None,
+        };
+        (data.accessibility.clone(), role, words, children)
     };
     let id = Rc::as_ptr(node) as usize as u64;
+    // A `display: none` subtree leaves the accessibility tree, as it
+    // leaves the page (`node::is_display_none`).
+    let children: Vec<AccessibilityNode> = children
+        .iter()
+        .filter(|child| !crate::node::is_display_none(child))
+        .map(|child| build_a11y_node(layout, text, child))
+        .chain(link_a11y_nodes(layout, text, node, id))
+        .collect();
+    // With no label from the author, a text is named by its words and a
+    // control by what it holds.
+    if props.label.as_deref().is_none_or(str::is_empty) {
+        props.label = words.or_else(|| role.reads_as_one_element().then(|| content_name(&children)).flatten());
+    }
     AccessibilityNode {
         id,
         props,
@@ -3047,15 +3066,25 @@ fn build_a11y_node(layout: &LayoutTree, text: &TextStore, node: &WgpuNode) -> Ac
             width: frame.width,
             height: frame.height,
         },
-        // A `display: none` subtree leaves the accessibility tree, as it
-        // leaves the page (`node::is_display_none`).
-        children: children
-            .iter()
-            .filter(|child| !crate::node::is_display_none(child))
-            .map(|child| build_a11y_node(layout, text, child))
-            .chain(link_a11y_nodes(layout, text, node, id))
-            .collect(),
+        children,
     }
+}
+
+/// The name an unlabelled control takes from the nodes in it. AccessKit's own
+/// fallback reads only `Label` and `Image` nodes under a few roles, and a
+/// `text` is a `Paragraph` to it.
+fn content_name(children: &[AccessibilityNode]) -> Option<String> {
+    fn collect(nodes: &[AccessibilityNode], names: &mut Vec<String>) {
+        for node in nodes.iter().filter(|node| !node.props.hidden) {
+            match node.props.label.as_ref().filter(|label| !label.is_empty()) {
+                Some(label) => names.push(label.clone()),
+                None => collect(&node.children, names),
+            }
+        }
+    }
+    let mut names = Vec::new();
+    collect(children, &mut names);
+    runtime_shared::accessibility::name_from_content(names)
 }
 
 /// The `Link` children [`build_a11y_node`] gives a styled text's link runs.
@@ -4289,6 +4318,38 @@ pub(crate) mod a11y_tests {
         assert_ne!(text_node.id, tree.root.id);
         // Text is a leaf in this tree.
         assert!(text_node.children.is_empty());
+    }
+
+    /// LumiTask #4396: a text and a control with no label had no name in the
+    /// tree, so AccessKit had nothing to read for either.
+    #[test]
+    fn regression_4396_a_control_is_named_by_its_text() {
+        let none = AccessibilityProps::default();
+        let mut b = make_backend();
+        let mut row = b.create_pressable_impl(Rc::new(|| {}), &none);
+        let title = b.create_text_impl("Group by", &none);
+        let mut trailing = b.create_view_impl(&none);
+        let summary = b.create_text_impl("Status", &none);
+        let glyph = b.create_text_impl("›", &AccessibilityProps { hidden: true, ..Default::default() });
+        b.insert_impl(&mut trailing, summary.clone());
+        b.insert_impl(&mut trailing, glyph);
+        b.insert_impl(&mut row, title);
+        b.insert_impl(&mut row, trailing);
+        b.finish_impl(row.clone());
+        let tree = |b: &WgpuBackend| b.dump_accessibility_tree_impl().expect("mounted").root;
+
+        let root = tree(&b);
+        assert_eq!(root.role, Role::Button);
+        assert_eq!(root.props.label.as_deref(), Some("Group by, Status"));
+        assert_eq!(root.children[0].props.label.as_deref(), Some("Group by"));
+        assert_eq!(root.children[1].props.label, None, "a plain container is walked into, not named");
+
+        b.update_text_impl(&summary, "Priority");
+        assert_eq!(tree(&b).props.label.as_deref(), Some("Group by, Priority"), "follows its text");
+
+        let named = AccessibilityProps { label: Some("Grouping".into()), ..Default::default() };
+        b.update_accessibility_impl(&row, &named, Some(Role::Button));
+        assert_eq!(tree(&b).props.label.as_deref(), Some("Grouping"), "the author's label wins");
     }
 
     #[test]

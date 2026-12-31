@@ -1398,112 +1398,25 @@ fn walk<'a>(
     }
     let data = node.borrow();
     let frame = backend.layout.frame_of(data.layout);
-    // ---- Animated overrides ------------------------------------------
+    // ---- Where the node is drawn -------------------------------------
     //
-    // The framework's animation system writes per-frame values into
-    // `NodeData.animated` via `set_animated_*`. We read those
-    // here and apply them on top of the static Taffy frame:
-    //   1. Scale the layout-space rect by the accumulated ancestor
-    //      scale (so a child of a scaled parent fits inside the
-    //      parent's visible box).
-    //   2. Apply this node's own (scale around center, then translate)
-    //      transform — matches CSS `transform: translate() scale()`
-    //      semantics with `transform-origin: 50% 50%`.
-    //   3. Multiply opacity through the ancestor chain so a parent's
-    //      animated fade dims the whole subtree.
-    //
-    // No animated overrides ⇒ all locals default to identity and the
-    // math reduces to `x = parent_x + frame.x` (the pre-animation
-    // behavior).
-    let (local_tx, local_ty, local_sx, local_sy, local_opacity, local_rot, local_bg, local_fg) = {
+    // `crate::placement`'s fold of the layout frame: the ancestors'
+    // accumulated scale, a sticky pin, the static transform (partway
+    // while a `transform_transition` runs) and the animated one the
+    // framework writes per frame into `NodeData.animated`, scale around
+    // the centre then translate (CSS `transform: translate() scale()`
+    // with `transform-origin: 50% 50%`), and the rotation the subtree
+    // turns by. Every pointer walk places nodes with the same fold, so a
+    // press lands where this draws. With no transform the box is
+    // `parent + frame`.
+    let sticky = crate::placement::sticky_shift(backend, node, enclosing_scroll, (acc_scale_x, acc_scale_y));
+    let crate::placement::Fold { x, y, w, h, scale: (child_acc_scale_x, child_acc_scale_y), turn } =
+        crate::placement::fold(backend, &data, &frame, (parent_x, parent_y), (acc_scale_x, acc_scale_y), sticky, now);
+    // The animated opacity and colours, read with the fold's overrides.
+    let (local_opacity, local_bg, local_fg) = {
         let av = data.animated.as_deref();
-        (
-            av.and_then(|a| a.translate_x).unwrap_or(0.0),
-            // A `Translate` keyboard avoider's lift composes with the
-            // author's own animated translate.
-            av.and_then(|a| a.translate_y).unwrap_or(0.0) - data.keyboard_lift,
-            av.and_then(|a| a.scale_x).unwrap_or(1.0),
-            av.and_then(|a| a.scale_y).unwrap_or(1.0),
-            av.and_then(|a| a.opacity),
-            av.and_then(|a| a.rotate_z).unwrap_or(0.0),
-            av.and_then(|a| a.background_color),
-            av.and_then(|a| a.foreground_color),
-        )
+        (av.and_then(|a| a.opacity), av.and_then(|a| a.background_color), av.and_then(|a| a.foreground_color))
     };
-    let base_w = frame.width * acc_scale_x;
-    let base_h = frame.height * acc_scale_y;
-    let base_x = parent_x + frame.x * acc_scale_x;
-    let base_y_pre_sticky = parent_y + frame.y * acc_scale_y;
-    // `Position::Sticky` pin shift. When the node is in the
-    // sticky registry AND its enclosing scroll context matches
-    // the one we're currently walking inside of, add the per-axis
-    // pin translate from `runtime_shared::sticky::translate`. The
-    // shift propagates to children too (sticky pins the whole
-    // subtree, matching CSS).
-    //
-    // The translate is in pre-animation space (computed before
-    // the centered scale + animation translate below), so a
-    // sticky node can still carry a scale/opacity animation on
-    // top of the pin. Pre-multiplying by `acc_scale_y` matches
-    // how the layout-space `frame.y` was scaled into `base_y`.
-    //
-    // No-op when there's no scroll ancestor (registry entry's
-    // `scroll_layout` is `None`) or when the node isn't in the
-    // registry — matches the CSS "no scrolling parent ⇒
-    // relative" fall-back and the non-sticky default.
-    let (sticky_translate_x, sticky_translate_y) = if let Some(scroll) = enclosing_scroll {
-        let key = std::rc::Rc::as_ptr(node) as usize;
-        backend
-            .sticky_registry
-            .get(&key)
-            .and_then(|child| {
-                if child.scroll_layout == Some(scroll.scroll_layout) {
-                    let (dx, dy) = runtime_shared::sticky::translate(
-                        child.insets,
-                        child.natural,
-                        child.size,
-                        scroll.scroll_offset,
-                        scroll.scroll_extent,
-                    );
-                    // Each axis pre-multiplied by ITS OWN accumulated
-                    // scale, matching how `frame.x` / `frame.y` were
-                    // scaled into the base origin above. Using one
-                    // scale for both would skew the pin under a
-                    // non-uniform ancestor scale.
-                    Some((dx * acc_scale_x, dy * acc_scale_y))
-                } else {
-                    None
-                }
-            })
-            .unwrap_or((0.0, 0.0))
-    } else {
-        (0.0, 0.0)
-    };
-    let base_x = base_x + sticky_translate_x;
-    let base_y = base_y_pre_sticky + sticky_translate_y;
-    // Static transform from stylesheet `transform: [...]`. Translate
-    // and scale only; percent translates resolve against the node's
-    // pre-scale pixel size (`frame.width` / `frame.height`), matching
-    // CSS's `transform: translateX(50%)` semantics. Static and
-    // animated transforms compose multiplicatively (scale) /
-    // additively (translate) — static first, then animated, mirroring
-    // iOS's CGAffineTransform baking order.
-    // Partway from the previous one while a `transform_transition` runs.
-    let shown = data.drawn_transform(&backend.animator, now);
-    let static_tx = shown.translate.x.map_or(0.0, |t| t.resolve(frame.width));
-    let static_ty = shown.translate.y.map_or(0.0, |t| t.resolve(frame.height));
-    let static_sx = shown.scale[0];
-    let static_sy = shown.scale[1];
-    let combined_sx = static_sx * local_sx;
-    let combined_sy = static_sy * local_sy;
-    let combined_tx = static_tx + local_tx;
-    let combined_ty = static_ty + local_ty;
-    let cx = base_x + base_w * 0.5;
-    let cy = base_y + base_h * 0.5;
-    let w = base_w * combined_sx;
-    let h = base_h * combined_sy;
-    let x = cx - w * 0.5 + combined_tx;
-    let y = cy - h * 0.5 + combined_ty;
     // Effective per-node opacity. When the animation system has
     // written an `Opacity` value, it takes over from the static
     // stylesheet `r.opacity` (matches iOS / web semantics: the
@@ -1513,14 +1426,10 @@ fn walk<'a>(
         backend.animator.sample(TweenKey::new(data.layout, AnimProperty::Opacity), data.render.opacity, now)
     });
     let node_opacity = acc_opacity * local_opacity_eff;
-    // Pre-compute child propagation values so we don't recompute
-    // them in every recursion site. Local scale + opacity multiply
-    // through to the subtree; local translate does NOT (it shifts
-    // the rect once, not each descendant a second time — the
-    // child's `parent_x` is already at `x`, this node's animated
-    // origin).
-    let child_acc_scale_x = acc_scale_x * combined_sx;
-    let child_acc_scale_y = acc_scale_y * combined_sy;
+    // Opacity multiplies through to the subtree, as the fold's scale
+    // does (`child_acc_scale_*`); a translate does not (it shifts the
+    // rect once, not each descendant a second time: the child's
+    // `parent_x` is already at `x`, this node's drawn origin).
     let child_acc_opacity = node_opacity;
 
     // A toggle, slider and spinner take their `background` style as
@@ -1547,10 +1456,10 @@ fn walk<'a>(
         }
         return;
     }
-    // A rotation (static `Transform::Rotate` plus an animated `RotateZ`)
-    // turns everything this node and its subtree stage, around this
-    // node's centre, once the subtree is walked (`rotate_staged`).
-    let turn = (shown.rotate + local_rot).to_radians();
+    // A rotation (`turn`, from the fold: static `Transform::Rotate` plus
+    // an animated `RotateZ`) turns everything this node and its subtree
+    // stage, around this node's centre, once the subtree is walked
+    // (`rotate_staged`).
     let staged_from = (rects.len(), image_requests.len(), graphics_requests.len(), texts.len());
     let pivot = (x + w * 0.5, y + h * 0.5);
     // Cull entirely-out-of-clip rects. Doesn't handle partial
