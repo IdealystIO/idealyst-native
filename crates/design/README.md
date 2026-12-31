@@ -481,12 +481,23 @@ ops still apply to the newer file. Re-read it before more edits.
 
 ### What the server and renderer give the page
 
-The data behind the studio design (spec 3868 §5.15, S-1 to S-9).
+The data behind the studio design (spec 3868 §5.15, S-1 to S-11).
 
-- **The native node catalog** (`/live/project`). A `renderer` event,
-  `{"state": "none", "natives": {"stock": […], "project": []}}`, lists what
-  each renderer the studio can draw with has, by the paths a placement uses.
-  Every design draws with the stock one.
+- **The project renderer** (`/live/project`). A `renderer` event says how it
+  is: `state` (`none`, `building`, `ready`, `behind`, `failed` or
+  `unavailable`), the `id` of the newest finished build, whether the next
+  build is the `first`, the last build's `error` and `problems`, and
+  `old_inside`, the hand-written components with an older copy of a
+  declarative one in them. `POST /renderer/build` asks for a build, with the
+  upload token. A build is served at `/renderer/<id>/render.html`, with the
+  stock renderer's content policy.
+- **The native node catalog.** The `renderer` event's `natives`,
+  `{"stock": […], "project": […]}`, lists what each renderer the studio can
+  draw with has, by the paths a placement uses. The project's is read from the
+  built module.
+- **Which renderer a design needs.** A `revision` event's `renderer` is
+  `project` when the drawing reaches a native node the stock renderer lacks,
+  else `stock`.
 - **The file list** (`/live/project`). Each design entry also has `name`,
   `format`, `errors` and `revision` (it changes on each save). The token set
   and theme files are listed apart, each with its problems, a theme with its

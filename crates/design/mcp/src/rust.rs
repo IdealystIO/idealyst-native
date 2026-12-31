@@ -324,16 +324,38 @@ pub fn read_only(path: &str) -> String {
 /// component it can build, by the path a placement uses (D-63), with the
 /// spelling through its module, which names it too.
 pub fn native_catalog(vocab: &Vocabulary, catalogued: &Catalogued) -> BTreeMap<String, String> {
+    let spelled = speller(catalogued);
+    vocab.components.iter().map(|c| (spelled(c.path.clone()), spelled(format!("{}::{}", c.module_path, c.name)))).collect()
+}
+
+/// A crate's own path as the project's placements spell it: the project's
+/// with `app::`, a renamed crate's with the project's name for it.
+fn speller(catalogued: &Catalogued) -> impl Fn(String) -> String + '_ {
     let renamed = renamed(catalogued);
-    let spelled = |path: String| {
+    move |path| {
         let through_a_rename = || {
             let (krate, rest) = path.split_once("::")?;
             let (app, _) = renamed.iter().find(|(_, lib)| *lib == krate)?;
             Some(format!("{app}::{rest}"))
         };
         catalogued.own_path(&path).or_else(through_a_rename).unwrap_or(path)
-    };
-    vocab.components.iter().map(|c| (spelled(c.path.clone()), spelled(format!("{}::{}", c.module_path, c.name)))).collect()
+    }
+}
+
+/// The native node catalog of a renderer that has `previews`
+/// (`module::path::Name`), by the path a placement uses, sorted. As
+/// design-live lists its own: two components of one name in one crate are
+/// listed by their module paths.
+pub fn previews_catalog(previews: &[String], catalogued: &Catalogued) -> Vec<String> {
+    let short = |path: &str| Some(format!("{}::{}", path.split_once("::")?.0, path.rsplit_once("::")?.1));
+    let mut named: BTreeMap<String, usize> = BTreeMap::new();
+    for path in previews.iter().filter_map(|p| short(p)) {
+        *named.entry(path).or_default() += 1;
+    }
+    let spelled = speller(catalogued);
+    let own = |path: &String| short(path).filter(|s| named[s] == 1).unwrap_or_else(|| path.clone());
+    let found: BTreeSet<String> = previews.iter().map(|p| spelled(own(p))).collect();
+    found.into_iter().collect()
 }
 
 /// `vocabulary`'s mark for a native component: whether the preview's
@@ -341,9 +363,12 @@ pub fn native_catalog(vocab: &Vocabulary, catalogued: &Catalogued) -> BTreeMap<S
 pub fn preview_mark(catalog: &BTreeMap<String, String>, path: &str) -> &'static str {
     match catalog.contains_key(path) || catalog.values().any(|module| module == path) {
         true => "draws",
-        false => "box",
+        false => BOXED,
     }
 }
+
+/// [`preview_mark`] of a component the renderer can't build.
+pub const BOXED: &str = "box";
 
 /// `vocabulary`'s component list, grouped by namespace (§5.5): `app`, the
 /// project's design files (`own`, a line each) and its Rust, and after it

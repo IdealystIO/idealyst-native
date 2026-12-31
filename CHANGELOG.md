@@ -30,6 +30,23 @@ releases.
   - `#[component]`'s expansion needs the new `runtime-vocabulary` in a
     `design-live` build.
 
+- **The live preview can build a renderer with the project linked**
+  (`design-mcp` minor, design-mcp's library additive; spec 3868 WP-X13,
+  #4370). A component written in Rust, that isn't declarative, drew as a box
+  in the live preview. The server now generates a small web app around the
+  project's crate under `<target>/idealyst/<package>/design/studio/` and
+  builds it with the `idealyst` command.
+  - The first build waits for `POST /renderer/build`. Later ones start by
+    themselves when hand-written Rust changed, while a page shows a design
+    that needs one: one at a time, at `nice -n 19`. An edit to a declarative
+    component, a sheet or a theme builds nothing.
+  - A build that fails keeps the last one and lists the compiler's errors. A
+    missing `idealyst` command or web target is said with the command that
+    installs it.
+  - It needs the `idealyst` CLI on the server's `PATH` and the
+    `wasm32-unknown-unknown` target, and a framework release that has
+    `design-preview`.
+
 - **The design renderer can be linked with a project** (`design-preview`,
   published for the first time; `design-model` minor; spec 3868 WP-X13,
   #4370). `design_preview::app_with(install)` is the studio's frame renderer

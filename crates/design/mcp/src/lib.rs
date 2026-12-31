@@ -6,12 +6,14 @@
 //! [`format3`] is the format-3 side (docs/specs/3868-design-primitives.md):
 //! a project's token set, themes, definitions and apps, and their check.
 //! [`rust`] is what it has from Rust source, read with no build.
+//! [`renderer`] builds the studio's renderer with the project linked.
 
 pub mod assets;
 pub mod format3;
 pub mod guide;
 pub mod host;
 pub mod project;
+pub mod renderer;
 pub mod rust;
 
 use std::path::Path;

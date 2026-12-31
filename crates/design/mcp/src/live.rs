@@ -32,12 +32,21 @@
 //!   `"default": true` on the project's default. `crates` lists the
 //!   dependency crates a design can place from, with their components read
 //!   from source ([`design_mcp::rust::crates`]); they are never "written".
-//!   A `renderer` event, data `{"state": "none", "natives": {"stock",
-//!   "project"}}`, comes with the first `models` event and again when it
-//!   changes: the native node catalog of each renderer the studio can draw
-//!   with, by the paths a placement uses (S-10). `"none"` is no project
-//!   renderer: every design draws with the stock one, and `project` is
-//!   empty.
+//!   A `renderer` event comes after the first `models` event and again when
+//!   it changes (S-10, S-11): `{"state", "id", "first", "error", "problems",
+//!   "old_inside", "natives": {"stock", "project"}}`. `natives` is the native
+//!   node catalog of each renderer the studio can draw with, by the paths a
+//!   placement uses. The rest is the project renderer's, the app the frames
+//!   show with the project's crate linked ([`design_mcp::renderer`]):
+//!   - `state`: `none` (never built), `building`, `ready` (it has the
+//!     hand-written Rust of now), `behind` (that changed since), `failed`
+//!     (`error`, and `problems` as a `problem` event's) or `unavailable`
+//!     (this machine can't build it; `error` says what to install).
+//!   - `id`: the newest finished build's, whatever the state: a failure or a
+//!     build under way leaves it. `null` with none, which is also `first`:
+//!     the next build is the first, and starts only when asked for.
+//!   - `old_inside`: `[{"component", "holds"}]`, the hand-written components
+//!     of that build with an older copy of a declarative one in them.
 //!
 //!   An `assets` event, data `{"assets": [...]}` (the `GET
 //!   /assets?list` shape), comes after the first `models` event and again
@@ -58,7 +67,9 @@
 //!   name). The import rules (sniffing, names, dedupe, only under
 //!   `assets/`) are [`design_mcp::assets`]'s.
 //! - `/live/events?path=<file>`: a `text/event-stream`. A `revision` event's
-//!   data is `{"revision", "path", "source"}`, where `source` is [`source3`]'s
+//!   data is `{"revision", "path", "renderer", "source"}`, where `renderer` is
+//!   `project` when the drawing reaches a native node that the stock renderer
+//!   can't build, else `stock`, and `source` is [`source3`]'s
 //!   upload (what `design_preview` draws: the definition, the components it
 //!   places, the token set, the themes and the manifest). `path` may also be
 //!   a component written in Rust, `idea_ui::Divider` or
@@ -73,12 +84,22 @@
 //!   The first event describes the files as they are; each later one, a
 //!   change. A problem never ends the stream, so the next good save draws.
 //!
+//! - `POST /renderer/build`: build the project renderer now. The answer is the
+//!   `renderer` event's data without `natives`; while a build runs, that one's.
+//!   403 as `POST /assets`, and 400 for a folder that isn't a Cargo project.
+//! - `/renderer/<id>/<path>`: a finished build, `render.html` its page (with
+//!   the stock renderer's content policy). 404 for one that isn't kept.
+//!
+//! **Later builds** start by themselves when hand-written Rust changed, and
+//! only while an open `/live/events` stream's last upload said `"renderer":
+//! "project"`.
+//!
 //! **The upload token.** Each server run makes a random token and writes it
 //! into the studio page it serves at `/` (`<meta name="design-token">`),
-//! and nowhere else. `POST /assets` needs it in `X-Design-Token`. A page
+//! and nowhere else. A `POST` needs it in `X-Design-Token`. A page
 //! from another site can send a request to 127.0.0.1 but can't read our
 //! page to learn the token, and can't make its own name look like ours to
-//! the Host check below. An upload whose `Origin` header is present and
+//! the Host check below. A `POST` whose `Origin` header is present and
 //! isn't this server's is refused too. A studio left open across a restart
 //! holds the old token: its upload gets 403, it reloads the token from `/`
 //! and retries once.
@@ -94,6 +115,7 @@
 //! is a handful of files.
 
 use design_mcp::format3::{self, Catalogued, Problem};
+use design_mcp::renderer::{self, Renderer};
 use design_mcp::rust::{self, Opened, Start};
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -155,6 +177,12 @@ impl Live {
     /// `port` (default [`DEFAULT_PORT`]); with `fallback`, a taken port gives
     /// way to a free one. Only loopback is bound: the page reads project files.
     pub fn start(service: DesignService, assets: PathBuf, port: Option<u16>, fallback: bool) -> Result<Live> {
+        let renderer = Renderer::new(service.stock_root()?);
+        Live::start_with(service, assets, port, fallback, renderer)
+    }
+
+    /// [`Live::start`], with the project's `renderer`.
+    pub fn start_with(service: DesignService, assets: PathBuf, port: Option<u16>, fallback: bool, renderer: Renderer) -> Result<Live> {
         let port = port.unwrap_or(DEFAULT_PORT);
         let server = match Server::http(("127.0.0.1", port)) {
             Ok(server) => server,
@@ -163,7 +191,7 @@ impl Live {
         };
         let addr = server.server_addr().to_ip().context("a TCP listener")?;
         let stop = Arc::new(AtomicBool::new(false));
-        let site = Arc::new(Site { service, assets, port: addr.port(), stop: stop.clone(), token: new_token()? });
+        let site = Arc::new(Site { service, assets, renderer, port: addr.port(), stop: stop.clone(), token: new_token()? });
         std::thread::Builder::new().name("design-live".into()).spawn(move || {
             while !site.stop.load(Ordering::Relaxed) {
                 if let Ok(Some(request)) = server.recv_timeout(POLL) {
@@ -189,6 +217,7 @@ impl Live {
 struct Site {
     service: DesignService,
     assets: PathBuf,
+    renderer: Renderer,
     port: u16,
     stop: Arc<AtomicBool>,
     /// This run's upload token (see the module docs).
@@ -224,7 +253,7 @@ impl Site {
                 let _ = request.respond(Response::from_string(body).with_header(json_header()));
             }
             "/live/project" => self.stream(request, |site| {
-                let mut watch = ProjectWatch::new(site.service.clone());
+                let mut watch = ProjectWatch::new(site.service.clone(), site.renderer.clone());
                 move || watch.poll()
             }),
             "/" => self.studio_page(request),
@@ -233,6 +262,8 @@ impl Site {
                 let body = json!({"assets": self.images()}).to_string();
                 let _ = request.respond(Response::from_string(body).with_header(json_header()));
             }
+            "/renderer/build" if *request.method() == tiny_http::Method::Post => self.build(request),
+            _ if route.starts_with(RENDERER_PREFIX) => self.serve_build(request, &route[RENDERER_PREFIX.len()..]),
             _ if route.starts_with(design_mcp::assets::URL_PREFIX) => match self.service.stock_root() {
                 Ok(root) => browser::serve_asset(&root, request),
                 Err(_) => {
@@ -242,7 +273,7 @@ impl Site {
             "/live/events" => {
                 let path = query_param(query, "path").unwrap_or_default();
                 self.stream(request, |site| {
-                    let mut watch = Watch::new(site.service.clone(), path);
+                    let mut watch = Watch::new(site.service.clone(), site.renderer.clone(), path);
                     move || watch.poll()
                 });
             }
@@ -265,19 +296,53 @@ impl Site {
         let _ = request.respond(response);
     }
 
-    /// `POST /assets?name=…`: store the body as a project image.
-    fn upload(&self, mut request: tiny_http::Request, query: &str) {
-        let refuse = |request: tiny_http::Request, status: u16, error: String| {
-            let body = json!({"error": error}).to_string();
-            let _ = request.respond(Response::from_string(body).with_status_code(status).with_header(json_header()));
-        };
-        let header = |request: &tiny_http::Request, name: &'static str| request.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_owned());
-        if !header(&request, TOKEN_HEADER).is_some_and(|t| same_token(&t, &self.token)) {
-            return refuse(request, 403, "missing or stale upload token: reload the studio".into());
+    /// Why a `POST` isn't the studio page's, if it isn't: it has no token of
+    /// this run, or comes from another site.
+    fn foreign(&self, request: &tiny_http::Request) -> Option<&'static str> {
+        let header = |name: &'static str| request.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str());
+        if !header(TOKEN_HEADER).is_some_and(|t| same_token(t, &self.token)) {
+            return Some("missing or stale upload token: reload the studio");
         }
         let own = [format!("http://127.0.0.1:{}", self.port), format!("http://localhost:{}", self.port)];
-        if header(&request, "Origin").is_some_and(|o| !own.contains(&o)) {
-            return refuse(request, 403, "uploads come from the studio page only".into());
+        header("Origin").is_some_and(|o| !own.iter().any(|own| own == o)).then_some("only the studio page can ask for this")
+    }
+
+    /// `POST /renderer/build`: build the project renderer, or say how the
+    /// build that is running does.
+    fn build(&self, request: tiny_http::Request) {
+        if let Some(why) = self.foreign(&request) {
+            return refuse(request, 403, why.into());
+        }
+        let Some(read) = self.service.polled() else {
+            return refuse(request, 400, "this folder isn't a Cargo project, so it has no components to build".into());
+        };
+        self.renderer.request(&read);
+        let body = self.renderer.status(Some(&read)).to_string();
+        let _ = request.respond(Response::from_string(body).with_header(json_header()));
+    }
+
+    /// `GET /renderer/<id>/<path>`: a file of a finished build.
+    fn serve_build(&self, request: tiny_http::Request, target: &str) {
+        let (id, path) = target.split_once('/').unwrap_or((target, ""));
+        let typed = |text: String, mime: &str| Response::from_string(text).with_header(Header::from_bytes("Content-Type", mime).expect("a valid header"));
+        let Some(dir) = self.renderer.directory(id) else {
+            let _ = request.respond(Response::empty(404));
+            return;
+        };
+        match path {
+            "render.html" => match renderer::page(&dir) {
+                Ok(page) => drop(request.respond(typed(page, "text/html; charset=utf-8"))),
+                Err(_) => drop(request.respond(Response::empty(404))),
+            },
+            "frame.js" => drop(request.respond(typed(renderer::FRAME_JS.to_owned(), "text/javascript"))),
+            _ => browser::serve_file(&dir, &dir.join(path), request),
+        }
+    }
+
+    /// `POST /assets?name=…`: store the body as a project image.
+    fn upload(&self, mut request: tiny_http::Request, query: &str) {
+        if let Some(why) = self.foreign(&request) {
+            return refuse(request, 403, why.into());
         }
         let max = design_mcp::assets::MAX_BYTES;
         let too_large = || design_mcp::assets::ImportError::TooLarge.to_string();
@@ -347,6 +412,15 @@ impl Site {
     }
 }
 
+/// Answer `request` with `status` and why.
+fn refuse(request: tiny_http::Request, status: u16, error: String) {
+    let body = json!({"error": error}).to_string();
+    let _ = request.respond(Response::from_string(body).with_status_code(status).with_header(json_header()));
+}
+
+/// Where the project renderer's builds are served.
+const RENDERER_PREFIX: &str = "/renderer/";
+
 /// The studio page's meta tag that carries the upload token, and the
 /// request header an upload sends it back in.
 pub const TOKEN_META: &str = "design-token";
@@ -380,6 +454,10 @@ fn stamp(files: &[PathBuf]) -> Vec<(PathBuf, Stamp)> {
 /// What one design's event stream has sent, and the files it depends on.
 pub(crate) struct Watch {
     service: DesignService,
+    renderer: Renderer,
+    /// The last upload draws with the project renderer, which then follows
+    /// the project's hand-written Rust.
+    project: bool,
     path: String,
     seen: Vec<(PathBuf, Stamp)>,
     /// A change seen on the last poll, drawn once the files hold still for
@@ -393,8 +471,8 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
-    pub(crate) fn new(service: DesignService, path: String) -> Self {
-        Watch { service, path, seen: Vec::new(), settling: None, source: None, sent: None, revision: 0 }
+    pub(crate) fn new(service: DesignService, renderer: Renderer, path: String) -> Self {
+        Watch { service, renderer, project: false, path, seen: Vec::new(), settling: None, source: None, sent: None, revision: 0 }
     }
 
     /// The next event to send, as (event name, data), or `None` when nothing
@@ -407,6 +485,9 @@ impl Watch {
         // A change in the source has held still already.
         let read = self.service.polled();
         let generation = read.as_ref().map(|s| s.generation);
+        if let Some(read) = read.as_deref().filter(|_| self.project) {
+            self.renderer.follow(read);
+        }
         if self.sent.is_some() {
             if now != self.seen {
                 if self.settling.as_ref() != Some(&now) {
@@ -423,7 +504,10 @@ impl Watch {
         self.source = generation;
         let catalogued = self.service.catalogue(read.as_deref()).0;
         let body = match snapshot(&self.service, &self.path, &catalogued) {
-            Ok(source) => json!({"source": source}),
+            Ok(upload) => {
+                self.project = read.is_some() && self.service.beyond_stock(&catalogued, &upload.natives);
+                json!({"source": upload.source, "renderer": if self.project { "project" } else { "stock" }})
+            }
             Err(refusal) => json!({"error": refusal.error, "problems": refusal.problems}),
         };
         // A save that leaves the design as it was (a touch, a no-op edit)
@@ -459,7 +543,7 @@ impl Refusal {
 
 /// The upload for `path`, checked as the page checks it before drawing, or
 /// why it can't be drawn.
-fn snapshot(service: &DesignService, path: &str, catalogued: &Catalogued) -> Result<String, Refusal> {
+fn snapshot(service: &DesignService, path: &str, catalogued: &Catalogued) -> Result<Upload, Refusal> {
     if path.is_empty() {
         return Err(Refusal::file("file", path, "no design file chosen"));
     }
@@ -508,8 +592,8 @@ pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
 ///   values, for a theme that lacks them;
 /// - `"natives"`: each component placed as Rust with its prop names, and
 ///   `"crates"`: the crates the project calls by another name, that name to
-///   the crate's own. The renderer draws those it links, and the others as a
-///   labelled box;
+///   the crate's own, `app` for the project's among them. The renderer draws
+///   those it links, and the others as a labelled box;
 /// - `"rust"`: for a component written in Rust opened by itself, `{"path",
 ///   "declarative", "file", "line", "rust_props"}`, else `null`. One that
 ///   isn't declarative has a root definition that only places it, with the
@@ -530,12 +614,18 @@ pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
 /// - `"seat"`: only in the studio's upload (see the module docs), else
 ///   `null`.
 pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Result<String, String> {
-    upload3(root, path, catalogued, None).map_err(|r| r.error)
+    upload3(root, path, catalogued, None).map(|u| u.source).map_err(|r| r.error)
+}
+
+/// A drawing's upload ([`source3`]) and the native nodes it places.
+struct Upload {
+    source: String,
+    natives: Vec<String>,
 }
 
 /// [`source3`], drawn in a `seat`, with the check's findings as records
 /// when it can't be.
-fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) -> Result<String, Refusal> {
+fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) -> Result<Upload, Refusal> {
     use design_mcp::format3::File;
     use design_model::v3::{AppFiles, DefKind, Definition};
     use std::collections::BTreeMap;
@@ -648,6 +738,10 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
     let themes: Vec<&design_model::v3::Theme> = names.iter().filter_map(|n| project.theme_named(n)).collect();
     let rust_tokens: BTreeMap<&str, &design_model::v3::TokenSet> =
         themes.iter().filter_map(|t| project.rust.theme(&t.name)).map(|t| (t.path(), &t.tokens)).collect();
+    let mut crates = rust::renamed(catalogued);
+    if !catalogued.project.is_empty() {
+        crates.insert(design_model::vocab::PROJECT_CRATE.to_owned(), catalogued.project.clone());
+    }
     let body = json!({
         "format": design_model::v3::FORMAT_3,
         "path": path,
@@ -660,7 +754,7 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
         "field_order": field_order(&root),
         "library": settled.tokens,
         "natives": reached.natives,
-        "crates": rust::renamed(catalogued),
+        "crates": crates,
         "rust": component.map(|c| json!({
             "path": c.path,
             "declarative": c.definition.is_some(),
@@ -682,7 +776,7 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
     if body.len() > stock::MAX_BYTES {
         return Err(Refusal::file("size", path, format!("{path}: the design and what it uses exceed {} bytes", stock::MAX_BYTES)));
     }
-    Ok(body)
+    Ok(Upload { source: body, natives: reached.natives.into_keys().collect() })
 }
 
 /// Each of the root's record props' fields in declared order, nested as the
@@ -874,6 +968,7 @@ fn list_models(root: &Path, found: &mut Vec<Json>) {
 /// lists last sent, and each image's stamp.
 struct ProjectWatch {
     service: DesignService,
+    renderer: Renderer,
     root: Option<PathBuf>,
     known: Kinds,
     /// The read of the project's source the lists were made from, by its
@@ -881,9 +976,14 @@ struct ProjectWatch {
     source: Option<u64>,
     /// The designs, the themes and the dependency crates.
     sent: Option<(Vec<Json>, Vec<Json>, Vec<Json>)>,
-    /// The last `renderer` event's data, and one not yet queued.
-    renderer: Option<String>,
-    renderer_next: Option<String>,
+    /// The project's source as the lists were made from it, and what they
+    /// took from Rust.
+    read: Option<Arc<design_source::Snapshot>>,
+    catalogued: Catalogued,
+    /// The last `renderer` event's data, and the generation of the source and
+    /// the renderer's revision it was made from.
+    described: Option<String>,
+    describes: Option<(Option<u64>, u64)>,
     images: Option<Vec<(PathBuf, Stamp)>>,
     started: bool,
     last_poll: Option<Instant>,
@@ -897,13 +997,19 @@ struct ProjectWatch {
 const PROJECT_POLL: Duration = Duration::from_millis(500);
 
 impl ProjectWatch {
-    fn new(service: DesignService) -> Self {
+    fn new(service: DesignService, renderer: Renderer) -> Self {
         let root = service.stock_root().ok();
-        ProjectWatch { service, root, known: Default::default(), source: None, sent: None, renderer: None, renderer_next: None, images: None, started: false, last_poll: None, pending: Default::default() }
+        ProjectWatch { service, renderer, root, known: Default::default(), source: None, sent: None, read: None, catalogued: Catalogued::default(), described: None, describes: None, images: None, started: false, last_poll: None, pending: Default::default() }
     }
 
     fn poll(&mut self) -> Option<(&'static str, String)> {
         if let Some(event) = self.pending.pop_front() {
+            return Some(event);
+        }
+        // Before the wait between scans, so that a build is seen to start and
+        // end at once; after the first lists, which the first look at the
+        // builds on disk (it asks cargo) would hold up.
+        if let Some(event) = self.scan_renderer() {
             return Some(event);
         }
         if self.last_poll.is_some_and(|t| t.elapsed() < PROJECT_POLL) {
@@ -916,10 +1022,29 @@ impl ProjectWatch {
         if let Some(event) = self.scan_images() {
             self.pending.push_back(event);
         }
-        if let Some(data) = self.renderer_next.take() {
-            self.pending.push_back(("renderer", data));
-        }
         self.pending.pop_front()
+    }
+
+    /// A `renderer` event when what it says differs from the last one's.
+    fn scan_renderer(&mut self) -> Option<(&'static str, String)> {
+        let now = (self.source, self.renderer.revision());
+        if !self.started || self.describes == Some(now) {
+            return None;
+        }
+        self.describes = Some(now);
+        let stock: Vec<String> = self.service.native_catalog(&self.catalogued).unwrap_or_default().into_keys().collect();
+        let mut data = self.renderer.status(self.read.as_deref());
+        let project = match self.read {
+            Some(_) => rust::previews_catalog(&self.renderer.previews(), &self.catalogued),
+            None => Vec::new(),
+        };
+        data["natives"] = json!({"stock": stock, "project": project});
+        let data = data.to_string();
+        if self.described.as_ref() == Some(&data) {
+            return None;
+        }
+        self.described = Some(data.clone());
+        Some(("renderer", data))
     }
 
     /// An `assets` event when the images under `assets/` differ from the
@@ -965,18 +1090,10 @@ impl ProjectWatch {
         if !moved {
             return None;
         }
-        let catalogued = self.service.catalogue(read.as_deref()).0;
-        // What each renderer the studio can use draws (S-10). Every design
-        // draws with the stock one, so there is no project renderer to
-        // state or list.
-        let stock: Vec<String> = self.service.native_catalog(&catalogued).unwrap_or_default().into_keys().collect();
-        let renderer = json!({"state": "none", "natives": {"stock": stock, "project": []}}).to_string();
-        if self.renderer.as_ref() != Some(&renderer) {
-            self.renderer = Some(renderer.clone());
-            self.renderer_next = Some(renderer);
-        }
-        let (models, themes) = listing(root, &self.known, &catalogued);
-        let lists = (models, themes, rust::crates(&catalogued));
+        self.catalogued = self.service.catalogue(read.as_deref()).0;
+        self.read = read;
+        let (models, themes) = listing(root, &self.known, &self.catalogued);
+        let lists = (models, themes, rust::crates(&self.catalogued));
         if self.sent.as_ref() == Some(&lists) && written.is_empty() {
             return None;
         }
@@ -1159,7 +1276,9 @@ pub(crate) mod tests {
             std::fs::create_dir_all(dir.path().join("studio")).unwrap();
             std::fs::write(dir.path().join("studio/index.html"), "<html><head><title>Studio</title></head></html>").unwrap();
             let service = DesignService::with_vocab(dir.path().to_owned(), kit_vocabulary());
-            let live = Live::start(service, dir.path().to_owned(), Some(0), false).unwrap();
+            // Never the `idealyst` of the machine the tests run on.
+            let renderer = Renderer::with_command(dir.path().to_owned(), dir.path().join("idealyst"));
+            let live = Live::start_with(service, dir.path().to_owned(), Some(0), false, renderer).unwrap();
             Project { dir, live }
         }
 
@@ -2143,7 +2262,7 @@ pub(crate) mod tests {
         let keys: Vec<&String> = first["definitions"].as_object().context("definitions")?.keys().collect();
         assert_eq!(keys, ["app::Badge", "design/home.screen.json", "ui::Panel", "ui::Rule"]);
         assert_eq!(first["natives"], json!({"ui::Chart": ["title", "on_pick", "paint"]}));
-        assert_eq!(first["crates"], json!({"ui": "kit"}), "the renderer knows the crate by its own name");
+        assert_eq!(first["crates"], json!({"app": "my_app", "ui": "kit"}), "the renderer knows each crate by its own name");
         assert_eq!(first["rust"], Json::Null);
 
         // The project's own file, then a path dependency's.
@@ -2232,7 +2351,7 @@ pub(crate) mod tests {
     }
 
     /// T-31, S-10: the studio is told what each renderer it can use draws,
-    /// by the paths a placement uses. There is no project renderer.
+    /// by the paths a placement uses. With no build there is no project one.
     #[test]
     fn the_project_stream_lists_the_native_node_catalog() -> Result<()> {
         let project = rust_project();
@@ -2247,10 +2366,345 @@ pub(crate) mod tests {
             fields: Vec::new(),
         });
         let service = DesignService::with_vocab(project.dir.path().to_owned(), vocab);
-        let mut watch = ProjectWatch::new(service);
+        let mut watch = ProjectWatch::new(service, Renderer::with_command(project.dir.path().to_owned(), "/nowhere".into()));
         let sent: std::collections::BTreeMap<_, _> = std::iter::from_fn(|| watch.poll()).collect();
         let renderer: Json = serde_json::from_str(sent.get("renderer").context("a renderer event")?)?;
-        assert_eq!(renderer, json!({"state": "none", "natives": {"stock": ["idea_ui::Divider"], "project": []}}));
+        let expected = json!({"state": "none", "id": null, "first": true, "error": null, "problems": [], "old_inside": [],
+            "natives": {"stock": ["idea_ui::Divider"], "project": []}});
+        assert_eq!(renderer, expected);
+        Ok(())
+    }
+
+    /// A project whose panel places a hand-written counter, with a stand-in
+    /// for the `idealyst` command: it logs each build and copies `staged/`
+    /// out, waits while `hold` exists, and fails with `fail`'s events and
+    /// message. `fw` is as much of a framework checkout as cargo asks about.
+    struct Building(Project);
+
+    const COUNTER: &str = "/// Counts.\n#[component]\npub fn Counter(start: f64) -> Element { count(start) }\n";
+    const PANEL: &str = "/// A panel.\n#[component(declarative)]\npub fn Panel() -> Element {\n    ui! { view { Counter(start = 1.0) } }\n}\n";
+
+    impl Building {
+        fn new() -> Building {
+            let mut files = rust_files();
+            let manifest = &mut files.iter_mut().find(|(path, _)| *path == "Cargo.toml").unwrap().1;
+            // A package of its own: CARGO_TARGET_DIR gives every project of the
+            // tests one target directory, which its builds are named under.
+            static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let package = format!("my-app-{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
+            *manifest = manifest
+                .replace("name = \"my-app\"", &format!("name = \"{package}\""))
+                .replace("[workspace]", "runtime-core = { path = \"fw/crates/runtime/core\" }\n[workspace]\n[lib]\nname = \"my_app\"");
+            files.extend([
+                ("fw/crates/runtime/core/Cargo.toml", "[package]\nname = \"runtime-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".into()),
+                ("fw/crates/runtime/core/src/lib.rs", String::new()),
+                ("src/lib.rs", "mod badge;\nmod counter;\nmod panel;\n".into()),
+                ("src/counter.rs", COUNTER.into()),
+                ("src/panel.rs", PANEL.into()),
+                (
+                    "design/plain.screen.json",
+                    json!({"format": 3, "kind": "screen", "name": "Plain", "body": [{"id": "badge", "c": "app::Badge", "props": {"label": {"text": "New"}}}]}).to_string(),
+                ),
+                ("staged/index.html", "<html><head><base href=\"/\" /></head><script>\"/pkg/a.js\"</script></html>".into()),
+                ("staged/pkg/a.js", "init()".into()),
+            ]);
+            // Later entries of the same path win.
+            let building = Building(Project::new(&files));
+            // One export: the counter's preview.
+            let name = "__idealyst_table_preview__0a__my_app::counter::Counter";
+            let mut wasm = b"\0asm\x01\0\0\0\x07".to_vec();
+            wasm.extend([name.len() as u8 + 4, 1, name.len() as u8]);
+            wasm.extend(name.as_bytes());
+            wasm.extend([0, 1]);
+            std::fs::write(building.path("staged/pkg/a_bg.wasm"), wasm).unwrap();
+            building
+        }
+
+        fn path(&self, path: &str) -> PathBuf {
+            self.0.dir.path().join(path)
+        }
+
+        /// Put the stand-in where the server looks for the command.
+        fn install(&self) {
+            let script = format!(
+                "#!/bin/sh\ncd '{}' || exit 1\necho \"$@\" >> builds\n\
+                 while [ $# -gt 0 ]; do case $1 in --events-file) events=$2; shift;; --out-dir) out=$2; shift;; esac; shift; done\n\
+                 while [ -e hold ]; do sleep 0.02; done\n\
+                 if [ -e fail ]; then cat fail > \"$events\"; cat fail >&2; exit 1; fi\ncp -R staged \"$out\"\n",
+                self.0.dir.path().display()
+            );
+            std::fs::write(self.path("idealyst"), script).unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(self.path("idealyst"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+
+        /// Where the finished builds are.
+        fn kept(&self) -> PathBuf {
+            design_mcp::project::Project::find_renderers(self.0.dir.path()).unwrap()
+        }
+
+        /// The builds started so far, each its arguments.
+        fn builds(&self) -> Vec<String> {
+            std::fs::read_to_string(self.path("builds")).unwrap_or_default().lines().map(str::to_owned).collect()
+        }
+
+        /// Wait until `n` builds have started.
+        fn started(&self, n: usize) {
+            let since = Instant::now();
+            while self.builds().len() < n {
+                assert!(since.elapsed() < Duration::from_secs(10), "{:?} builds, not {n}", self.builds());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        /// Long enough for each open stream to look several times.
+        fn settle(&self) {
+            std::thread::sleep(PROJECT_POLL * 3);
+        }
+
+        /// Press **Build**.
+        fn press(&self) -> Json {
+            let (status, body) = self.0.send("POST", "/renderer/build", &[(TOKEN_HEADER, self.0.token())], b"");
+            assert_eq!(status, 200, "{body}");
+            serde_json::from_str(&body).unwrap()
+        }
+
+        fn hold(&self, hold: bool) {
+            match hold {
+                true => std::fs::write(self.path("hold"), "").unwrap(),
+                false => std::fs::remove_file(self.path("hold")).unwrap(),
+            }
+        }
+    }
+
+    impl Drop for Building {
+        fn drop(&mut self) {
+            // Outside the temporary directory when CARGO_TARGET_DIR is set.
+            if let Some(own) = self.kept().ancestors().nth(2) {
+                let _ = std::fs::remove_dir_all(own);
+            }
+        }
+    }
+
+    /// The next `renderer` event in `state`.
+    fn renderer_in(events: &mut BufReader<TcpStream>, state: &str) -> Json {
+        loop {
+            let event = read_named(events, "renderer").unwrap_or_else(|e| panic!("no renderer event says {state}: {e:#}"));
+            if event["state"] == state {
+                return event;
+            }
+        }
+    }
+
+    const PANEL_PATH: &str = "app::Panel";
+
+    /// T-34, BR-13: nothing is built until someone asks, however much a
+    /// design needs it, and two people asking get one build.
+    #[cfg(unix)]
+    #[test]
+    fn t34_the_first_build_waits_for_a_click_and_two_clicks_are_one_build() -> Result<()> {
+        let site = Building::new();
+        site.install();
+        let mut project = site.0.events_at("/live/project");
+        let mut panel = site.0.events(PANEL_PATH);
+        assert_eq!(read_named(&mut panel, "revision")?["renderer"], "project");
+        assert_eq!(read_named(&mut site.0.events("design/plain.screen.json"), "revision")?["renderer"], "stock");
+        let none = renderer_in(&mut project, "none");
+        assert_eq!((&none["first"], &none["id"], &none["natives"]["project"]), (&json!(true), &Json::Null, &json!([])));
+        site.0.write("src/counter.rs", &COUNTER.replace("count(start)", "count(start + 1.0)"));
+        site.settle();
+        assert_eq!(site.builds(), [""; 0], "a save starts no first build");
+
+        site.hold(true);
+        assert_eq!(site.press()["state"], "building");
+        assert_eq!(site.press()["state"], "building");
+        let building = renderer_in(&mut project, "building");
+        assert_eq!((&building["first"], &building["id"]), (&json!(true), &Json::Null));
+        site.started(1);
+        site.hold(false);
+        let ready = renderer_in(&mut project, "ready");
+        assert_eq!(site.builds().len(), 1);
+        assert!(site.builds()[0].starts_with("build --web --no-split --debuginfo none"), "{:?}", site.builds());
+        assert_eq!(ready["first"], false);
+        assert_eq!(ready["natives"]["project"], json!(["app::Counter"]), "from the module, not the source");
+        Ok(())
+    }
+
+    /// T-34, BR-13: later builds start by themselves, only while a stream
+    /// shows a design that needs one, and never for data. A save during a
+    /// build is one more build after it.
+    #[cfg(unix)]
+    #[test]
+    fn t34_later_builds_follow_the_rust_while_a_stream_needs_them() -> Result<()> {
+        let site = Building::new();
+        site.install();
+        site.press();
+        let mut project = site.0.events_at("/live/project");
+        let first = renderer_in(&mut project, "ready")["id"].clone();
+        let edit = |n: usize| site.0.write("src/counter.rs", &COUNTER.replace("count(start)", &format!("count(start + {n}.0)")));
+
+        // Only a design that draws with the stock renderer is open.
+        let mut plain = site.0.events("design/plain.screen.json");
+        read_named(&mut plain, "revision")?;
+        edit(1);
+        let behind = renderer_in(&mut project, "behind");
+        assert_eq!(behind["id"], first, "the old one still draws, and says it is behind");
+        site.settle();
+        assert_eq!(site.builds().len(), 1);
+
+        // One that needs it is opened.
+        site.hold(true);
+        let mut panel = site.0.events(PANEL_PATH);
+        read_named(&mut panel, "revision")?;
+        site.started(2);
+        assert_eq!(renderer_in(&mut project, "building")["id"], first);
+        edit(2);
+        edit(3);
+        site.settle();
+        assert_eq!(site.builds().len(), 2, "a running build isn't stopped or doubled");
+        site.hold(false);
+        site.started(3);
+        let ready = renderer_in(&mut project, "ready");
+        assert_ne!(ready["id"], first);
+        site.settle();
+        assert_eq!(site.builds().len(), 3, "exactly one more");
+
+        // The panel is data: it draws again and nothing is built.
+        site.0.write("src/panel.rs", &PANEL.replace("1.0", "5.0"));
+        read_named(&mut panel, "revision")?;
+        site.settle();
+        assert_eq!(site.builds().len(), 3);
+        // Of three builds, two are kept.
+        let kept = std::fs::read_dir(site.kept())?.count();
+        assert_eq!(kept, renderer::KEPT);
+        assert_eq!(site.0.send("GET", &format!("/renderer/{}/render.html", first.as_str().unwrap()), &[], b"").0, 404);
+        Ok(())
+    }
+
+    /// T-34, BR-14: a failure keeps what was served and lists the errors, and
+    /// the next save that changes Rust tries again.
+    #[cfg(unix)]
+    #[test]
+    fn t34_a_failed_build_keeps_the_last_one_and_lists_its_errors() -> Result<()> {
+        let site = Building::new();
+        site.install();
+        site.press();
+        let mut project = site.0.events_at("/live/project");
+        let id = renderer_in(&mut project, "ready")["id"].as_str().context("an id")?.to_owned();
+        let mut panel = site.0.events(PANEL_PATH);
+        read_named(&mut panel, "revision")?;
+
+        let at = site.path("src/counter.rs").canonicalize()?;
+        let error = json!({"type": "diagnostic", "diagnostic": {"level": "error", "code": "E0425", "message": "cannot find value `x`", "file": at, "line": 3, "column": 49}});
+        std::fs::write(site.path("fail"), format!("{error}\n"))?;
+        site.0.write("src/counter.rs", &COUNTER.replace("count(start)", "count(x)"));
+        let failed = renderer_in(&mut project, "failed");
+        assert_eq!((failed["id"].as_str(), &failed["first"]), (Some(id.as_str()), &json!(false)));
+        let problem = &failed["problems"][0];
+        assert_eq!((&problem["severity"], &problem["rule"], &problem["file"], &problem["line"]), (&json!("error"), &json!("E0425"), &json!("src/counter.rs"), &json!(3)), "{failed}");
+        assert_eq!(site.0.send("GET", &format!("/renderer/{id}/render.html"), &[], b"").0, 200);
+        site.settle();
+        assert_eq!(site.builds().len(), 2, "the same source isn't tried again");
+
+        std::fs::remove_file(site.path("fail"))?;
+        site.0.write("src/counter.rs", COUNTER);
+        // Back to the source the good build was made from: nothing to build.
+        let ready = renderer_in(&mut project, "ready");
+        assert_eq!((ready["id"].as_str(), &ready["error"]), (Some(id.as_str()), &Json::Null));
+        assert_eq!(site.builds().len(), 2);
+        Ok(())
+    }
+
+    /// T-34, UC-1: what this machine lacks is said with what fixes it.
+    #[cfg(unix)]
+    #[test]
+    fn t34_a_machine_that_cannot_build_says_what_to_install() -> Result<()> {
+        let site = Building::new();
+        let mut project = site.0.events_at("/live/project");
+        site.press();
+        let missing = renderer_in(&mut project, "unavailable");
+        assert!(missing["error"].as_str().is_some_and(|e| e.contains("cargo install idealyst-cli")), "{missing}");
+
+        site.install();
+        std::fs::write(site.path("fail"), "error[E0463]: can't find crate for `core`\n = note: the `wasm32-unknown-unknown` target may not be installed\n")?;
+        site.press();
+        let target = renderer_in(&mut project, "unavailable");
+        assert!(target["error"].as_str().is_some_and(|e| e.contains("rustup target add wasm32-unknown-unknown")), "{target}");
+        Ok(())
+    }
+
+    /// T-34, UC-5: a node that no build can add asks for one build, not one
+    /// after another.
+    #[cfg(unix)]
+    #[test]
+    fn t34_a_node_no_build_can_add_asks_for_one_build() -> Result<()> {
+        let site = Building::new();
+        site.install();
+        let mut project = site.0.events_at("/live/project");
+        site.press();
+        renderer_in(&mut project, "ready");
+        // The stand-in's module never has the gauge.
+        site.0.write("src/counter.rs", &format!("{COUNTER}#[component]\npub fn Gauge(of: f64) -> Element {{ dial(of) }}\n"));
+        let mut gauge = site.0.events("app::Gauge");
+        assert_eq!(read_named(&mut gauge, "revision")?["renderer"], "project");
+        site.started(2);
+        let ready = renderer_in(&mut project, "ready");
+        assert_eq!(ready["natives"]["project"], json!(["app::Counter"]));
+        site.settle();
+        assert_eq!(site.builds().len(), 2);
+        Ok(())
+    }
+
+    /// T-34, BR-15: a build is asked for by the studio's page alone, and is
+    /// served with the stock renderer's policy, inside its own directory.
+    #[cfg(unix)]
+    #[test]
+    fn t34_the_build_route_is_guarded_and_the_page_has_the_stock_policy() -> Result<()> {
+        let site = Building::new();
+        site.install();
+        assert_eq!(site.0.send("POST", "/renderer/build", &[], b"").0, 403);
+        let foreign = [(TOKEN_HEADER, site.0.token()), ("Origin", "https://example.com".to_owned())];
+        assert_eq!(site.0.send("POST", "/renderer/build", &foreign, b"").0, 403);
+        site.settle();
+        assert_eq!(site.builds(), [""; 0]);
+
+        let mut project = site.0.events_at("/live/project");
+        site.press();
+        let id = renderer_in(&mut project, "ready")["id"].as_str().context("an id")?.to_owned();
+        let get = |path: &str| site.0.send("GET", &format!("/renderer/{path}"), &[], b"");
+        let (status, page) = get(&format!("{id}/render.html?mode=dark"));
+        assert_eq!(status, 200);
+        let policy = |html: &str| html.split_once("http-equiv=\"Content-Security-Policy\" content=\"").map(|(_, rest)| rest.split('"').next().unwrap().to_owned());
+        assert!(policy(&page).is_some_and(|p| p.starts_with("default-src 'none'")), "{page}");
+        assert_eq!(policy(&page), policy(include_str!("../page/render-head.html")));
+        assert_eq!(get(&format!("{id}/frame.js")), (200, renderer::FRAME_JS.to_owned()));
+        assert_eq!(get(&format!("{id}/pkg/a.js")).1, "init()");
+        for outside in [format!("{id}/../../../../../Cargo.toml"), "nothing/render.html".to_owned(), "../studio/Cargo.toml".to_owned(), id.clone()] {
+            assert_eq!(get(&outside).0, 404, "{outside}");
+        }
+
+        // A folder with no Cargo project has nothing to build.
+        let plain = Project::new(&[]);
+        assert_eq!(plain.send("POST", "/renderer/build", &[(TOKEN_HEADER, plain.token())], b"").0, 400);
+        Ok(())
+    }
+
+    /// A server that starts finds the builds of the one before, so nothing is
+    /// "first" again.
+    #[cfg(unix)]
+    #[test]
+    fn t34_a_restarted_server_has_the_build_of_the_one_before() -> Result<()> {
+        let site = Building::new();
+        site.install();
+        let mut project = site.0.events_at("/live/project");
+        site.press();
+        let id = renderer_in(&mut project, "ready")["id"].clone();
+        let dir = site.0.dir.path().to_owned();
+        let service = DesignService::with_vocab(dir.clone(), kit_vocabulary());
+        let mut watch = ProjectWatch::new(service, Renderer::with_command(dir.clone(), dir.join("idealyst")));
+        let renderer = std::iter::from_fn(|| watch.poll()).find(|(name, _)| *name == "renderer").context("a renderer event")?.1;
+        let renderer: Json = serde_json::from_str(&renderer)?;
+        assert_eq!((&renderer["state"], &renderer["id"], &renderer["first"]), (&json!("ready"), &id, &json!(false)));
         Ok(())
     }
 

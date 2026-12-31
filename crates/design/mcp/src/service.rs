@@ -531,6 +531,13 @@ impl DesignService {
         Some(rust::native_catalog(&self.vocab().ok()?, catalogued))
     }
 
+    /// Whether any of `natives`, as a drawing places them, is one that this
+    /// service's preview draws as a box ([`rust::preview_mark`]).
+    pub(crate) fn beyond_stock(&self, catalogued: &Catalogued, natives: &[String]) -> bool {
+        let catalog = self.native_catalog(catalogued).filter(|_| !natives.is_empty());
+        catalog.is_some_and(|catalog| natives.iter().any(|path| rust::preview_mark(&catalog, path) == rust::BOXED))
+    }
+
     /// Whether the project's own source can be read.
     fn is_cargo(&self) -> bool {
         self.root().is_ok_and(|root| root.join("Cargo.toml").exists())
@@ -693,7 +700,7 @@ impl DesignService {
         ok(tri!(design_mcp::guide::read(&req.kind, req.name.as_deref(), req.query.as_deref())))
     }
 
-    #[tool(description = "What a format-3 design can use, read from the framework and the project. kind primitive (default): the builtin primitives a node's c names; with name, one primitive's props (each with its value kind), events and what isn't data. style: every style property a sheet's rules set, the states and breakpoints; with name, one property's value shape. type: an enum's variants or a struct's fields (name required). token: the project's token set (design/tokens.json) and tone groups, as the {\"token\": name} a value takes. theme: the themes an app starts in or a theme extends, with their modes: the theme files by name, and those written in Rust (#[theme] fns, the project's or any crate's) by path (app::acme, idea_theme::idea), read only here. component: every component a design can place, by namespace: the project's (app::<Name>) and each crate's it depends on (idea_ui::Divider), read from source with no build; a declarative one is placed by its path, one in Rust with \"native\": true, marked draws or box (whether the preview in use draws it, or the native node box); with name, its props and where it is. declarative: every declarative component of the project and of any crate it depends on, directly or not, with its file:line and doc. icon: icon names. skill, recipe, rule: the Rust design advice.")]
+    #[tool(description = "What a format-3 design can use, read from the framework and the project. kind primitive (default): the builtin primitives a node's c names; with name, one primitive's props (each with its value kind), events and what isn't data. style: every style property a sheet's rules set, the states and breakpoints; with name, one property's value shape. type: an enum's variants or a struct's fields (name required). token: the project's token set (design/tokens.json) and tone groups, as the {\"token\": name} a value takes. theme: the themes an app starts in or a theme extends, with their modes: the theme files by name, and those written in Rust (#[theme] fns, the project's or any crate's) by path (app::acme, idea_theme::idea), read only here. component: every component a design can place, by namespace: the project's (app::<Name>) and each crate's it depends on (idea_ui::Divider), read from source with no build; a declarative one is placed by its path, one in Rust with \"native\": true, marked draws or box (whether design_preview draws it, or the native node box; the live preview also draws the project's own once the person builds them there); with name, its props and where it is. declarative: every declarative component of the project and of any crate it depends on, directly or not, with its file:line and doc. icon: icon names. skill, recipe, rule: the Rust design advice.")]
     async fn vocabulary(&self, Parameters(req): Parameters<VocabularyRequest>) -> Result<CallToolResult, McpError> {
         let kind = req.kind.as_deref().unwrap_or("primitive");
         if let "recipe" | "skill" | "rule" = kind {
@@ -1352,7 +1359,8 @@ design_preview draws a format-3 file (theme=light|dark|system picks the mode; st
 design_guide reads the Rust design advice (skills, recipes, layout rules) for hand-written apps. Results that write \
 or show a file end with `Preview: <url>`: the project's live preview. The preview page opens in the person's browser \
 on the first result (unless turned off, or another session already serves the project); still give the person that URL \
-once. Images: an \
+once. The project's components written in Rust draw as a box there until the person presses Build; later edits to them \
+build by themselves. Images: an \
 image primitive's src is a project image, /assets/<name> (design_asset list shows them with their sizes), or any \
 https:// address.";
 
