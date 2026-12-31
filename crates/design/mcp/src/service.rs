@@ -11,6 +11,7 @@
 //! build (`design_mcp::rust`). Every
 //! tool refuses a format-2 file by name (D-5: no migration).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -39,6 +40,9 @@ pub struct DesignService {
     browser: Arc<Mutex<Option<Browser>>>,
     host: Arc<OnceLock<anyhow::Result<Mutex<Host>>>>,
     vocab: Arc<Mutex<Option<Vocabulary>>>,
+    /// What the preview host said of its last build, until a preview's
+    /// result has it: any tool's request may be the one that builds.
+    host_note: Arc<Mutex<Option<String>>>,
     /// Reads the project's components, and its dependencies', from source.
     reader: Arc<OnceLock<Reader>>,
     /// This project's live preview (`live.rs`): started or found by the
@@ -260,6 +264,7 @@ impl DesignService {
             browser: Arc::default(),
             host: Arc::new(OnceLock::new()),
             vocab: Arc::new(Mutex::new(None)),
+            host_note: Arc::default(),
             reader: Arc::default(),
             preview: Arc::default(),
             auto_preview: false,
@@ -364,13 +369,22 @@ impl DesignService {
         Ok(self.host()?.lock().unwrap().project().dir.clone())
     }
 
-    fn host_request(&self, request: Json) -> anyhow::Result<(Json, Option<String>)> {
-        self.host()?.lock().unwrap().request(request)
+    /// Ask the preview host, built from the project's source as it is in
+    /// `read`.
+    fn host_request(&self, request: Json, read: &Snapshot) -> anyhow::Result<(Json, Option<String>)> {
+        self.host()?.lock().unwrap().request(request, &read.compiled.digest)
     }
 
-    /// Stock assets are immutable for this session. A native host rebuild
-    /// invalidates the project vocabulary.
+    /// The compiled catalog, for the project's source as it is now.
     fn vocab(&self) -> anyhow::Result<Vocabulary> {
+        let read = self.project_host.then(|| self.source(Reader::read)).flatten();
+        self.vocab_for(read.as_deref())
+    }
+
+    /// The compiled catalog. Stock assets are immutable for this session. A
+    /// native host rebuild, for a source whose compiled text moved,
+    /// invalidates the project's.
+    fn vocab_for(&self, read: Option<&Snapshot>) -> anyhow::Result<Vocabulary> {
         if !self.project_host {
             let mut cache = self.vocab.lock().unwrap();
             if let Some(v) = cache.as_ref() {
@@ -383,9 +397,14 @@ impl DesignService {
             *cache = Some(v.clone());
             return Ok(v);
         }
-        let (json, note) = self.host_request(json!({"op": "vocabulary"}))?;
+        let nothing = Snapshot::default();
+        let (json, note) = self.host_request(json!({"op": "vocabulary"}), read.unwrap_or(&nothing))?;
         let mut cache = self.vocab.lock().unwrap();
-        if note.is_some() || cache.is_none() {
+        let rebuilt = note.is_some();
+        if rebuilt {
+            *self.host_note.lock().unwrap() = note;
+        }
+        if rebuilt || cache.is_none() {
             let mut vocab: Vocabulary = serde_json::from_value(json)?;
             {
                 let host = self.host()?;
@@ -491,7 +510,7 @@ impl DesignService {
     }
 
     pub(crate) fn catalogue(&self, source: Option<&Snapshot>) -> (Catalogued, Option<String>) {
-        let (compiled, missing) = match self.vocab() {
+        let (compiled, missing) = match self.vocab_for(source) {
             Ok(v) => (Catalogued { partial: !self.project_host, ..Catalogued::of(&v) }, None),
             Err(e) => (Catalogued { partial: true, ..Catalogued::default() }, Some(format!("Components and functions written in Rust are unavailable: {e:#}"))),
         };
@@ -508,7 +527,7 @@ impl DesignService {
 
     /// The native node catalog of the renderer this service previews with
     /// ([`rust::native_catalog`]); `None` when it can't be read.
-    pub(crate) fn native_catalog(&self, catalogued: &Catalogued) -> Option<std::collections::BTreeMap<String, String>> {
+    pub(crate) fn native_catalog(&self, catalogued: &Catalogued) -> Option<BTreeMap<String, String>> {
         Some(rust::native_catalog(&self.vocab().ok()?, catalogued))
     }
 
@@ -550,7 +569,8 @@ impl DesignService {
             None => None,
         };
         let root = tri!(self.root());
-        let catalogued = self.catalogued().0;
+        let read = self.source(Reader::read);
+        let catalogued = self.catalogue(read.as_deref()).0;
         let source = tri!(crate::live::source3(&root, &req.path, &catalogued).map_err(anyhow::Error::msg));
         let props = req.state.clone().unwrap_or(json!({}));
         let widths = req.widths.clone().unwrap_or_else(|| vec![390., 1280.]);
@@ -560,12 +580,13 @@ impl DesignService {
             let name = std::path::Path::new(&req.path.replace("::", "_")).file_name().map(|n| n.to_string_lossy().split('.').next().unwrap_or_default().to_owned()).unwrap_or_default();
             let preview_dir = tri!(self.host()).lock().unwrap().project().preview_dir();
             let _ = std::fs::create_dir_all(&preview_dir);
+            let nothing = Snapshot::default();
             for w in widths {
                 let (rendered, note) = tri!(self.host_request(json!({
                     "op": "render", "source": source, "route": req.route, "mode": mode, "props": props,
                     "request": {"width": w, "height": 900.0},
-                })));
-                if let Some(note) = note {
+                }), read.as_deref().unwrap_or(&nothing)));
+                if let Some(note) = note.or_else(|| self.host_note.lock().unwrap().take()) {
                     text += &format!("{note}\n");
                 }
                 let showing = match (rendered["showing"]["theme"].as_str(), rendered["showing"]["mode"].as_str()) {
@@ -1508,6 +1529,129 @@ mod namespace_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A project in a workspace: an app with a declarative wrapper around a
+    /// hand-written component, a crate it uses, and a stand-in for the macros
+    /// crate, by whose name design-source knows a project.
+    fn workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let package = |name: &str, deps: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\n{deps}");
+        let macros = "runtime-macros = { path = \"../macros\" }\n";
+        let files = [
+            ("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"app\", \"kit\", \"macros\"]\n".to_string()),
+            ("app/Cargo.toml", package("app", &format!("kit = {{ path = \"../kit\" }}\n{macros}"))),
+            ("app/src/lib.rs", "mod chart;\nmod panel;\n".into()),
+            ("app/src/chart.rs", "#[component]\npub fn Chart(title: String) -> Element { kit::draw(title) }\n".into()),
+            ("app/src/panel.rs", "use crate::chart::Chart;\n#[component(declarative)]\npub fn Panel(title: String) -> Element { ui! { view { Chart(title = title) } } }\n".into()),
+            ("kit/Cargo.toml", package("kit", macros)),
+            ("kit/src/lib.rs", "pub fn draw(s: String) -> Element { todo!() }\n".into()),
+            ("macros/Cargo.toml", package("runtime-macros", "")),
+            ("macros/src/lib.rs", String::new()),
+        ];
+        for (path, text) in files {
+            write(dir.path(), path, &text);
+        }
+        dir
+    }
+
+    fn write(dir: &Path, path: &str, text: &str) {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    /// A `--project-host` session on [`workspace`]'s app. Its host's builds
+    /// are counted, and the host is a script that writes each request to
+    /// `requests` and answers with nothing in it.
+    fn host_session(workspace: &Path) -> (DesignService, Arc<std::sync::atomic::AtomicUsize>) {
+        let workspace = workspace.canonicalize().unwrap();
+        let project = project::Project {
+            dir: workspace.join("app"),
+            package: "app".into(),
+            lib: "app".into(),
+            target: workspace.join("target"),
+            lock: None,
+            framework: project::Framework::Registry("1.0.0".into()),
+            install_theme: String::new(),
+            surface: "runtime_core".into(),
+            renames: BTreeMap::new(),
+        };
+        let vocabulary = json!({"ok": serde_json::to_value(Vocabulary::default()).unwrap()}).to_string();
+        let script = format!(
+            "while read -r line; do printf '%s\\n' \"$line\" >> requests; case \"$line\" in *'\"op\":\"vocabulary\"'*) echo '{vocabulary}';; *) echo '{{\"ok\":{{}}}}';; esac; done"
+        );
+        let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = builds.clone();
+        let build = move |project: &project::Project| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut host = std::process::Command::new("/bin/sh");
+            host.arg("-c").arg(&script).current_dir(&project.dir);
+            Ok((host, "Built.".to_string()))
+        };
+        let service = DesignService::new(workspace.join("app"), true);
+        assert!(service.host.set(Ok(Mutex::new(Host::built_by(project, Box::new(build))))).is_ok());
+        (service, builds)
+    }
+
+    /// The host is asked for `path` as `design_preview` asks: the result's
+    /// text, and the upload the host was given.
+    fn drawn(service: &DesignService, path: &str) -> (String, Json) {
+        let req = PreviewRequest { path: path.into(), route: None, widths: Some(vec![390.]), theme: None, state: None, image: Some(false) };
+        let out = service.preview3(req).unwrap();
+        let text: String = out.content.iter().filter_map(|c| c.as_text().map(|t| t.text.as_str())).collect();
+        assert_ne!(out.is_error, Some(true), "{text}");
+        let requests = std::fs::read_to_string(service.dir.join("requests")).unwrap();
+        let last: Json = serde_json::from_str(requests.lines().last().unwrap()).unwrap();
+        (text, serde_json::from_str(last["source"].as_str().unwrap()).unwrap())
+    }
+
+    /// Every edit under the project's `src/` rebuilt the preview host, a
+    /// wrapper's included, which the host draws from data (UC-7).
+    #[test]
+    fn regression_4364_a_wrapper_edit_does_not_rebuild_the_host() {
+        let dir = workspace();
+        let (service, builds) = host_session(dir.path());
+        let count = || builds.load(std::sync::atomic::Ordering::SeqCst);
+        let (text, _) = drawn(&service, "app::Panel");
+        assert!(text.contains("Built.") && count() == 1, "{text}");
+
+        // A wrapper's new prop, passed on to a second chart: checked and in
+        // the upload, with the host that was running.
+        write(
+            dir.path(),
+            "app/src/panel.rs",
+            "use crate::chart::Chart;\n/// Two.\n#[component(declarative)]\npub fn Panel(title: String, more: String) -> Element { ui! { view { Chart(title = title) Chart(title = more) } } }\n",
+        );
+        let (text, source) = drawn(&service, "app::Panel");
+        assert_eq!((text.as_str(), count()), ("== 390px\n", 1));
+        assert!(source.to_string().contains("\"more\""), "{source}");
+        write(dir.path(), "app/design/home.screen.json", r#"{"format": 3, "kind": "screen", "name": "Home", "body": [{"id": "p", "c": "app::Panel", "props": {"title": {"text": "a"}, "more": {"text": "b"}}}]}"#);
+        let project = service.design().unwrap();
+        let (report, errors) = service.report3(&project, "design/home.screen.json");
+        assert!(!errors && !report.contains("unknown"), "{report}");
+        write(dir.path(), "app/design/wrong.screen.json", r#"{"format": 3, "kind": "screen", "name": "Wrong", "body": [{"id": "p", "c": "app::Panel", "props": {"other": {"text": "a"}}}]}"#);
+        let (report, errors) = service.report3(&service.design().unwrap(), "design/wrong.screen.json");
+        assert!(errors && report.contains("other"), "{report}");
+        assert_eq!(count(), 1);
+    }
+
+    /// Hand-written Rust in any crate of the workspace rebuilds the host,
+    /// once, and the answer says so.
+    #[test]
+    fn an_edit_in_a_workspace_crate_rebuilds_the_host() {
+        let dir = workspace();
+        let (service, builds) = host_session(dir.path());
+        let count = || builds.load(std::sync::atomic::Ordering::SeqCst);
+        drawn(&service, "app::Panel");
+        write(dir.path(), "kit/src/lib.rs", "pub fn draw(s: String) -> Element { drawn(s) }\n");
+        let (text, _) = drawn(&service, "app::Panel");
+        assert!(text.contains("The project's Rust changed, so the preview host was rebuilt.") && count() == 2, "{text}");
+        let (text, _) = drawn(&service, "app::Panel");
+        assert_eq!((text.as_str(), count()), ("== 390px\n", 2));
+        write(dir.path(), "app/Cargo.toml", &(std::fs::read_to_string(dir.path().join("app/Cargo.toml")).unwrap() + "[features]\nmore = []\n"));
+        drawn(&service, "app::Panel");
+        assert_eq!(count(), 3);
+    }
 
     /// A session whose opener records instead of launching, serving
     /// `assets` on a free port.

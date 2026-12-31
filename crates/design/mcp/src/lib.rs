@@ -30,8 +30,10 @@ pub fn vocabulary(dir: &Path) -> Result<Vocabulary> {
     let project = project::Project::discover(dir)?;
     let surface = project.surface.clone();
     let app_names = project.app_names();
+    // One request to a host started for it: there is no older one to tell
+    // this build from.
     let mut host = host::Host::new(project);
-    let (json, _) = host.request(serde_json::json!({"op": "vocabulary"}))?;
+    let (json, _) = host.request(serde_json::json!({"op": "vocabulary"}), "")?;
     let mut vocab: Vocabulary = serde_json::from_value(json).context("the host's vocabulary")?;
     vocab.surface = surface;
     vocab.rename_crates(&app_names);

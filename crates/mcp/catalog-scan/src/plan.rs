@@ -238,6 +238,25 @@ pub struct Graph {
     pub root: Option<usize>,
     /// The files the graph is a function of: plan again when one changes.
     pub inputs: Vec<PathBuf>,
+    /// Every crate the project is built from whose source can change,
+    /// whether or not it can use the component macros: a workspace member or
+    /// a path dependency, a proc-macro crate and one that only another
+    /// platform's build uses included. By directory.
+    pub local: Vec<LocalCrate>,
+    /// The workspace's manifest and its lockfile.
+    pub workspace: [PathBuf; 2],
+}
+
+/// One crate of [`Graph::local`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LocalCrate {
+    /// Its directory, `Cargo.toml` included.
+    pub dir: PathBuf,
+    /// Its package name.
+    pub package: String,
+    /// The root file of its library, or of the project's only binary when
+    /// it has no library.
+    pub root: PathBuf,
 }
 
 /// One crate of a [`Graph`].
@@ -334,11 +353,41 @@ pub fn graph_from_metadata(meta: &Value, manifest: &Path, cfg: &Cfg) -> Result<G
             }
         })
         .collect();
+    let local_crates = local_crates(&graph, &roots, root);
     let workspace_root = PathBuf::from(meta["workspace_root"].as_str().unwrap_or_default());
     // Every path crate's manifest, not only the members': each can change
     // the graph.
     let local = graph.packages.iter().filter(|(_, p)| p["source"].is_null()).map(|(id, _)| graph.dir(id).join("Cargo.toml"));
-    Ok(Graph { crates, root: root.and_then(|id| index.get(id).copied()), inputs: cargo_inputs(&workspace_root, local) })
+    Ok(Graph {
+        crates,
+        root: root.and_then(|id| index.get(id).copied()),
+        inputs: cargo_inputs(&workspace_root, local),
+        local: local_crates,
+        workspace: [workspace_root.join("Cargo.toml"), workspace_root.join("Cargo.lock")],
+    })
+}
+
+/// [`Graph::local`], for the project's `roots`.
+fn local_crates<'a>(graph: &Meta<'a>, roots: &[&'a str], project: Option<&str>) -> Vec<LocalCrate> {
+    let mut out: BTreeSet<LocalCrate> = BTreeSet::new();
+    let closure = graph.closure(roots);
+    for id in closure.iter().copied().filter(|id| graph.packages[id]["source"].is_null()) {
+        let pkg = graph.packages[id];
+        let root = lib_root(pkg).or_else(|| (Some(id) == project).then(|| bin_target(pkg)).flatten().map(|(_, src)| src));
+        let package = pkg["name"].as_str().unwrap_or_default().to_string();
+        out.extend(root.map(|root| LocalCrate { dir: graph.dir(id), package, root }));
+        // The graph is resolved for the host, so a path dependency of
+        // another platform alone is in no node: its line is all there is.
+        for dep in pkg["dependencies"].as_array().into_iter().flatten().filter(|d| !d["target"].is_null() && d["kind"].is_null()) {
+            let (Some(dir), Some(name)) = (dep["path"].as_str().map(PathBuf::from), dep["name"].as_str()) else { continue };
+            let resolved = closure.iter().any(|id| graph.dir(id) == dir);
+            let root = dir.join("src/lib.rs");
+            if !resolved {
+                out.insert(LocalCrate { dir, package: name.to_string(), root });
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// The features each of `ids` is compiled with in a catalog build.
@@ -443,6 +492,16 @@ fn lib_target(pkg: &Value) -> Option<(String, PathBuf)> {
         }
         Some((t["name"].as_str()?.replace('-', "_"), PathBuf::from(t["src_path"].as_str()?)))
     })
+}
+
+/// The root file of a package's library, a proc-macro one too.
+fn lib_root(pkg: &Value) -> Option<PathBuf> {
+    let macros = || {
+        let mut targets = pkg["targets"].as_array()?.iter();
+        let found = targets.find(|t| t["kind"].as_array().is_some_and(|k| k.iter().any(|k| k == "proc-macro")))?;
+        Some(PathBuf::from(found["src_path"].as_str()?))
+    };
+    lib_target(pkg).map(|(_, src)| src).or_else(macros)
 }
 
 /// A package's one binary target, as [`lib_target`] gives a library.
@@ -652,6 +711,36 @@ mod tests {
         for f in ["/w/Cargo.lock", "/w/app/Cargo.toml", "/w/theme/Cargo.toml"] {
             assert!(g.inputs.contains(&PathBuf::from(f)), "{f}");
         }
+    }
+
+    /// What a build of the project compiles and an edit can change: crates
+    /// that never reach the macros, a proc-macro crate, and one only the web
+    /// build uses, but nothing from a registry and no member the project
+    /// doesn't use.
+    #[test]
+    fn a_graph_lists_every_local_crate_of_the_build() {
+        let mut app = pkg("app", "/w/app");
+        app["dependencies"] = json!([
+            { "name": "web-only", "path": "/w/web-only", "target": "cfg(target_arch = \"wasm32\")", "kind": null },
+            { "name": "plain", "path": "/w/plain", "target": "cfg(unix)", "kind": null },
+            { "name": "test-only", "path": "/w/test-only", "target": "cfg(unix)", "kind": "dev" },
+        ]);
+        let mut serde = pkg("serde", "/reg/serde");
+        serde["source"] = json!("registry");
+        let meta = json!({
+            "packages": [app, pkg("plain", "/w/plain"), pkg("runtime-macros", "/w/macros"), serde, pkg("other", "/w/other")],
+            "resolve": { "nodes": [
+                node("app", &["plain", "runtime-macros", "serde"], &[]), node("plain", &[], &[]),
+                node("runtime-macros", &[], &[]), node("serde", &[], &[]), node("other", &[], &[]),
+            ]},
+            "workspace_members": ["app 0.1.0", "other 0.1.0"],
+            "workspace_root": "/w",
+        });
+        let g = graph_from_metadata(&meta, Path::new("/w/app/Cargo.toml"), &Cfg::default()).unwrap();
+        let got: Vec<_> = g.local.iter().map(|c| (c.package.as_str(), c.root.to_str().unwrap())).collect();
+        let want = ["app", "macros", "plain", "web-only"].map(|d| format!("/w/{d}/src/lib.rs"));
+        assert_eq!(got, [("app", &*want[0]), ("runtime-macros", &*want[1]), ("plain", &*want[2]), ("web-only", &*want[3])]);
+        assert_eq!(g.workspace, [PathBuf::from("/w/Cargo.toml"), PathBuf::from("/w/Cargo.lock")]);
     }
 
     /// A virtual workspace is its members: no crate is the project's own.

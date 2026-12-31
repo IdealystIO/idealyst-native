@@ -48,6 +48,7 @@
 
 pub mod additive;
 pub mod ast;
+pub mod compiled_text;
 pub mod consts;
 pub mod describe;
 pub mod detour;
@@ -65,6 +66,7 @@ pub use additive::{
     additions, idents, local_items, new_module_decls, outline, AddedName, Addition, Binds, ModDecl, OutlineEntry, Reach,
 };
 pub use ast::{is_a11y_attr, MatchArm, Prop, Ui, UiNode};
+pub use compiled_text::{compiled_text, declared_names, CompiledText, ModLine, SourceFile};
 pub use consts::{compile_time_reach, const_facts, library_reach, ConstFacts, ConstValue};
 pub use describe::describe;
 pub use detour::detour_facts;

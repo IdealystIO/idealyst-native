@@ -12,6 +12,11 @@ catalog-scan = { workspace = true }
 mcp-catalog = { workspace = true }
 # A Rust component's prop types, mapped as the macro maps a declarative one's.
 runtime-macros-declarative = { workspace = true }
+# What a build would see (`compiled`): the text, and the expansions that say
+# which names a sheet or a data type declares.
+runtime-macros-parse = { workspace = true }
+runtime-macros-expand = { workspace = true }
+proc-macro2 = { workspace = true }
 design-manifest = { workspace = true }
 design-model = { workspace = true }
 # `preserve_order`: a record type's fields and a sheet's axes keep the order

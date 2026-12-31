@@ -286,7 +286,7 @@ pub fn local_items(text: &str) -> BTreeMap<String, u8> {
 
 /// An item's name, attributes and the namespaces it binds, for an item
 /// that binds its own name in the value or type namespace.
-fn item_binding(item: &syn::Item) -> Option<(&syn::Ident, &[syn::Attribute], u8)> {
+pub(crate) fn item_binding(item: &syn::Item) -> Option<(&syn::Ident, &[syn::Attribute], u8)> {
     Some(match item {
         syn::Item::Fn(f) => (&f.sig.ident, &f.attrs[..], VALUE),
         syn::Item::Const(c) if c.ident != "_" => (&c.ident, &c.attrs[..], VALUE),
@@ -355,7 +355,7 @@ pub fn idents(text: &str) -> Option<BTreeSet<String>> {
     Some(out)
 }
 
-fn collect_idents(tokens: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
+pub(crate) fn collect_idents(tokens: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
     for tt in tokens {
         match tt {
             proc_macro2::TokenTree::Ident(i) => {
@@ -738,7 +738,7 @@ fn entries<'a>(items: &'a [syn::Item], scope: &str) -> Vec<Entry<'a>> {
     out
 }
 
-fn item_label(item: &syn::Item) -> String {
+pub(crate) fn item_label(item: &syn::Item) -> String {
     match item {
         syn::Item::Fn(f) => format!("fn {}", f.sig.ident),
         syn::Item::Struct(s) => format!("struct {}", s.ident),
@@ -768,7 +768,7 @@ fn item_label(item: &syn::Item) -> String {
     }
 }
 
-fn macro_name(mac: &syn::Macro) -> String {
+pub(crate) fn macro_name(mac: &syn::Macro) -> String {
     mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default()
 }
 

@@ -21,6 +21,10 @@
 //! only when its text differs, or a macro it calls does. A registry crate is
 //! read once.
 //!
+//! **What a build would see** ([`Snapshot::compiled`]). The same read says
+//! whether an edit needs a compiler: the text of every local crate the
+//! project is built from, without what the interpreter draws from data.
+//!
 //! **A broken file** keeps the components it last gave, each with the error.
 //!
 //! The macros' own expansion does the reading ([`catalog_scan::read`]) and
@@ -28,6 +32,7 @@
 //! second lowering.
 
 mod build;
+mod compiled;
 mod files;
 mod themes;
 mod tokens;
@@ -42,6 +47,8 @@ use catalog_scan::read::CrateRead;
 use catalog_scan::MacroCrate;
 use design_manifest::Manifest;
 use design_model::vocab::SourceCatalog;
+
+pub use runtime_macros_parse::CompiledText;
 
 use files::{stamp, Search, Stamps};
 
@@ -62,6 +69,9 @@ pub struct Snapshot {
     /// What couldn't be read at all, said once: no dependency graph, or a
     /// second version of a crate left out.
     pub notes: Vec<String>,
+    /// What a build of the project would see (§8.7): two snapshots with the
+    /// same digest need no build between them.
+    pub compiled: CompiledText,
     /// Goes up when anything above changes.
     pub generation: u64,
     /// The packages whose files were opened, and how many files this read
@@ -94,6 +104,7 @@ struct State {
     searched: HashMap<PathBuf, Search>,
     read: HashMap<PathBuf, CrateRead>,
     tokens: tokens::Themes,
+    compiled: compiled::Compiled,
     /// The files whose change a poll looks for, as the last read saw them.
     watched: Stamps,
     /// A change the last poll saw, read once the files hold still.
@@ -115,6 +126,7 @@ impl Reader {
             searched: HashMap::new(),
             read: HashMap::new(),
             tokens: tokens::Themes::default(),
+            compiled: compiled::Compiled::default(),
             watched: Stamps::new(),
             settling: None,
             polled: None,
@@ -170,7 +182,7 @@ impl State {
         self.polled = Some(Instant::now());
         let mut next = self.scan();
         if let Some(last) = &self.last {
-            let same = last.catalog == next.catalog && last.problems == next.problems && last.notes == next.notes;
+            let same = last.catalog == next.catalog && last.problems == next.problems && last.notes == next.notes && last.compiled == next.compiled;
             next.generation = if same { last.generation } else { last.generation + 1 };
         }
         let next = Arc::new(next);
@@ -230,7 +242,7 @@ impl State {
             src_dir: graph.crates[i].scan.root.parent().map(Path::to_path_buf).unwrap_or_default(),
         };
         let mut expanded = 0;
-        let State { read, tokens, manifest, dir, .. } = self;
+        let State { read, tokens, compiled, manifest, dir, .. } = self;
         // Token spans are kept per thread for as long as it lives, and the
         // expansion recurses deeply: a thread per read.
         let built = std::thread::scope(|scope| {
@@ -246,15 +258,16 @@ impl State {
                     expanded += next.expanded;
                     read.insert(krate.dir.clone(), next);
                 }
-                build::build(&graph, &set, read, tokens, manifest, dir)
+                (build::build(&graph, &set, read, tokens, manifest, dir), compiled.read(&graph))
             };
             std::thread::Builder::new().name("design-source".into()).stack_size(STACK).spawn_scoped(scope, work).map(|t| t.join())
         });
-        let (catalog, problems) = match built {
+        let ((catalog, problems), (compiled, sources)) = match built {
             Ok(Ok(built)) => built,
             Ok(Err(_)) => {
                 notes.push("Reading the project's source failed; this is a bug in design-source.".into());
-                self.last.as_ref().map(|l| (l.catalog.clone(), l.problems.clone())).unwrap_or_default()
+                let last = self.last.as_ref().map(|l| ((l.catalog.clone(), l.problems.clone()), (l.compiled.clone(), Default::default())));
+                last.unwrap_or_default()
             }
             Err(e) => {
                 notes.push(format!("The project's source can't be read: {e}"));
@@ -262,7 +275,7 @@ impl State {
             }
         };
 
-        let mut watch: BTreeSet<PathBuf> = self.planned.keys().cloned().collect();
+        let mut watch: BTreeSet<PathBuf> = self.planned.keys().cloned().chain(sources).collect();
         for krate in set.iter().map(|&i| &graph.crates[i]).filter(|k| k.local) {
             for file in self.read.get(&krate.dir).into_iter().flat_map(CrateRead::files) {
                 // A module's file that isn't there yet may arrive as
@@ -275,7 +288,7 @@ impl State {
         }
         self.watched = stamp(&watch);
         let opened = graph.crates.iter().map(|k| k.package.clone()).collect();
-        Snapshot { catalog, problems, notes, generation: 1, opened, expanded }
+        Snapshot { catalog, problems, notes, compiled, generation: 1, opened, expanded }
     }
 
     /// The crates to read, and what to say of those left out.

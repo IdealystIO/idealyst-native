@@ -11,6 +11,26 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The preview host rebuilds only when hand-written Rust changed**
+  (`design-mcp` major, `design-source`, `catalog-scan` and
+  `runtime-macros-parse` minor; spec 3868 WP-X13, #4370, #4364).
+  `design_preview --project-host` rebuilt after any edit under the project's
+  `src/`, a declarative component's included, and missed an edit in another
+  crate of the workspace or a `Cargo.toml`. It now compares the project's
+  *compiled text*: what a build would see, without the declarative
+  components, sheets, choice types and themes the preview draws from data.
+  - An edit to a declarative component's body, props, sheet or docs draws at
+    once. An edit to hand-written Rust in any local crate, to a manifest or to
+    the lockfile rebuilds once, and the preview says so.
+  - The host takes the project's `Cargo.lock` whenever it is newer. It kept
+    the one of its first build.
+  - New: `runtime_macros_parse::compiled_text` with `CompiledText`,
+    `SourceFile`, `ModLine` and `declared_names`;
+    `design_source::Snapshot::compiled`; `catalog_scan::plan::Graph::local`
+    (`LocalCrate`) and `Graph::workspace`.
+  - Breaking: `design_mcp::host::Host::request` takes the digest of the
+    source the answer must come from.
+
 - **A presented screen is written in the URL's fragment, over its page**
   (`runtime-vocabulary` major, `backend-web` minor; #4347, #4356).
   - `/settings/profile` opened over Files is now

@@ -242,3 +242,86 @@ fn a_folder_without_a_cargo_project_reads_empty() {
     assert!(!reader.is_cargo() && s.catalog.is_empty() && s.notes.is_empty());
     assert!(Path::new(dir.path()).read_dir().unwrap().next().is_none(), "reading writes nothing");
 }
+
+/// T-32 through the reader, with the macros' own expansions: what the text
+/// of a build is made of, and what isn't.
+#[test]
+fn the_compiled_text_moves_with_what_a_build_would_see() {
+    let f = Fixture::new();
+    f.write(
+        "app/src/lib.rs",
+        "mod ui;\nmod actions;\nmod meter;\n#[cfg_attr(target_arch = \"wasm32\", path = \"glue_web.rs\")]\nmod glue;\n",
+    );
+    f.write("app/src/glue.rs", "pub fn draw() {}\n");
+    f.write("app/src/glue_web.rs", "pub fn draw() { web() }\n");
+    let meter = "use crate::ui::badge::{Badge, Tone};\n#[component]\npub fn Meter() -> Element { plain::helper(Tone::Hot); ui! { Badge(label = \"4\") } }\n";
+    f.write("app/src/meter.rs", meter);
+    let badge = format!("{BADGE}#[derive(PropControl)]\npub enum Tone {{ Hot, Cold }}\ncomponent_styles! {{ pub Badge<Theme> {{ slot root {{ base(t) {{ gap: 1.0 }} }} }} }}\n");
+    f.write("app/src/ui/badge.rs", &badge);
+    let reader = f.reader();
+    let first = reader.read();
+    let digest = || reader.read().compiled.digest.clone();
+    assert_eq!(first.notes, Vec::<String>::new());
+
+    // Declarative alone: the body, a prop, a type and a sheet nothing
+    // hand-written names, docs, and a new file with its `mod` line.
+    let edits = [
+        ("label: String) -> Element", "label: String, bold: bool) -> Element"),
+        ("Sm, Lg", "Sm, Md, Lg"),
+        ("gap: 1.0", "gap: 9.0"),
+        ("/// A count.", "/// How many."),
+        ("text { label }", "text { \"none\" }"),
+    ];
+    for (from, to) in edits {
+        assert!(badge.contains(from), "{from}");
+        f.write("app/src/ui/badge.rs", &badge.replace(from, to));
+        assert_eq!(digest(), first.compiled.digest, "{to}");
+    }
+    f.write("app/src/ui/mod.rs", "mod badge;\nmod screen;\nmod row;\n");
+    f.write("app/src/ui/row.rs", "/// A row.\n#[component(declarative)]\npub fn Row() -> Element { ui! { view() } }\n");
+    let grown = reader.read();
+    assert_eq!(grown.compiled.digest, first.compiled.digest);
+    assert!(grown.catalog.component("app::Row").is_some());
+    assert_eq!(first.compiled.placed_by["Badge"].iter().collect::<Vec<_>>(), ["Meter"]);
+    assert_ne!(grown.compiled.data["Badge"], first.compiled.data["Badge"]);
+
+    // What only a build can show, wherever it is: a type both sides name,
+    // the web's own file, a crate that never reaches the macros, a
+    // proc-macro crate's source, and a manifest.
+    let mut last = digest();
+    let mut moves = |path: &str, text: &str| {
+        f.write(path, text);
+        let now = digest();
+        assert_ne!(now, last, "{path}");
+        last = now;
+    };
+    moves("app/src/ui/badge.rs", &badge.replace("Hot, Cold", "Hot, Warm, Cold"));
+    moves("app/src/meter.rs", &meter.replace("\"4\"", "\"5\""));
+    moves("app/src/glue_web.rs", "pub fn draw() { web(1) }\n");
+    moves("plain/src/lib.rs", "pub fn helper() {}\n");
+    moves("macros/src/lib.rs", "pub fn expand() {}\n");
+    let manifest = std::fs::read_to_string(f.0.path().join("plain/Cargo.toml")).unwrap();
+    moves("plain/Cargo.toml", &(manifest + "[features]\nmore = []\n"));
+
+    // One that doesn't parse builds nothing until it does.
+    f.write("app/src/meter.rs", "#[component]\npub fn Meter() -> Element {");
+    assert_eq!(digest(), last);
+    let before = reader.read().generation;
+    f.write("app/src/meter.rs", &meter.replace("\"4\"", "\"6\""));
+    let fixed = reader.read();
+    assert!(fixed.compiled.digest != last && fixed.generation > before);
+}
+
+/// A poll sees a hand-written file of a crate the catalog never opens.
+#[test]
+fn a_poll_sees_an_edit_in_a_crate_without_components() {
+    let f = Fixture::new();
+    let reader = f.reader();
+    let first = reader.poll().compiled.digest.clone();
+    f.write("plain/src/lib.rs", "pub fn helper() {}\n");
+    for _ in 0..2 {
+        std::thread::sleep(design_source::POLL);
+        reader.poll();
+    }
+    assert_ne!(reader.poll().compiled.digest, first);
+}

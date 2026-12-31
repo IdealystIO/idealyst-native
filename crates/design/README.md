@@ -548,7 +548,11 @@ optionally `route` (an app's route id or path), `widths` (default 390 and
 `image:false` to leave out the PNGs.
 
 Use `design-mcp --project-host --project DIR` for the real app
-components, source checks, theme and native previews. The first project
+components, source checks, theme and native previews. It compiles a small
+host crate with the project linked, and compiles it again only when
+hand-written Rust changed in any crate of the workspace, or a `Cargo.toml` or
+the lockfile did. An edit to a declarative component, its sheet or a
+`#[theme]` draws with the host that is running. The first project
 operation runs `cargo metadata`. If discovery fails, project tools report
 the cause and include Cargo's stderr when available. If the client
 launches with a reduced environment, set `CARGO_HOME` and `RUSTUP_HOME` to
