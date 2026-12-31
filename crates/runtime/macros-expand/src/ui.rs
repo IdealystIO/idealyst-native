@@ -3002,9 +3002,9 @@ fn is_virtualizer_for_shape(pat: &syn::Pat, iter: &Expr) -> bool {
 ///   tuples or destructuring aren't supported here — fall
 ///   back to the generic loop.
 ///
-/// The emitted closure shifts the loop index by the range's
-/// lower bound so author code that writes `for i in 5..10`
-/// sees `i` ranging 5..10 inside the body, not 0..5.
+/// The emitted row closure takes each value of the range, so author code
+/// that writes `for i in 5..10` sees `i` ranging 5..10 inside the body, in
+/// the bounds' own type.
 fn try_emit_for_repeat(
     pat: &syn::Pat,
     iter: &Expr,
@@ -3032,23 +3032,40 @@ fn try_emit_for_repeat(
         return None;
     }
 
-    // Build the closure body. We bind the user's chosen identifier
-    // to `start + __i`, where `__i` is the closure's `usize` parameter
-    // (always 0..count). This preserves the original visible semantics
-    // of `for i in 5..10 { use(i) }` inside the row builder.
-    // `__static_repeat` returns a one-element `Vec<Element>` carrying
-    // the `Element::Many(RepeatPrim)` payload — the ChildList shape the
-    // emission needs. `(end - start)` is evaluated as `usize`: the
-    // macro's surface is `usize`-typed loops.
+    // The range is built once, each bound parenthesized whole, and the
+    // glue counts and indexes it (`__static_repeat_range`): splicing the
+    // bounds into `end - start` miscounted `b + 1..b + 5` as
+    // `b + 5 - b + 1` rows, underflowed on `5..3`, re-evaluated `start`
+    // for every row and retyped `i` to `usize`. The row closure binds the
+    // author's identifier to each value of the range, in the bounds' type.
+    // The call returns a one-element `Vec<Element>` carrying the
+    // `Element::Many(RepeatPrim)` payload — the ChildList shape the
+    // emission needs.
+    // Two bare integer literals (`0..3`) give the range no type of its own,
+    // and Rust would make `i` an `i32`. They are `usize` here, as this loop
+    // always made them: a row index passed to a `usize` prop
+    // (`Planet(idx = i)`) converts through a generic `Into`, which pins no
+    // type. Any other bound's type sets the range's.
+    let (start, end) = match (bare_int_literal(start), bare_int_literal(end)) {
+        (Some(s), Some(e)) => (quote!(#s), quote!(#e)),
+        _ => (quote!(#start), quote!(#end)),
+    };
     Some(quote! {
-        ::runtime_core::__static_repeat(
-            (#end - #start) as usize,
-            move |__i: usize| {
-                let #ident = (#start) + __i;
-                ::runtime_core::IntoElement::into_element(#body_expr)
-            },
+        ::runtime_core::__static_repeat_range(
+            (#start)..(#end),
+            move |#ident| ::runtime_core::IntoElement::into_element(#body_expr),
         )
     })
+}
+
+/// `expr` as a `usize` literal, if it is an integer literal with no suffix.
+fn bare_int_literal(expr: &Expr) -> Option<syn::LitInt> {
+    match expr {
+        Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(lit), attrs }) if attrs.is_empty() && lit.suffix().is_empty() => {
+            Some(syn::LitInt::new(&format!("{}usize", lit.base10_digits()), lit.span()))
+        }
+        _ => None,
+    }
 }
 
 /// Emit a block of UI nodes as a single `Element`-producing expression.
@@ -3990,7 +4007,33 @@ mod tests {
             // NB: `__idealyst_for_each` still appears in the emission's
             // dead `__ui_recover` shadow, so assert the POSITIVE form
             // (the live expression is the `__static_repeat` call).
-            assert!(out.contains("__static_repeat((3-0)asusize"), "{out}");
+            assert!(out.contains("__static_repeat_range((0usize)..(3usize),move|i|"), "{out}");
+        }
+
+        /// Regression: the bounds were spliced bare into `(end - start)`,
+        /// so `b + 1..b + 5` counted `b + 5 - b + 1` = 6 rows, and `start`
+        /// ran again in every row. Each bound is now parenthesized whole and
+        /// evaluated once, in the range the glue counts.
+        #[test]
+        fn regression_static_range_bounds_are_parenthesized_and_evaluated_once() {
+            let out = squash(parse_and_emit(quote! {
+                view { for i in b + 1..b + 5 { text { "row" } } }
+            }));
+            assert!(out.contains("__static_repeat_range((b+1)..(b+5),move|i|"), "{out}");
+            assert!(!out.contains("b+5-b+1"), "{out}");
+        }
+
+        /// Only a range of two bare integer literals is typed `usize`; a
+        /// suffixed literal or another bound keeps its own type.
+        #[test]
+        fn only_two_bare_literal_bounds_are_typed_usize() {
+            for (body, range) in [
+                (quote! { view { for i in 0..n { text { "row" } } } }, "(0)..(n)"),
+                (quote! { view { for i in 0u8..4u8 { text { "row" } } } }, "(0u8)..(4u8)"),
+            ] {
+                let out = squash(parse_and_emit(body));
+                assert!(out.contains(&format!("__static_repeat_range({range},")), "{out}");
+            }
         }
 
         /// The repeat recognition is narrow: inclusive ranges, non-ident

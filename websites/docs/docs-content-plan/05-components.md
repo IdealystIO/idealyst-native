@@ -385,7 +385,8 @@ The iterator's type picks the lowering:
 - A range whose bound reads a signal (`for i in 0..n.get()`) → a
   reactive list keyed by index.
 - A static range with a single-node body (`for i in 0..n`) → one batched
-  repeat.
+  repeat. It counts as a plain `for` does: each bound runs once, `i` has
+  the bounds' type, and a reversed range (`5..3`) builds nothing.
 
 ## Bringing your own front-end
 

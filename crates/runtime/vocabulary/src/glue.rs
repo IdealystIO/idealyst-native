@@ -43,7 +43,7 @@
 //! | `for x in vec` | `StaticForEach` → `Vec<Element>` |
 //! | `for x in sig, key=…` | `ReactiveForEach` → `runtime_scene::keyed` |
 //! | `for i in 0..n.get()` | `each_keyed(EachKey, EachRowBuild)` → `runtime_scene::keyed` |
-//! | `for i in 0..3` (static range) | `__static_repeat` → `Element::Many(RepeatPrim)` (batched, one FFI) |
+//! | `for i in 0..3` (static range) | `__static_repeat_range` → `Element::Many(RepeatPrim)` (batched, one FFI) |
 //! | `Comp(prop = v)` | `glue::BuildElement` struct literal |
 //! | `#[component]` body | wrapped in `component_scope(move ‖ …)` (run-once, untracked, collected `Owned`) |
 //! | `Reactive<T>` props | `glue::Reactive` (world-backed; `IntoValue` bridges to builders) |
@@ -1620,6 +1620,35 @@ pub fn __static_repeat(
             row_builder: Box::new(row_builder),
         },
     ))]
+}
+
+/// The static-range `for` lowering `ui!` emits: `for i in A..B { one node }`
+/// becomes `__static_repeat_range((A)..(B), move |i| …)`, a [`__static_repeat`]
+/// with one row per value of the range.
+///
+/// The range is built once, by the caller, so each bound is evaluated once
+/// and parenthesized whole (`b + 1..b + 5` is four rows, not the six
+/// `b + 5 - b + 1` counted). The row count is the range's own length, so a
+/// reversed range (`5..3`) is empty instead of an underflow. Each row gets
+/// its value as the range's `nth` (a constant-time step for the integer
+/// ranges), so `i` keeps the bounds' type: `0..n` with `n: u32` hands rows a
+/// `u32`.
+pub fn __static_repeat_range<T: 'static>(
+    range: std::ops::Range<T>,
+    row_builder: impl Fn(T) -> Element + 'static,
+) -> Vec<Element>
+where
+    std::ops::Range<T>: Iterator<Item = T> + Clone,
+{
+    // `Range<T>` iterates only for `T: Step`, whose size hint is exact:
+    // zero for an empty or reversed range, and saturated at `usize::MAX`
+    // for a range longer than that (a `u64` range on wasm32), a count no
+    // backend can build. Every index below the count is within the range.
+    let count = range.size_hint().0;
+    __static_repeat(count, move |index| {
+        let value = range.clone().nth(index).expect("a row index is within the range it counts");
+        row_builder(value)
+    })
 }
 
 /// `children` with every static range repeat (`for i in 0..n { … }` with

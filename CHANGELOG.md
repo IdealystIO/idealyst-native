@@ -8447,6 +8447,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`for i in A..B` in `ui!` counts as a plain `for` does**
+  (`runtime-macros-expand`, `runtime-vocabulary`; #4259). The single-node
+  range fast path spliced the bounds bare into `end - start`, so
+  `for i in b + 1..b + 5` built `b + 5 - b + 1` = 6 rows, a reversed range
+  (`5..3`) panicked on overflow in debug and asked for about 2^64 rows in
+  release, and the start bound ran again for every row. The range is now
+  built once and counted by its own length, so a reversed range builds
+  nothing. `i` has the bounds' type, so `for i in 0..n` with `n: u32` feeds
+  a `u32` prop; two bare literals (`0..3`) still give a `usize`. A loop whose
+  literal start made `i` a `usize` against a typed end (`0..n`, `n: i32`)
+  now gets the end's type.
+
 - **Different styles no longer share one CSS class** (`runtime-shared`;
   #4258). Style cache keys reused four labels: `flex_wrap` and `font_weight`
   both wrote `fw`, so `flex_wrap: Wrap` and `font_weight: ExtraLight` (and
