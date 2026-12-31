@@ -1608,10 +1608,15 @@ pub(crate) mod tests {
 
     /// Poll `test` (a JS expression) in the page until it is true.
     fn wait_for(b: &mut crate::browser::Browser, test: &str, what: &str) -> Result<()> {
+        wait_within(b, Duration::from_secs(30), test, what)
+    }
+
+    fn wait_within(b: &mut crate::browser::Browser, limit: Duration, test: &str, what: &str) -> Result<()> {
         let start = Instant::now();
         while b.evaluate(&format!("(()=>{{try{{return !!({test})}}catch(e){{return false}}}})()"))? != true {
-            if start.elapsed() > Duration::from_secs(30) {
-                anyhow::bail!("timed out waiting for {what}: {}", b.evaluate("document.body.innerText")?)
+            if start.elapsed() > limit {
+                let said = "[document,...[...document.querySelectorAll('iframe')].map(f=>f.contentDocument)].map(d=>d.body.innerText)";
+                anyhow::bail!("timed out waiting for {what}: {}", b.evaluate(said)?)
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -1724,6 +1729,107 @@ pub(crate) mod tests {
         let (outline, _) = still.render(&request, 390, false)?;
         assert!(outline.contains("Checked") && outline.contains("Accept"), "{outline}");
         assert!(outline.contains("Format 3 · theme brand · dark · Check"), "{outline}");
+        Ok(())
+    }
+
+    /// T-35, UC-2 to UC-4 and UC-8 (spec 3868 §8.7), with the real command:
+    /// a wrapper around a hand-written component with state of its own.
+    #[test]
+    #[ignore = "requires packaged release, headless Chromium and the idealyst command; builds a scratch project"]
+    fn t35_a_projects_own_components_draw_and_build_again_in_the_studio() -> Result<()> {
+        const PATH: &str = "app::Panel";
+        const COUNTER: &str = "use idealyst::{component, signal, ui, Element};\n\n\
+            /// Counts its presses.\n#[component]\npub fn Counter() -> Element {\n    let count = signal(0);\n    \
+            ui! { view {\n        text { move || format!(\"count={}\", count.get()) }\n        \
+            button(label = \"bump\", on_click = move || count.set(count.get() + 1))\n    } }\n}\n";
+        // One that stops as it is built, one as it is mounted.
+        const STOPS: &str = "use idealyst::{component, ui, Element};\n\n\
+            /// Needs a session.\n#[component]\npub fn Early() -> Element {\n    let session: Option<String> = None;\n    let name = session.expect(\"no session\");\n    ui! { text { name } }\n}\n\n\
+            /// Reads a list that is empty.\n#[component]\npub fn Late() -> Element {\n    let list: Vec<String> = Vec::new();\n    ui! { text { move || list.first().cloned().expect(\"empty list\") } }\n}\n";
+        let panel = |inside: &str| {
+            format!(
+                "use idealyst::{{component, ui, Element}};\nuse crate::{{counter::Counter, stops::{{Early, Late}}}};\n\n\
+                 /// A counter under a title.\n#[component(declarative)]\npub fn Panel(title: String) -> Element {{\n    \
+                 ui! {{ view {{ text {{ title }} Counter() {inside} }} }}\n}}\n"
+            )
+        };
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap();
+        let project = Project::new(&[
+            (
+                "Cargo.toml",
+                format!("[package]\nname = \"t35-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\nidealyst = {{ path = {:?} }}\n", repo.join("crates/idealyst")),
+            ),
+            (".cargo/config.toml", "[registries.idealyst]\nindex = \"sparse+https://crates.idealyst.io/index/\"\n".into()),
+            ("Cargo.lock", std::fs::read_to_string(repo.join("Cargo.lock"))?),
+            ("src/lib.rs", "pub mod counter;\npub mod panel;\npub mod stops;\n".into()),
+            ("src/counter.rs", COUNTER.into()),
+            ("src/stops.rs", STOPS.into()),
+            ("src/panel.rs", panel("")),
+        ]);
+        // CARGO_TARGET_DIR outlives the project, and an earlier run's builds
+        // are in it.
+        let kept = design_mcp::project::Project::find_renderers(project.dir.path())?;
+        let clear = || match std::fs::remove_dir_all(kept.parent().unwrap()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+        clear()?;
+        let live = Live::start(DesignService::new(project.dir.path().to_owned(), false), Live::assets()?, Some(0), false)?;
+        let mut b = crate::browser::Browser::launch_at(Some("about:blank"))?;
+        b.call("Emulation.setDeviceMetricsOverride", json!({"width":1600,"height":1000,"deviceScaleFactor":1,"mobile":false}))?;
+        b.call("Page.navigate", json!({"url": live.url(Some(PATH))}))?;
+        let all = |has: &[&str], not: &[&str]| {
+            format!(
+                "(()=>{{const f=[...document.querySelectorAll('iframe')].map(f=>f.contentDocument.body.innerText);\
+                 return f.length===2&&f.every(t=>{has:?}.every(x=>t.includes(x))&&!{not:?}.some(x=>t.includes(x)))}})()"
+            )
+        };
+        let says = |text: &str| format!("document.body.innerText.includes({text:?})");
+        let builds = || std::fs::read_dir(&kept).map(Iterator::count);
+
+        // Boxed by the stock renderer, until someone asks for a build.
+        wait_for(&mut b, &all(&["app::Counter"], &["count="]), "the counter's box")?;
+        wait_for(&mut b, &says("until the project is built"), "the offer to build")?;
+        press(&mut b, None, "Build")?;
+        wait_within(&mut b, Duration::from_secs(1800), &all(&["count=0"], &["app::Counter"]), "the counter itself")?;
+
+        // It counts, and a prop from the harness reaches the wrapper.
+        press(&mut b, Some(0), "bump")?;
+        press(&mut b, Some(1), "bump")?;
+        wait_for(&mut b, &all(&["count=1"], &[]), "both counters pressed")?;
+        b.evaluate("document.querySelector('input[aria-label=\"title\"]').focus()")?;
+        b.call("Input.insertText", json!({"text": "Mine"}))?;
+        wait_for(&mut b, &all(&["Mine", "count=1"], &[]), "the title from the harness")?;
+
+        // UC-3: a wrapper edit draws in place, with no build.
+        project.write("src/panel.rs", &panel("text { \"wrapped\" }"));
+        wait_for(&mut b, &all(&["Mine", "count=1", "wrapped"], &[]), "the wrapper's edit, with the count kept")?;
+        assert_eq!(builds()?, 1);
+
+        // UC-4: an edit to the counter's Rust builds once more, by itself.
+        project.write("src/counter.rs", &COUNTER.replace("count={}", "tally={}"));
+        wait_within(&mut b, Duration::from_secs(1800), &all(&["Mine", "tally=0", "wrapped"], &["count="]), "the counter's edit, with the title kept")?;
+        assert_eq!(builds()?, 2);
+
+        // UC-8: a component that stops is boxed with what it said, whenever
+        // it stops, and the rest draws.
+        for (component, message) in [("Early", "no session"), ("Late", "empty list")] {
+            let path = format!("app::{component}");
+            project.write("src/panel.rs", &panel(&format!("{component}()")));
+            wait_for(&mut b, &all(&["Mine", "tally=0", &path, message], &["wrapped"]), &format!("{component}'s box in place"))?;
+            wait_for(&mut b, &says(&format!("{path} stopped with an error: {message}")), "what stopped")?;
+            // The frames load afresh with it, and it stops them again.
+            b.evaluate("document.querySelectorAll('iframe').forEach(f=>f.contentWindow.__kept=1)")?;
+            press(&mut b, None, "Try again")?;
+            wait_for(&mut b, &format!("{}&&[...document.querySelectorAll('iframe')].every(f=>!f.contentWindow.__kept)", all(&["Mine", "tally=0", &path, message], &[])), &format!("{component}'s box in a fresh frame"))?;
+            // Mended: Try again draws the design as it is.
+            project.write("src/panel.rs", &panel("text { \"mended\" }"));
+            wait_for(&mut b, &all(&["mended"], &[&path]), "the wrapper without it")?;
+            press(&mut b, None, "Try again")?;
+            wait_for(&mut b, &format!("!{}&&{}", says("stopped with an error"), all(&["mended", "tally=0"], &[])), "nothing left to say")?;
+        }
+        assert_eq!(builds()?, 2, "no build was made of data");
+        clear()?;
         Ok(())
     }
 
