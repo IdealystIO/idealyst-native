@@ -113,10 +113,13 @@ releases.
     `#settings/profile;photo` opens and scrolls.
   - On web a cold load keeps the launch URL's query for the first screen.
   - Breaking for code that implements URL sync or builds these structs:
-    `NavSyncRegistration` gains `tree`, `inside`, `in_fragment` and
-    `default_detail`, `UrlSyncService` gains `current_fragment`,
+    `NavSyncRegistration` gains `tree`, `inside`, `in_fragment`,
+    `default_detail` and `from_link`, `UrlSyncService` gains `current_fragment`,
     `default_address` and `opened` (all defaulted), and the robot's
     `NavSnapshotData` gains `href`.
+  - A link into a nested navigator is written in full: following
+    `/docs/detail` in the running app left the address at `/docs` when `/docs`
+    had to mount first.
   - Remote bundles carry the two options (`CODEC_VERSION` 38): rebuild them.
   - New: `handlers::nav_address`. See [Presented screens](docs/primitives.md).
 - **Keyed lists move only the rows that are out of order, and check their
@@ -8681,6 +8684,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An address edited to another page's anchor goes to that page**
+  (`backend-web` patch; #4356). Changing `/a` to `/b#team` by history alone
+  counted as an anchor on the page already showing.
 - **A new style sheet no longer draws with a dropped sheet's rules**
   (`runtime-shared` patch; found in #4356). Resolved styles are cached by the
   sheet's address, and a sheet built at the address of a dropped one, with the

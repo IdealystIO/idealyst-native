@@ -84,7 +84,7 @@ fn nested_app(policy: MountPolicy) -> (Fixture, Element) {
                     })
                     .build()
             })
-            .mount_policy(policy)
+            .mount_policy(MountPolicy::LazyDisposing)
             .layout(move || {
                 *swap.borrow_mut() = inject::<SwapNav>();
                 view().child(navigator_outlet()).build()
@@ -1379,5 +1379,133 @@ mod fragment_links {
             .join()
             .expect("case");
         }
+    }
+
+    // --- A stack in a tab, whose detail is presented ---
+
+    const FILE_LIST: Route<()> = Route::new("file-list", "");
+    const FILE: Route<()> = Route::new("file", "/7");
+
+    /// Tabs at the root: chat, and files, a stack whose file is presented.
+    fn tabs_app() -> Element {
+        let files = |_: ()| {
+            stack_navigator(&FILE_LIST)
+                .screen(FILE_LIST, leaf("FILE LIST"))
+                .screen(FILE, leaf("FILE 7"))
+                .present(FILE, Presentation::adaptive(region()))
+                .layout(|| {
+                    let stack = inject::<StackNav>().expect("around the layout");
+                    let presented = (stack.presented)();
+                    view().child(navigator_outlet()).child(presented).build()
+                })
+                .build()
+        };
+        swap_navigator(&HOME)
+            .screen(HOME, leaf("CHAT"))
+            .screen(FILES, files)
+            .mount_policy(MountPolicy::LazyDisposing)
+            .layout(|| view().child(navigator_outlet()).build())
+            .build()
+    }
+
+    /// The tab was mounted by its own command, with nothing left of the path
+    /// to pass on, and the fragment was dropped with it.
+    #[test]
+    fn regression_a_link_into_a_tab_not_yet_mounted_opens_its_adaptive_screen() {
+        let h = harness(WIDE);
+        let realized = h.mount(tabs_app());
+        h.flush();
+        deliver("myapp://files#files/7");
+        h.flush();
+        assert_eq!(stack_paths(&navigator("/files", "stack_navigator")), ["/files", "/files/7"]);
+        h.world.enter(|| drop(realized));
+    }
+
+    #[test]
+    fn a_launch_opens_an_adaptive_screen_in_a_tab() {
+        let h = harness(WIDE);
+        runtime_shared::inbound_link::launch("myapp://files?x=1#files/7");
+        let realized = h.mount(tabs_app());
+        h.flush();
+        let nav = navigator("/files", "stack_navigator");
+        assert_eq!(stack_paths(&nav), ["/files", "/files/7"]);
+        assert_eq!(nav["href"], "/files?x=1#files/7");
+        h.world.enter(|| drop(realized));
+    }
+
+    /// The tab's stack mounts after the root did, once its data loads. The
+    /// launch path had been reached by then, and its fragment went with it.
+    #[test]
+    fn regression_a_launch_fragment_waits_for_a_stack_that_mounts_late() {
+        let h = harness(WIDE);
+        runtime_shared::inbound_link::launch("myapp://files#files/7");
+        let ready: Rc<Cell<Option<runtime_world::Signal<bool>>>> = Rc::default();
+        let fill = ready.clone();
+        let el = swap_navigator(&HOME)
+            .screen(HOME, leaf("CHAT"))
+            .screen(FILES, move |_| {
+                let on = runtime_world::signal(false);
+                fill.set(Some(on));
+                view()
+                    .child(runtime_scene::keyed(
+                        move || if on.get() { vec![0u32] } else { Vec::new() },
+                        |k| *k,
+                        move |_| {
+                            stack_navigator(&FILE_LIST)
+                                .screen(FILE_LIST, leaf("FILE LIST"))
+                                .screen(FILE, leaf("FILE 7"))
+                                .present(FILE, Presentation::adaptive(region()))
+                                .build()
+                        },
+                    ))
+                    .build()
+            })
+            .layout(|| view().child(navigator_outlet()).build())
+            .build();
+        let realized = h.mount(el);
+        h.flush();
+        h.world.enter(|| ready.get().unwrap().set(true));
+        h.flush();
+        assert_eq!(stack_paths(&navigator("/files", "stack_navigator")), ["/files", "/files/7"]);
+        h.world.enter(|| drop(realized));
+    }
+
+    /// `/:slug` in a stack inside the root's index screen, whose base is `/`,
+    /// read every anchor as a screen (BR-36).
+    #[test]
+    fn regression_an_anchor_is_no_screen_of_a_slug_route_under_the_index() {
+        let h = harness(WIDE);
+        let el = swap_navigator(&HOME)
+            .screen(HOME, |_| {
+                stack_navigator(&INDEX)
+                    .screen(INDEX, leaf("LIST"))
+                    .screen(SLUG, leaf("SLUG"))
+                    .present(SLUG, Presentation::adaptive(region()))
+                    .build()
+            })
+            .layout(|| view().child(navigator_outlet()).build())
+            .build();
+        runtime_shared::inbound_link::launch("myapp://#team");
+        let realized = h.mount(el);
+        h.flush();
+        assert_eq!(stack_paths(&navigator("/", "stack_navigator")), ["/"]);
+        h.world.enter(|| drop(realized));
+    }
+
+    /// A link to a page was compared with the page under the adaptive screen
+    /// on show: it counted as reached, and nothing changed on screen.
+    #[test]
+    fn regression_a_plain_link_under_an_adaptive_screen_shows_its_page() {
+        let h = harness(WIDE);
+        runtime_shared::inbound_link::launch("myapp://projects#projects/42");
+        let (_ctx, element) = project_app(true);
+        let realized = h.mount(element);
+        h.flush();
+        assert!(deliver("myapp://projects"));
+        h.flush();
+        let nav = navigator("", "stack_navigator");
+        assert_eq!(stack_paths(&nav), ["/", "/projects", "/projects/42", "/projects"]);
+        assert_eq!(nav["href"], "/projects");
+        h.world.enter(|| drop(realized));
     }
 }

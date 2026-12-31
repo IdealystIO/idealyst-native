@@ -30,7 +30,16 @@ struct Sheet {
 impl Drop for Sheet {
     fn drop(&mut self) {
         stop();
+        page_scrolls(true);
     }
+}
+
+/// The page is shared with the runner's log, whose long lines give it a
+/// horizontal scrollbar. `inner_height` counts that bar and the sheet's
+/// layout doesn't, so the page doesn't scroll while a sheet is measured.
+fn page_scrolls(on: bool) {
+    let root: web_glue::dom::HtmlElement = web_glue::JsCast::unchecked_into(document().document_element().unwrap());
+    root.style().set_property("overflow", if on { "" } else { "hidden" }).unwrap();
 }
 
 fn document() -> web_glue::dom::Document {
@@ -62,6 +71,7 @@ async fn open() -> Sheet {
 /// The sheet the moment it is opened.
 fn opening() -> Sheet {
     crate::tests::install_mount();
+    page_scrolls(false);
     let made: Rc<Cell<Option<Signal<Option<usize>>>>> = Rc::default();
     let out = made.clone();
     start_in("#app", |_| {}, move || {

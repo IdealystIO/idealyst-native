@@ -292,7 +292,8 @@ impl NavPlace {
     /// Whether `pattern`, a screen of a navigator at `base`, makes a full
     /// path that begins with a parameter.
     fn begins_with_param(&self, base: &str, pattern: &str) -> bool {
-        self.param_rooted || (base.is_empty() && pattern.trim_start_matches('/').starts_with([':', '*']))
+        // A navigator in the root's index screen has the base `/`.
+        self.param_rooted || (base.trim_matches('/').is_empty() && pattern.trim_start_matches('/').starts_with([':', '*']))
     }
 }
 
@@ -976,6 +977,23 @@ pub mod url_sync {
         /// The default detail, on a stack that writes it in the address.
         /// `None` from the reader once the navigator is gone.
         pub default_detail: Option<Rc<dyn Fn() -> Option<DefaultAddress>>>,
+        /// `active_path` came from an inbound link being committed. The
+        /// parent's command, dispatched before this navigator existed, wrote
+        /// only its own part of the link's address.
+        pub from_link: bool,
+    }
+
+    /// Where a navigator read the fragment it opens
+    /// ([`UrlSyncService::opened`]).
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    pub enum FragmentSource {
+        /// The address the app launched at.
+        Launch,
+        /// An inbound link, in the running app.
+        Link,
+        /// The live address, which the platform's history already has an
+        /// entry for (its walk mounted the navigator).
+        History,
     }
 
     /// A stack's default detail as its address has it.
@@ -1071,14 +1089,14 @@ pub mod url_sync {
         fn default_address(&self, id: u64, path: &str, query: &QueryParams, names_default: bool) {}
         /// A navigator put the adaptive screens `fragment` names over its
         /// page: `screens` are their full paths with query, bottom first,
-        /// and `fragment` is as written, without `#`. `record_only`: the
-        /// platform's history has the entry already (its walk mounted the
-        /// navigator). Otherwise this is the first time the address opens,
-        /// and it needs an entry over the page's.
+        /// and `fragment` is as written, without `#`. A navigator inside the
+        /// last of them has shown the rest of the fragment's path by now.
+        /// From a link, or at a first launch, each needs a history entry over
+        /// the page's.
         ///
         /// Default: no-op.
         #[allow(unused_variables)]
-        fn opened(&self, id: u64, screens: &[String], fragment: &str, record_only: bool) {}
+        fn opened(&self, id: u64, screens: &[String], fragment: &str, source: FragmentSource) {}
         /// Which way the platform walked its history, asked by a navigator
         /// right after [`before_command`] reported the dispatch as the
         /// service's echo. The navigator uses it to find the history entry
@@ -1231,7 +1249,9 @@ pub mod inbound {
     /// no URL surface. One thread-local (not two) for Android's TLS key
     /// budget.
     pub(super) struct LaunchHold {
-        /// The launch path the navigators mounted so far stopped short of.
+        /// The launch path the navigators mounted so far stopped short of,
+        /// with the launch fragment. The fragment alone once the path is
+        /// reached.
         held: Option<Rc<str>>,
         /// A navigator resolved the end of the launch slot's path during
         /// the current initial mount.
@@ -1262,12 +1282,18 @@ pub mod inbound {
     pub(super) fn hold_unreached_launch(launch: Option<String>) {
         let Some(launch) = launch else { return };
         let native = url_sync::service().is_none();
+        // Opened or not: the stack it is for may mount late too.
+        let unopened = || {
+            let url = runtime_shared::inbound_link::launch_url()?;
+            super::super::nav_address::split(&url).fragment.map(Rc::from)
+        };
         LAUNCH.with(|l| {
             let mut l = l.borrow_mut();
-            let fragment = l.fragment.take();
+            let fragment: Option<Rc<str>> = l.fragment.take().or_else(unopened);
+            let path = if l.reached { "" } else { launch.as_str() };
             l.held = (native && (!l.reached || fragment.is_some())).then(|| match fragment {
-                Some(fragment) => Rc::from(format!("{launch}#{fragment}")),
-                None => Rc::from(launch),
+                Some(fragment) => Rc::from(format!("{path}#{fragment}")),
+                None => Rc::from(path),
             });
             l.reached = false;
         });
@@ -1278,9 +1304,18 @@ pub mod inbound {
         LAUNCH.with(|l| l.borrow().held.as_deref().map(str::to_string))
     }
 
-    /// Drop the held launch path: a navigator reached its end, or the app
-    /// navigated (any command supersedes it — the user has moved on, and a
-    /// navigator rebuilt later must not reopen where the app launched).
+    /// A navigator reached the end of the held launch path. Its fragment
+    /// stays: the stack it opens in may be the one that just mounted.
+    pub(super) fn reach_held_launch() {
+        LAUNCH.with(|l| {
+            let mut l = l.borrow_mut();
+            l.held = l.held.as_deref().and_then(|h| h.find('#').map(|at| Rc::from(&h[at..])));
+        });
+    }
+
+    /// Drop the held launch path: the app navigated (any command supersedes
+    /// it — the user has moved on, and a navigator rebuilt later must not
+    /// reopen where the app launched).
     pub(super) fn release_launch() {
         let _ = LAUNCH.try_with(|l| l.borrow_mut().held = None);
     }
@@ -1362,7 +1397,7 @@ pub mod inbound {
         // The whole link, fragment and all: a navigator that mounts inside
         // the commit may be the one the fragment is for.
         let link: Rc<str> = Rc::from(full);
-        let landed = nav_anchor::with_anchor(anchor.clone(), || route_live(path, &link, &moved, |_| true));
+        let landed = nav_anchor::with_anchor(anchor.clone(), || route_live(path, &link, &moved, false, |_| true));
         if let Some(name) = anchor {
             if landed && !moved.get() {
                 nav_anchor::reveal_in_place(name);
@@ -1404,7 +1439,7 @@ pub mod inbound {
         let moved = Cell::new(false);
         nav_anchor::with_anchor(anchor.clone(), || {
             if !split_query(page).0.is_empty() {
-                route_live(page, &Rc::from(page), &moved, |n| !n.inside);
+                route_live(page, &Rc::from(page), &moved, true, |n| !n.inside);
             }
             let (path, query) = split_query(&screen.screen);
             // For the navigators the screen mounts: the fragment is theirs.
@@ -1416,7 +1451,7 @@ pub mod inbound {
             let same = shown.as_ref().is_some_and(|(at, _, _)| url_key(at) == url_key(&owned));
             let same_query = shown.is_some_and(|(_, at, _)| !rem.is_empty() || at == query);
             if same && same_query {
-                route_live(&screen.screen, &link, &moved, |n| n.inside && n.tree.starts_with(&opener.tree));
+                route_live(&screen.screen, &link, &moved, false, |n| n.inside && n.tree.starts_with(&opener.tree));
                 return;
             }
             let url = match_prefix(&owned, &opener.base).map(|(_, rel)| rel).unwrap_or(owned);
@@ -1439,17 +1474,25 @@ pub mod inbound {
 
     /// [`open_path`]'s routing of `full` over the live navigators `which`
     /// picks; sets `moved` when it staged a command. `link` is what the
-    /// screens a command mounts keep resolving.
-    fn route_live(full: &str, link: &Rc<str>, moved: &Cell<bool>, which: impl Fn(&LiveNav) -> bool) -> bool {
+    /// screens a command mounts keep resolving. `beneath`: `full` is the
+    /// page of a link whose adaptive screen opens next, so the page beneath
+    /// the adaptive screens on show will do. A link to a page alone goes on
+    /// top of them, as on top of any other screen.
+    fn route_live(
+        full: &str,
+        link: &Rc<str>,
+        moved: &Cell<bool>,
+        beneath: bool,
+        which: impl Fn(&LiveNav) -> bool,
+    ) -> bool {
         let (path, query) = split_query(full);
         let mut landed = false;
         for nav in live().into_iter().filter(|n| which(n)) {
             let Some((name, params, rem)) = (nav.resolve)(path) else { continue };
             let owned = consumed_prefix(path, &rem);
             let leaf = rem.is_empty();
-            // Under screens in the fragment, a page link is compared with
-            // the page beneath them.
-            let under = (nav.front)().filter(|(_, _, in_fragment)| *in_fragment && !nav.inside).and_then(|_| (nav.page)());
+            let covered = beneath && (nav.front)().is_some_and(|(_, _, in_fragment)| in_fragment);
+            let under = covered.then(|| (nav.page)()).flatten();
             let (at, at_query) = under.unwrap_or_else(|| (nav.active_path.peek(), nav.active_query.peek()));
             let same_slice = url_key(&owned) == url_key(&at);
             if same_slice && (!leaf || query == at_query) {
@@ -1467,7 +1510,9 @@ pub mod inbound {
                 (url_sync::NavSyncKind::Stack, false) => NavCommand::Push { name, url, params, query },
             };
             moved.set(true);
-            (nav.dispatch)(cmd, (!leaf).then(|| link.clone()));
+            // At the end of the path a link can still have a fragment, for a
+            // stack the command mounts to open.
+            (nav.dispatch)(cmd, (!leaf || link.contains('#')).then(|| link.clone()));
         }
         landed
     }
@@ -1700,7 +1745,7 @@ pub mod native_push {
 }
 
 use native_push::NativePushHandle;
-use url_sync::{CommittedKind, NavSyncKind, NavSyncRegistration};
+use url_sync::{CommittedKind, FragmentSource, NavSyncKind, NavSyncRegistration};
 
 /// Which direction a stack reveal is going. A presenter animates on
 /// this; the no-presenter path ignores it and performs the same outlet
@@ -1748,9 +1793,9 @@ impl SyncSlot {
         }
     }
 
-    fn opened(&self, screens: &[String], fragment: &str, record_only: bool) {
+    fn opened(&self, screens: &[String], fragment: &str, source: FragmentSource) {
         if let (Some(svc), Some(id)) = (url_sync::service(), self.id.get()) {
-            svc.opened(id, screens, fragment, record_only);
+            svc.opened(id, screens, fragment, source);
         }
     }
 
@@ -1976,6 +2021,8 @@ struct InitialResolution {
     /// The screen was named by a URL (launch, live address bar, inbound
     /// link) rather than being the configured initial.
     from_url: bool,
+    /// An inbound link being committed named it.
+    from_link: bool,
 }
 
 /// Resolve the initial (route, params, full path) for a navigator from
@@ -2034,6 +2081,7 @@ fn resolve_initial(config: &NavConfig, base: &str, place: &NavPlace) -> InitialR
             query,
             from_launch_url,
             from_url: true,
+            from_link: false,
         })
     };
     let launch = peek_initial_path();
@@ -2052,7 +2100,7 @@ fn resolve_initial(config: &NavConfig, base: &str, place: &NavPlace) -> InitialR
             .is_some_and(|(_, rem)| !rem.is_empty());
         if names_a_screen_below_us {
             if let Some(hit) = resolve_from(Some(link), false) {
-                return hit;
+                return InitialResolution { from_link: true, ..hit };
             }
         }
     }
@@ -2069,7 +2117,7 @@ fn resolve_initial(config: &NavConfig, base: &str, place: &NavPlace) -> InitialR
             if names_a_screen_below_us {
                 if let Some(hit) = resolve_from(Some(held), false) {
                     if url_key(&hit.path) == url_key(&held_path) {
-                        inbound::release_launch();
+                        inbound::reach_held_launch();
                     }
                     return hit;
                 }
@@ -2110,16 +2158,17 @@ fn resolve_initial(config: &NavConfig, base: &str, place: &NavPlace) -> InitialR
         query,
         from_launch_url: false,
         from_url: false,
+        from_link: false,
     }
 }
 
 /// The fragment of the address a navigator mounting now reads, as written,
-/// and whether the platform's history already has its entry.
-fn address_fragment() -> Option<(String, bool)> {
+/// and where it was read.
+fn address_fragment() -> Option<(String, FragmentSource)> {
     use super::nav_address::split;
     let of = |address: &str| split(address).fragment.map(str::to_string);
     if let Some(link) = inbound::pending_link_path() {
-        return of(&link).map(|f| (f, false));
+        return of(&link).map(|f| (f, FragmentSource::Link));
     }
     let live = || url_sync::service().and_then(|svc| svc.current_fragment());
     if peek_initial_path().is_some() {
@@ -2128,18 +2177,18 @@ fn address_fragment() -> Option<(String, bool)> {
             Some(_) => live(),
             None => runtime_shared::inbound_link::launch_url().as_deref().and_then(of),
         };
-        return fragment.map(|f| (f, false));
+        return fragment.map(|f| (f, FragmentSource::Launch));
     }
     if let Some(held) = inbound::held_launch() {
-        return of(&held).map(|f| (f, false));
+        return of(&held).map(|f| (f, FragmentSource::Launch));
     }
-    live().map(|f| (f, true))
+    live().map(|f| (f, FragmentSource::History))
 }
 
 /// A navigator inside an adaptive screen, reading its path from the
 /// fragment: `None` when the fragment says nothing below `base`.
 fn resolve_fragment(config: &NavConfig, base: &str) -> Option<InitialResolution> {
-    let (fragment, _) = address_fragment()?;
+    let (fragment, source) = address_fragment()?;
     let screen = super::nav_address::screen_of(&fragment)?.screen;
     let (path, query) = split_query(&screen);
     let below = match_prefix(path, base).is_some_and(|(_, rem)| !rem.is_empty());
@@ -2154,6 +2203,7 @@ fn resolve_fragment(config: &NavConfig, base: &str) -> Option<InitialResolution>
         query,
         from_launch_url: false,
         from_url: true,
+        from_link: source == FragmentSource::Link,
     })
 }
 
@@ -2166,8 +2216,7 @@ struct Claim {
     /// The fragment as written, and its anchor.
     fragment: String,
     anchor: Option<String>,
-    /// The platform's history has the entry already.
-    record_only: bool,
+    source: FragmentSource,
 }
 
 /// The adaptive screen the address's fragment names, when this stack opens
@@ -2178,7 +2227,7 @@ fn claim_fragment(
     base: &str,
     initial: &str,
 ) -> Option<Claim> {
-    let (fragment, record_only) = address_fragment()?;
+    let (fragment, source) = address_fragment()?;
     let read = super::nav_address::screen_of(&fragment)?;
     let (path, query) = split_query(&read.screen);
     let (route, _, rem) = resolve_entry(screens, base, path)?;
@@ -2188,7 +2237,7 @@ fn claim_fragment(
         return None;
     }
     let anchor = read.anchor.map(str::to_string);
-    Some(Claim { route, path, query, fragment, anchor, record_only })
+    Some(Claim { route, path, query, fragment, anchor, source })
 }
 
 /// The screens a stack puts over its page for a [`Claim`], until it can.
@@ -2196,7 +2245,7 @@ struct Opening {
     /// `(route, full path, query)`, bottom first.
     over: Vec<(&'static str, String, QueryParams)>,
     fragment: String,
-    record_only: bool,
+    source: FragmentSource,
 }
 
 impl Opening {
@@ -2538,6 +2587,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         query: initial_query,
         from_launch_url,
         from_url: _,
+        from_link,
     } = resolve_initial(&prim.config, &base, &place);
     // The CONFIGURED initial's full path (vs the resolved, possibly
     // deep-linked `initial_path`) — the URL-sync registration needs both.
@@ -3014,6 +3064,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             inside: place.inside,
             in_fragment: Rc::new(|_| false),
             default_detail: None,
+            from_link,
         });
     }
 
@@ -3678,7 +3729,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
                 .map(|(route, _, path)| (route, path, Default::default()))
                 .collect();
         over.push((claim.route, claim.path.clone(), claim.query.clone()));
-        Opening { over, fragment: claim.fragment.clone(), record_only: claim.record_only }
+        Opening { over, fragment: claim.fragment.clone(), source: claim.source }
     }
 
     /// The pushes a link to the fragment screen at full path `path` puts
@@ -3914,6 +3965,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         query: initial_query,
         from_launch_url,
         from_url,
+        from_link,
     } = resolve_initial(&prim.config, &base, &place);
     let (cfg_initial_path, cfg_initial_query) = split_query(prim.config.initial_path);
 
@@ -4575,12 +4627,13 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             inside: place.inside,
             in_fragment,
             default_detail,
+            from_link,
         });
         if let (Some(opening), Some(paths)) = (&now, &opened) {
-            sync.opened(paths, &opening.fragment, opening.record_only);
+            sync.opened(paths, &opening.fragment, opening.source);
         }
         if folded.is_some() {
-            shared.tell_folded(now.as_ref().map_or(seeded_history, |o| !o.record_only));
+            shared.tell_folded(now.as_ref().map_or(seeded_history, |o| o.source != FragmentSource::History));
         }
         shared.sync_default_address(&sync);
     }

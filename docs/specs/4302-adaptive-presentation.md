@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md), and so is the default detail ([review](reviews/4340-default-detail.md)). The T-20 checks that failed passed on 2026-12-31. #4342 (BR-13 on Android) is fixed and not yet run on a device. Open: #4333 and T-32 |
-| Version | 0.8.1. The default detail (#4340: BR-25 to BR-34, WP-7) is built and reviewed. T-32 waits for Nicho. Fragment addresses (#4347: BR-35 to BR-42, WP-8) are approved and not built yet |
+| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md), and so are the default detail ([review](reviews/4340-default-detail.md)) and fragment addresses ([review](reviews/4356-fragment-addresses.md)). The T-20 checks that failed passed on 2026-12-31. #4342 (BR-13 on Android) is fixed and not yet run on a device. Open: #4333, T-32 and WP-R1 (#4385), which doesn't hold a release |
+| Version | 0.8.2. The default detail (#4340: BR-25 to BR-34, WP-7) and fragment addresses (#4347: BR-35 to BR-42, WP-8) are built and reviewed. T-32 waits for a device session |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -285,6 +285,8 @@ rules decide how it is written.
   BR-22's parent. Presented parents between the two are still put there. This
   holds for a cold link, a warm link, a reload and `navigate`, on every
   platform.
+  - A warm link to a page alone goes on top of an open adaptive screen, as a
+    link goes on top of any other screen. It doesn't close it.
 - **BR-38** An adaptive screen's own path MUST still open it, over the parent
   BR-22 gives. The address is then rewritten to BR-35's form with no added
   history entry beyond BR-23's.
@@ -715,6 +717,10 @@ No database.
     adaptive screen this navigator writes in the fragment, and whether the
     navigator itself sits inside one. `UrlSyncService` gains
     `current_fragment`, defaulting to `None`.
+  - Also in the seam, since nested navigators, defaults and first visits need
+    them: `NavSyncRegistration::{tree, default_detail, from_link}`,
+    `UrlSyncService::{default_address, opened}`, `DefaultAddress` and
+    `FragmentSource`.
   - Serves: BR-35 to BR-42.
 
 - **API-18 Links** (#4347)
@@ -1545,6 +1551,29 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
       #3864. Correct it.
     - Take the next free `CODEC_VERSION`.
 
+### Rework
+
+From the [review of WP-8](reviews/4356-fragment-addresses.md).
+
+- **WP-R1 Browser Back inside a cold nested stack** (#4385, 1.25 h)
+  - Implements: UC-14, for the browser's Back
+  - Owns: `crates/backend/web/src/newcore_url_sync.rs` and its tests,
+    `docs/deep-links.md`
+  - Depends on: WP-8, reviewed
+  - Model: Opus
+  - The gap: a cold `/settings/security` or `/files#settings/security` is two
+    entries, the page and Security. The app's Back shows the list. The
+    browser's Back closes Settings, because the stack inside Settings has no
+    entry for the list it seated.
+  - Do: `record_inside` keeps the screens it seated, and `opened` (and the
+    nested branch of `seed_history`) pushes an entry for each between the page
+    and the front screen. Mark those steps `Below::Entry`. A reload and a
+    history walk still add none. Where the list has a default, its entry reads
+    as the default does (BR-40).
+  - Done when: a browser test opens both addresses cold, and Back shows the
+    list, then the page; a reload in between adds no entry; and the existing
+    browser tests pass.
+
 At verification: T-9's browser half, T-12 to T-15, then T-20 when Nicho
 says a device is free.
 
@@ -1749,3 +1778,7 @@ No open questions.
 - 0.8.1 2026-12-31: WP-7 reviewed, verdict ready, no rework packages. BR-33
   says where Back goes when the list isn't its stack's first screen, which it
   left open.
+- 0.8.2 2026-12-31: WP-8 reviewed, verdict ready apart from the device checks.
+  WP-R1 added (#4385): the browser's Back in UC-14. BR-37 says what a link to
+  a page alone does over an open adaptive screen, which it left open. API-17
+  lists what the seam needed beyond it.

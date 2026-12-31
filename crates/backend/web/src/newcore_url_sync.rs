@@ -66,7 +66,7 @@ use runtime_shared::primitives::navigator::{
 };
 use runtime_vocabulary::handlers::nav_address::{self, screen_of, split};
 use runtime_vocabulary::handlers::nav_url_sync::{
-    CommittedKind, DefaultAddress, HistoryWalk, NavSyncKind, NavSyncRegistration, UrlSyncService,
+    CommittedKind, DefaultAddress, FragmentSource, HistoryWalk, NavSyncKind, NavSyncRegistration, UrlSyncService,
 };
 
 // ---------------------------------------------------------------------------
@@ -822,10 +822,13 @@ impl UrlSyncService for WebUrlSync {
         });
         *entry.active_owned.borrow_mut() = entry.owned_of(&reg.active_path);
         REGISTRY.with(|r| r.borrow_mut().push(entry.clone()));
+        if reg.from_link {
+            extend_link_address(&entry, &reg.active_path);
+        }
         if reg.inside {
             record_inside(&entry, &reg.seeded_paths);
         } else {
-            seed_history(&entry, &reg.seeded_paths, reg.from_launch_url);
+            seed_history(&entry, &reg.seeded_paths, reg.from_launch_url, reg.from_link);
         }
         Some(id)
     }
@@ -949,7 +952,7 @@ impl UrlSyncService for WebUrlSync {
     fn show_fragment(&self, fragment: &str) {
         let current = current_address();
         let page = split(&current).page;
-        let adaptive = adaptive_on_show().then(|| screen_in(&current).map(|(screen, _)| screen)).flatten();
+        let adaptive = screen_on_show(&current);
         let anchor = fragment.trim_start_matches('#');
         history_op(HistoryOp::Replace(nav_address::join(page, adaptive.as_deref(), Some(anchor))));
     }
@@ -978,20 +981,29 @@ impl UrlSyncService for WebUrlSync {
         }
     }
 
-    fn opened(&self, id: u64, screens: &[String], fragment: &str, record_only: bool) {
+    fn opened(&self, id: u64, screens: &[String], fragment: &str, source: FragmentSource) {
         let Some(entry) = entry_by_id(id) else { return };
-        let page = split(&current_address()).page.to_string();
+        let current = current_address();
+        let page = split(&current).page.to_string();
         let anchor = screen_of(fragment).and_then(|s| s.anchor);
-        // A reload's entries are already in the browser.
-        let reload = LOADED_TAGGED.with(|c| c.get());
-        let recorded = record_only || reload;
+        let recorded = match source {
+            FragmentSource::History => true,
+            // A reload's entries are already in the browser.
+            FragmentSource::Launch => LOADED_TAGGED.with(|c| c.get()),
+            FragmentSource::Link => false,
+        };
+        // A navigator inside the top screen mounted first: the address names
+        // what it shows.
+        let deepest = screens.last().and_then(|top| screen_in(&current).filter(|(s, _)| extends(s, top)));
         let mut under = page.clone();
         let mut pushes = Vec::new();
         for (i, screen) in screens.iter().enumerate() {
             let (path, query) = split_query(screen);
             let in_fragment = entry.inside || (entry.in_fragment)(path);
+            let top = i + 1 == screens.len();
             let address = if in_fragment {
-                nav_address::join(&page, Some(screen), anchor.filter(|_| i + 1 == screens.len()))
+                let shown = deepest.as_ref().filter(|_| top).map_or(screen, |(deep, _)| deep);
+                nav_address::join(&page, Some(shown), anchor.filter(|_| top))
             } else {
                 screen.clone()
             };
@@ -1032,8 +1044,45 @@ impl UrlSyncService for WebUrlSync {
     }
 }
 
-fn adaptive_on_show() -> bool {
-    REGISTRY.with(|r| r.borrow().iter().any(|e| !e.inside && e.front_in_fragment.get()))
+/// The screen `address` names in its fragment, when a navigator that can
+/// show it there has one on show. Otherwise the fragment is an anchor.
+fn screen_on_show(address: &str) -> Option<String> {
+    let (screen, _) = screen_in(address)?;
+    let path = split_query(&screen).0;
+    REGISTRY
+        .with(|r| r.borrow().iter().any(|e| !e.inside && e.front_in_fragment.get() && (e.in_fragment)(path)))
+        .then_some(screen)
+}
+
+/// Whether the path of `deep` goes on past the path of `path`.
+fn extends(deep: &str, path: &str) -> bool {
+    let (deep, path) = (split_query(deep).0, split_query(path).0.trim_end_matches('/'));
+    deep.strip_prefix(path).is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'))
+}
+
+/// A navigator mounted by an inbound link shows `active`, which the parent's
+/// command couldn't name: the address goes on to it, in the same entry. The
+/// innermost navigator registers first, so an address that already goes
+/// further stays.
+fn extend_link_address(entry: &NavEntry, active: &str) {
+    if entry.tree.len() == 1 {
+        return;
+    }
+    let current = current_address();
+    let now = split(&current);
+    let address = if entry.inside {
+        let shown = screen_in(&current);
+        // With no screen in the address yet, `opened` writes it, from here.
+        if shown.as_ref().is_some_and(|(s, _)| !extends(active, s)) {
+            return;
+        }
+        nav_address::join(now.page, Some(active), shown.and_then(|(_, anchor)| anchor).as_deref())
+    } else if extends(active, now.page) && !(entry.in_fragment)(split_query(active).0) {
+        now.fragment.map_or_else(|| active.to_string(), |f| format!("{active}#{f}"))
+    } else {
+        return;
+    };
+    history_op(HistoryOp::Replace(address));
 }
 
 /// The boot entry keeps the page's address, and each screen opened over it
@@ -1103,11 +1152,12 @@ fn record_inside(entry: &NavEntry, seeded: &[String]) {
 /// refresh rebuilding the shell over a deep URL) resolves the live address
 /// bar and sits under history the browser already holds: `from_launch_url`
 /// is off, and replacing and re-pushing there would split the user's current
-/// entry in two. A nested navigator adds entries only for an adaptive screen
-/// it mounted over its page, since the one the parent owns must stay.
-fn seed_history(entry: &Rc<NavEntry>, seeded: &[String], from_launch_url: bool) {
+/// entry in two. A nested navigator adds entries only for the adaptive
+/// screens it mounted over its page, at launch or from an inbound link, since
+/// the one the parent owns must stay.
+fn seed_history(entry: &Rc<NavEntry>, seeded: &[String], from_launch_url: bool, from_link: bool) {
     let root = entry.tree.len() == 1;
-    let Some((_, below)) = seeded.split_last().filter(|_| from_launch_url || !root) else {
+    let Some((active, below)) = seeded.split_last().filter(|_| from_launch_url || !root) else {
         if root {
             BOOT_OPENS.with(|o| o.borrow_mut().clear());
         }
@@ -1116,11 +1166,11 @@ fn seed_history(entry: &Rc<NavEntry>, seeded: &[String], from_launch_url: bool) 
     // Capture the FULL platform address BEFORE any write (so a deeper
     // nested remainder survives). The fragment survives too: on a cold load
     // it names an adaptive screen, or the anchor the page opens at.
-    let full = browser_address();
+    let full = if from_link { current_address() } else { browser_address() };
     // A reload (or a restore of this tab) lands on an entry an earlier
     // document of this app already tagged; the entries below it are still
     // in the browser, so none are added.
-    let reload = LOADED_TAGGED.with(|c| c.get());
+    let reload = !from_link && LOADED_TAGGED.with(|c| c.get());
     // The page each step shows, and the step's address.
     let mut page = String::new();
     let mut steps: Vec<(String, bool)> = Vec::new();
@@ -1138,11 +1188,15 @@ fn seed_history(entry: &Rc<NavEntry>, seeded: &[String], from_launch_url: bool) 
     // moves the screen into the fragment.
     let top_in_fragment = !below.is_empty() && (entry.in_fragment)(&entry.active_owned.borrow());
     let top_address = if top_in_fragment && !top.is_empty() {
-        nav_address::join(&page, Some(now.page), now.fragment)
+        // A link's address stops at the part the parent wrote.
+        let screen = if from_link && !extends(now.page, active) { active.as_str() } else { now.page };
+        nav_address::join(&page, Some(screen), now.fragment)
     } else {
         full.clone()
     };
     entry.front_in_fragment.set(top_in_fragment);
+    // The last page, which the adaptive screens open over.
+    let page_at = steps.iter().rposition(|(_, in_fragment)| !in_fragment).unwrap_or(0);
     let pushed = if root {
         match steps.first() {
             Some((bottom, _)) if !reload => {
@@ -1164,8 +1218,9 @@ fn seed_history(entry: &Rc<NavEntry>, seeded: &[String], from_launch_url: bool) 
         }
         set_logical(&top_address);
         !reload
-    } else if top_in_fragment && from_launch_url && !reload && below.len() == 1 {
-        let entries = vec![top_address.clone()];
+    } else if top_in_fragment && (from_launch_url || from_link) && !reload {
+        let mut entries: Vec<String> = steps[page_at + 1..].iter().map(|(address, _)| address.clone()).collect();
+        entries.push(top_address.clone());
         set_logical(&top_address);
         if REGISTRY.with(|r| r.borrow().iter().any(|e| e.tree.len() == 1)) {
             open_entries(&page, &entries);
@@ -1181,9 +1236,11 @@ fn seed_history(entry: &Rc<NavEntry>, seeded: &[String], from_launch_url: bool) 
         (true, false) if root => Below::Reloaded,
         _ => Below::Nothing,
     };
-    entry.history.borrow_mut().extend(steps.into_iter().zip(below).map(|((address, in_fragment), screen)| {
+    entry.history.borrow_mut().extend(steps.into_iter().zip(below).enumerate().map(|(i, ((address, in_fragment), screen))| {
         let (path, query) = split_query(screen);
-        HistoryEntry { owned_url: entry.owned_of(path), query, address, front_in_fragment: in_fragment, below: recorded }
+        // The parent's one entry is for the last page.
+        let below = if root || i >= page_at { recorded } else { Below::Nothing };
+        HistoryEntry { owned_url: entry.owned_of(path), query, address, front_in_fragment: in_fragment, below }
     }));
     if root {
         for (page, screens) in BOOT_OPENS.with(|o| std::mem::take(&mut *o.borrow_mut())) {
@@ -1267,15 +1324,15 @@ pub(crate) fn handle_popstate(new_address: &str) {
         .and_then(|screen| entries.iter().find(|e| !e.inside && (e.in_fragment)(screen)).cloned());
 
     // An untagged entry is a new link (an edited address, a plain `#x`
-    // one), and one whose fragment no route claims is an anchor: it moves
-    // nothing, and leaves an adaptive screen's address in place.
+    // one). On the same page, a fragment no route claims is an anchor: it
+    // moves nothing, and leaves an adaptive screen's address in place.
     let untagged = landed.is_none();
-    if untagged && opener.is_none() {
+    if untagged && opener.is_none() && split(&previous).page == address.page {
         if let Some(anchor) = address.fragment {
-            if adaptive_on_show() {
-                if let Some((screen, _)) = screen_in(&previous) {
-                    replace_state(&nav_address::join(address.page, Some(&screen), Some(anchor)));
-                }
+            if let Some(screen) = screen_on_show(&previous) {
+                let joined = nav_address::join(address.page, Some(&screen), Some(anchor));
+                replace_state(&joined);
+                set_logical(&joined);
             }
             return;
         }
@@ -2741,6 +2798,236 @@ mod tests {
         assert_eq!(sim.borrow().entries, ["/", "/projects"], "{:?}", sim.borrow().log);
         assert!(text_of(&mount).contains("first-screen"), "{}", text_of(&mount));
         stop();
+    }
+
+    const TAB_FILES: Route<()> = Route::<()>::new("files", "/files");
+    const FILE_LIST: Route<()> = Route::<()>::new("file-list", "");
+    const FILE: Route<()> = Route::<()>::new("file", "/7");
+    const FILE_LOG: Route<()> = Route::<()>::new("file-log", "/7/log");
+    const FILE_HELP: Route<()> = Route::<()>::new("file-help", "/help");
+
+    /// Tabs at the root: chat, and files, a stack whose file and its log are
+    /// adaptive screens and whose help is a plain one. The files tab mounts
+    /// when it is first shown.
+    struct TabsApp {
+        sim: Rc<RefCell<SimHistory>>,
+        files: Rc<RefCell<Option<NavHandle>>>,
+        _mount: web_glue::dom::Element,
+    }
+
+    impl TabsApp {
+        /// `reloaded`: the entry was written by an earlier document of the app.
+        async fn launch(address: &str, reloaded: bool) -> Self {
+            use runtime_shared::Breakpoint;
+            use runtime_vocabulary::prims::Presentation;
+            crate::url_provider::install_url_provider();
+            let (mount, sim) = setup_sim(address);
+            if reloaded {
+                sim.borrow_mut().tags[0] = Some(EntryTag { key: mint_key(), prev: None });
+            }
+            let page = address.split('#').next().unwrap_or_default();
+            runtime_shared::primitives::navigator::set_initial_path(Some(page.to_string()));
+            let files: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+            let fill = files.clone();
+            start(move || {
+                let page = |label: &'static str| move |_: ()| runtime_vocabulary::text().content(label).build();
+                let fill = fill.clone();
+                runtime_vocabulary::builders::swap_navigator(&ROOT)
+                    .screen(ROOT, page("chat-screen"))
+                    .screen(TAB_FILES, move |_| {
+                        let fill = fill.clone();
+                        let beside = region();
+                        let over = |p| Presentation::adaptive(p).wide_from(Breakpoint::Xs);
+                        stack_navigator(&FILE_LIST)
+                            .screen(FILE_LIST, page("list-screen"))
+                            .screen(FILE, page("file-screen"))
+                            .screen(FILE_LOG, page("log-screen"))
+                            .screen(FILE_HELP, page("help-screen"))
+                            .present(FILE, over(beside.clone()))
+                            .present(FILE_LOG, over(beside))
+                            .on_handle(move |h| *fill.borrow_mut() = Some(h))
+                            .build()
+                    })
+                    .mount_policy(runtime_vocabulary::prims::MountPolicy::LazyDisposing)
+                    .layout(|| navigator_outlet().build())
+                    .build()
+            });
+            // On web a surface opens from the first frame on.
+            sleep_ms(50).await;
+            runtime_shared::primitives::navigator::set_initial_path(None);
+            TabsApp { sim, files, _mount: mount }
+        }
+
+        fn entries(&self) -> Vec<String> {
+            self.sim.borrow().entries.clone()
+        }
+
+        /// Pop the files stack and let the browser follow.
+        fn pop(&self) -> String {
+            self.files.borrow().as_ref().expect("the files tab is mounted").pop();
+            crate::newcore::flush_sync();
+            settle(&self.sim);
+            let now = self.sim.borrow().current();
+            now
+        }
+    }
+
+    /// Deliver every traversal still in flight.
+    fn settle(sim: &Rc<RefCell<SimHistory>>) {
+        while !sim.borrow().pending.is_empty() {
+            deliver_next(sim);
+        }
+    }
+
+    /// Open `link` in the running app.
+    async fn follow(link: &str) {
+        assert!(runtime_vocabulary::handlers::navigate(link), "{link} is routed");
+        crate::newcore::flush_sync();
+        sleep_ms(50).await;
+    }
+
+    /// The user edits the address, or follows a plain `<a href="#x">`: the
+    /// browser adds an entry with no tag and says so.
+    async fn edit_address(sim: &Rc<RefCell<SimHistory>>, to: &str) {
+        {
+            let mut h = sim.borrow_mut();
+            let keep = h.index + 1;
+            h.entries.truncate(keep);
+            h.tags.truncate(keep);
+            h.entries.push(to.to_string());
+            h.tags.push(None);
+            h.index = keep;
+        }
+        handle_popstate(to);
+        crate::newcore::flush_sync();
+        sleep_ms(50).await;
+    }
+
+    /// The first visit to an address opened Settings, which wrote only its
+    /// own part over the page: `#settings`, with Security on show, and a
+    /// reload lost it (UC-16).
+    #[wasm_bindgen_test]
+    async fn regression_a_first_visit_keeps_the_category_in_the_address() {
+        crate::url_provider::install_url_provider();
+        let (_mount, sim) = setup_sim("/projects?sort=name#settings/security");
+        runtime_shared::primitives::navigator::set_initial_path(Some("/projects?sort=name".into()));
+        let app = SettingsApp::restart(runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ())).await;
+        runtime_shared::primitives::navigator::set_initial_path(None);
+        assert!(beside_the_categories("security-screen"));
+        assert_eq!(sim.borrow().entries, ["/projects?sort=name", "/projects?sort=name#settings/security"]);
+        drop(app);
+        stop();
+    }
+
+    /// Only the opener of the first adaptive screen moved its own path into
+    /// the fragment: one two screens deep kept `/files/7/log`, and a pop left
+    /// `/files/7/log#files/7`.
+    #[wasm_bindgen_test]
+    async fn regression_an_own_path_two_adaptive_screens_deep_is_rewritten() {
+        for (address, top) in
+            [("/files/7/log", "/files#files/7/log"), ("/files#files/7/log;top", "/files#files/7/log;top")]
+        {
+            let app = TabsApp::launch(address, false).await;
+            assert!(shows("list-screen") && shows("log-screen"), "{address}");
+            assert_eq!(app.entries(), ["/files", "/files#files/7", top], "{address}");
+            assert_eq!(app.pop(), "/files#files/7", "{address}");
+            assert!(shows("file-screen"), "{address}");
+            assert_eq!(app.pop(), "/files", "{address}");
+            stop();
+        }
+    }
+
+    /// The tab a link mounts read the fragment off the live address, so its
+    /// screen had no entry, and closing it wrote over the entry before. After
+    /// a reload every link counted as part of the reload, to the same effect.
+    #[wasm_bindgen_test]
+    async fn regression_a_link_into_a_tab_not_yet_mounted_adds_an_entry() {
+        for reloaded in [false, true] {
+            for link in ["/files#files/7", "/files/7"] {
+                let app = TabsApp::launch("/", reloaded).await;
+                follow(link).await;
+                assert!(shows("list-screen") && shows("file-screen"), "{link}");
+                assert_eq!(app.entries(), ["/", "/files", "/files#files/7"], "{link}, reloaded: {reloaded}");
+                assert_eq!(app.pop(), "/files", "{link}");
+                assert_eq!(app.sim.borrow().index, 1, "{link}: back on the page's entry");
+                stop();
+            }
+        }
+    }
+
+    /// The parent's command wrote its own part of a link, and the navigator
+    /// it mounted showed the rest without saying so: Security under
+    /// `#settings`, or a tab's page under the tab's own address.
+    #[wasm_bindgen_test]
+    async fn regression_a_link_names_the_screen_a_mounting_navigator_shows() {
+        for link in ["/projects#settings/security", "/settings/security"] {
+            let (_mount, sim) = setup_sim("/projects");
+            let app = SettingsApp::boot(runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ())).await;
+            follow(link).await;
+            assert!(beside_the_categories("security-screen"), "{link}");
+            assert_eq!(sim.borrow().entries, ["/projects", "/projects#settings/security"], "{link}");
+            drop(app);
+            stop();
+        }
+        let app = TabsApp::launch("/", false).await;
+        follow("/files/help").await;
+        assert!(shows("help-screen"));
+        assert_eq!(app.entries(), ["/", "/files/help"]);
+        assert_eq!(app.pop(), "/files");
+        assert!(shows("list-screen"));
+        stop();
+    }
+
+    /// A second plain anchor link took the address the browser had written
+    /// for the adaptive screen's, and dropped the screen from it.
+    #[wasm_bindgen_test]
+    async fn regression_a_second_plain_anchor_keeps_the_adaptive_screen() {
+        let (_mount, sim) = setup_sim("/projects");
+        let app = SettingsApp::boot(runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ())).await;
+        edit_address(&sim, "/projects#settings/security").await;
+        assert!(beside_the_categories("security-screen"));
+        for anchor in ["photo", "name"] {
+            edit_address(&sim, &format!("/projects#{anchor}")).await;
+            assert_eq!(sim.borrow().current(), format!("/projects#settings/security;{anchor}"));
+            assert!(beside_the_categories("security-screen"), "{anchor}");
+        }
+        drop(app);
+        stop();
+    }
+
+    /// An untagged entry with an anchor on another page counted as an anchor
+    /// on this one, so the page never changed.
+    #[wasm_bindgen_test]
+    async fn regression_an_anchor_on_another_page_goes_to_the_page() {
+        let app = TabsApp::launch("/", false).await;
+        edit_address(&app.sim, "/files#intro").await;
+        assert!(shows("list-screen") && !shows("chat-screen"));
+        assert_eq!(app.sim.borrow().current(), "/files#intro");
+        stop();
+    }
+
+    /// On a window made narrow, going back from a picked category shows the
+    /// list, and the address went on naming the default detail.
+    #[wasm_bindgen_test]
+    async fn regression_back_to_the_list_on_a_narrow_window_names_the_list() {
+        for by_browser in [true, false] {
+            let (_mount, sim) = setup_sim("/projects");
+            let app = SettingsApp::boot(runtime_vocabulary::prims::DefaultDetail::new(GENERAL, ())).await;
+            app.open().await;
+            app.choose(&SECURITY);
+            app.resize(500.0);
+            if by_browser {
+                browser_back(&sim);
+            } else {
+                app.inner.borrow().as_ref().expect("mounted").pop();
+                crate::newcore::flush_sync();
+                settle(&sim);
+            }
+            sleep_ms(50).await;
+            assert!(shows("categories-screen") && !shows("general-screen"), "by_browser: {by_browser}");
+            assert_eq!(sim.borrow().current(), "/projects#settings", "by_browser: {by_browser}");
+            stop();
+        }
     }
 
     // =================================================================

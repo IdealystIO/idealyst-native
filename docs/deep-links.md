@@ -127,11 +127,16 @@ presentation is seated as before. A nested stack does this inside its own
 routes.
 
 A link with a presented screen in its fragment puts that screen over the page
-its path names instead, with any presented parents between.
+its path names instead, with any presented parents between. A link to a page
+alone goes on top of a presented screen that is open, as on top of any other.
 
 On the web, a first visit writes one history entry per screen put beneath, so
-the browser's Back button reaches the parent. A reload writes none. Only the
-root navigator writes these entries.
+the browser's Back button reaches the parent. A reload writes none. A
+navigator inside another writes entries only for the presented screens it
+opens over its page. The rest of what it seats has none: Back in the app goes
+through those screens, and the browser's Back leaves them all at once. A cold
+`/files#settings/security`, where Settings is a stack of its own, is one entry
+over Files.
 
 ## 4. Seeing, holding and replaying links
 

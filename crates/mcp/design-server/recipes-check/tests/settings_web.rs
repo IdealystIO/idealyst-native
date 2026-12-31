@@ -96,8 +96,11 @@ fn text() -> String {
     document().body().unwrap().inner_text()
 }
 
-fn path() -> String {
-    web_sys::window().unwrap().location().pathname().unwrap()
+/// The address after the host: Settings is in the fragment, over the
+/// workspace.
+fn address() -> String {
+    let at = web_sys::window().unwrap().location();
+    at.pathname().unwrap() + &at.hash().unwrap()
 }
 
 /// UC-10 to UC-13 on the recipe: Settings opens on General in one modal, a
@@ -125,12 +128,12 @@ async fn settings_opens_on_its_default_and_keeps_one_bar_on_a_phone() {
     settle().await;
 
     press(OPEN).await;
-    assert_eq!(path(), "/settings");
+    assert_eq!(address(), "/#settings/general");
     assert!(shows("Notifications") && shows("Product name"), "the list with General: {}", text());
     assert!(!shows("Weekly digest"));
 
     press("Notifications").await;
-    assert_eq!(path(), "/settings/notifications");
+    assert_eq!(address(), "/#settings/notifications");
     assert!(shows("Weekly digest") && !shows("Product name"), "{}", text());
 
     // A phone: the category is a page of its own, under one bar.
@@ -141,14 +144,14 @@ async fn settings_opens_on_its_default_and_keeps_one_bar_on_a_phone() {
 
     arrows()[0].click();
     settle().await;
-    assert_eq!(path(), "/settings");
+    assert_eq!(address(), "/#settings");
     assert!(shows("General") && shows("Notifications") && !shows("Product name"), "the bare list: {}", text());
     assert_eq!(arrows().len(), 1, "the app's bar is back: {}", text());
 
     // Wide again: the default comes back beside the list.
     resize(1280.0);
     settle().await;
-    assert_eq!(path(), "/settings");
+    assert_eq!(address(), "/#settings/general");
     assert!(shows("Product name"), "{}", text());
 
     // Leaving Settings from a pushed category gives the app its bar back.
@@ -158,7 +161,7 @@ async fn settings_opens_on_its_default_and_keeps_one_bar_on_a_phone() {
     assert_eq!(arrows().len(), 1, "{}", text());
     history.go_with_delta(-2).unwrap();
     settle().await;
-    assert_eq!(path(), "/");
+    assert_eq!(address(), "/");
     assert!(shows(OPEN) && shows("Workspace"), "the app's bar over the workspace: {}", text());
     backend_web::newcore::stop();
 }

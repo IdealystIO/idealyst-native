@@ -1292,9 +1292,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
         if folded && p.default_written() {
             paths.pop();
         }
-        sync.opened(&paths, &opening.fragment, opening.record_only);
+        sync.opened(&paths, &opening.fragment, opening.source);
         if folded && !p.default_written() {
-            self.tell_folded(!opening.record_only);
+            self.tell_folded(opening.source != FragmentSource::History);
         }
         self.sync_default_address(sync);
         self.publish_depth();
@@ -1316,12 +1316,15 @@ impl<H: NavCaps + 'static> StackShared<H> {
                 p.named.set(Some(list));
                 Some((address, true))
             }
+            // Under another screen, the list's own address still names the
+            // default: say so once the list is on top again.
             None => {
-                let named = p.named.take();
-                stack
-                    .last()
-                    .filter(|top| named.is_some() && seat_id(top) == named && d.is_list(&top.path))
-                    .map(|top| (with_query(&top.path, &top.query), false))
+                let named = p.named.get();
+                let list = stack.last().filter(|top| named.is_some() && seat_id(top) == named && d.is_list(&top.path));
+                list.map(|top| {
+                    p.named.set(None);
+                    (with_query(&top.path, &top.query), false)
+                })
             }
         };
         drop(stack);

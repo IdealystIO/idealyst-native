@@ -375,10 +375,14 @@ mod tests {
     web_glue::import! {
         // iOS Safari's keyboard state in this browser: no VirtualKeyboard
         // API, and a visual viewport panned `pan` px down the layout one.
+        // `window` holds its own `visualViewport`: deleting the fake would
+        // leave later tests on this page with none, so it is put back.
         fn js_test_fake_safari(pan: f64) = "(pan) => { \
+            window.__iyRealViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport'); \
             Object.defineProperty(navigator, 'virtualKeyboard', { value: undefined, configurable: true }); \
             Object.defineProperty(window, 'visualViewport', { value: { offsetTop: pan, height: 0, scale: 1 }, configurable: true }); }";
-        fn js_test_unfake_safari() = "() => { delete navigator.virtualKeyboard; delete window.visualViewport; }";
+        fn js_test_unfake_safari() = "() => { delete navigator.virtualKeyboard; \
+            Object.defineProperty(window, 'visualViewport', window.__iyRealViewport); delete window.__iyRealViewport; }";
     }
 
     /// LumiTask #433: on iOS Safari a bottom sheet (a fixed, Translate
@@ -403,6 +407,8 @@ mod tests {
         let lift = el.style().get_property_value("translate").unwrap();
         unsafe { js_test_unfake_safari() };
         el.remove();
+        // The next app on this page reads the last height reported.
+        keyboard_height_changed(0.0);
         remove_keyboard_source();
         assert_eq!(lift, "0px -200px", "300px of keyboard, 100px of it already panned away");
     }
@@ -443,6 +449,7 @@ mod tests {
         el.remove();
         keyboard_height_changed(120.0);
         assert!(AVOIDERS.with(|a| a.borrow().is_empty()));
+        keyboard_height_changed(0.0);
         remove_keyboard_source();
     }
 }
