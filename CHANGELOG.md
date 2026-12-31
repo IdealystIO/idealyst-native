@@ -8775,6 +8775,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Form widgets fade with their view on the GPU engine** (`render-wgpu`
+  patch; #4357). A text input's or text area's text, placeholder, caret,
+  selection and composition underline, a toggle, a slider, a spinner, a
+  touch selection's handles and a scroll view's or text area's scrollbar
+  thumb ignored the opacity of the view they sat in. So a form in a fading
+  sheet showed its values, switches and spinners at full strength from the
+  first frame, and a field at `opacity: 0` still showed its text. The
+  renderer now fades what a skin stages for these by the node's opacity, so
+  the `ios-sim` and `android-sim` skins' own field frames fade too. A skin
+  paints at full opacity and need not change.
 - **The GPU engine takes the pointer where it draws a view** (`render-wgpu`
   patch; #4266). Hit testing, the touch, wheel and file-drop paths, hover,
   the scroll chain and a node's origin placed every node at its layout box.

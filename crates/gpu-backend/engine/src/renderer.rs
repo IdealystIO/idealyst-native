@@ -1954,6 +1954,8 @@ fn walk<'a>(
                                 let c = entry.buffer.caret_at(i);
                                 [text_x + c.x, text_y + c.top, c.height]
                             };
+                            // Its handles fade with the text.
+                            let from = rects.len();
                             record_selection(
                                 backend,
                                 skin,
@@ -1963,6 +1965,7 @@ fn walk<'a>(
                                 tb,
                                 rects,
                             );
+                            fade_staged(&mut rects[from..], &mut [], node_opacity);
                         }
                     }
                 }
@@ -1985,7 +1988,9 @@ fn walk<'a>(
                         now,
                     )
                 });
+                let from = rects.len();
                 skin.paint_toggle(x, y, w, h, t, tint, rects);
+                fade_staged(&mut rects[from..], &mut [], node_opacity);
             }
             NodeKind::Slider {
                 value, min, max, ..
@@ -1997,7 +2002,9 @@ fn walk<'a>(
                         now,
                     )
                 });
+                let from = rects.len();
                 skin.paint_slider(x, y, w, h, *value, *min, *max, tint, rects);
+                fade_staged(&mut rects[from..], &mut [], node_opacity);
             }
             NodeKind::ActivityIndicator { color, .. } => {
                 // The tint (`runtime_shared::glyph_tint`): the `color` prop,
@@ -2005,7 +2012,9 @@ fn walk<'a>(
                 // into `r.color`), else the skin's own. `r.color` defaults to
                 // black, so it counts only when the style sets one.
                 let own = data.style.as_ref().filter(|s| s.color.is_some()).map(|_| r.color);
+                let from = rects.len();
                 skin.paint_activity_indicator(x, y, w, h, spinner_phase, color.or(own), rects);
+                fade_staged(&mut rects[from..], &mut [], node_opacity);
             }
             NodeKind::TextInput { value, edit, placeholder_color, .. }
             | NodeKind::TextArea { value, edit, placeholder_color, .. } => {
@@ -2050,7 +2059,7 @@ fn walk<'a>(
                             now,
                         )
                     });
-                    let staged = texts.len();
+                    let (rects_from, staged) = (rects.len(), texts.len());
                     skin.paint_text_field(
                         &crate::painter::TextFieldPaint {
                             frame: (x, y, w, h),
@@ -2137,6 +2146,10 @@ fn walk<'a>(
                             backend.drawn_selection.set(drawn);
                         }
                     }
+                    // The skin drew the field, its composition underline,
+                    // its thumb and its selection's handles at full
+                    // opacity: all fade with the node.
+                    fade_staged(&mut rects[rects_from..], &mut texts[staged..], node_opacity);
                 }
             }
             NodeKind::Image { src, alt, load } => {
@@ -2542,7 +2555,9 @@ fn walk<'a>(
     // and a horizontal thumb). Only painted when the content
     // overflows on that axis.
     if let Some((axis, off_x, off_y)) = scrollbar_state {
+        let from = rects.len();
         paint_scrollbars(backend, node, x, y, w, h, axis, off_x, off_y, rects);
+        fade_staged(&mut rects[from..], &mut [], node_opacity);
     }
 
     // Navigator header — painted *last* (see the note where
@@ -2718,6 +2733,24 @@ fn text_area_thumb(frame: (f32, f32, f32, f32), room: f32, lines_h: f32, scroll:
     // The track's content: the frame plus what is out of view, so the
     // thumb's range is the scroll's.
     scrollbar_thumbs(runtime_shared::ScrollAxis::Vertical, frame, (frame.2, frame.3 + overflow), (0.0, scroll))
+}
+
+/// Fade what was staged for one node at full opacity by the node's
+/// `opacity` (its own times its ancestors'): what a skin painted (see
+/// [`crate::painter::Painter`]) and the scrollbar thumbs, which are drawn
+/// from colours that carry none of it. The renderer folds the opacity
+/// into every other primitive as it stages it; fading these too keeps a
+/// widget in a fading sheet in step with the labels around it.
+fn fade_staged(rects: &mut [RectInstance], texts: &mut [StagedText<'_>], opacity: f32) {
+    if opacity >= 1.0 {
+        return;
+    }
+    for rect in rects {
+        rect.fade(opacity);
+    }
+    for text in texts {
+        text.fade(opacity);
+    }
 }
 
 /// Push overlay scrollbar thumbs (`[x, y, w, h]`) as rects.

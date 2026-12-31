@@ -24,14 +24,6 @@ use crate::keyboard::{KeySpec, LaidKey, LayoutMetrics};
 use crate::pipeline::Instance as RectInstance;
 use crate::text::StagedText;
 
-/// A platform skin: every paint method any of the native widgets
-/// or the on-screen keyboard could need, plus the keyboard's
-/// row content + inter-key spacing.
-///
-/// Painters are stateless w.r.t. per-widget animation — `t`,
-/// `value`, `phase`, focus flags, etc. are passed in by the
-/// renderer's walk. Use `Rc<dyn Painter>` to hand a skin to the
-/// host; the renderer holds one for the lifetime of the frame.
 /// Visual modulation a `Painter` applies to a Button on press.
 /// Returned by [`Painter::button_press_visual`] given the current
 /// press progress `t` (0 = rest, 1 = fully pressed).
@@ -123,7 +115,23 @@ impl TextFieldPaint<'_> {
     }
 }
 
-
+/// A platform skin: every paint method any of the native widgets
+/// or the on-screen keyboard could need, plus the keyboard's
+/// row content + inter-key spacing.
+///
+/// Painters are stateless w.r.t. per-widget animation — `t`,
+/// `value`, `phase`, focus flags, etc. are passed in by the
+/// renderer's walk. Use `Rc<dyn Painter>` to hand a skin to the
+/// host; the renderer holds one for the lifetime of the frame.
+///
+/// A skin paints a widget at full opacity. The node's opacity (its own
+/// times its ancestors', animated or not) is applied by the renderer:
+/// once [`Self::paint_toggle`], [`Self::paint_slider`],
+/// [`Self::paint_activity_indicator`], [`Self::paint_text_field`] or
+/// [`Self::paint_selection_handle`] returns, it fades every rect and
+/// text that call staged, as it fades the primitives it stages itself.
+/// So a toggle, a field's text, its caret and its selection in a fading
+/// sheet fade with it, and one at opacity 0 draws nothing.
 pub trait Painter {
     // -----------------------------------------------------------
     // Identity

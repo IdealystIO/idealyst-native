@@ -108,6 +108,19 @@ impl Instance {
     pub fn is_clipped(&self) -> bool {
         self.clip_rect[2] > 0.0 || self.clip_rect[3] > 0.0
     }
+
+    /// Draw this instance `opacity` times as opaque. The fill's alpha
+    /// carries it for every kind: a solid fill and a shadow draw in `bg`,
+    /// a gradient's stops are multiplied by `bg`'s alpha in the shader,
+    /// and a [`STROKE_SEGMENT`] draws in `bg`. The border's alpha takes it
+    /// too, except on a stroke segment, whose `border_color` holds path
+    /// vertices instead of a colour.
+    pub fn fade(&mut self, opacity: f32) {
+        self.bg[3] *= opacity;
+        if self.gradient_kind != STROKE_SEGMENT {
+            self.border_color[3] *= opacity;
+        }
+    }
 }
 
 #[repr(C)]

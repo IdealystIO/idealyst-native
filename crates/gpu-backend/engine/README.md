@@ -34,7 +34,11 @@ implementations; new platforms slot in next to them.
   skin overrides only the ones it restyles. A skin that draws a field's whole
   frame says so with `draws_widget_frames()`; otherwise the field's box comes
   from its style, like any view, with `text_input_defaults()` merged under
-  the author's style.
+  the author's style. A skin paints at full opacity: once a widget's paint
+  call returns, the renderer fades everything it staged by the node's
+  opacity. So a field's text, caret and selection, a toggle, a slider or a
+  spinner inside a fading sheet fade with it, and draw nothing at opacity 0.
+  Scrollbar thumbs fade the same way.
 - **Text**: `text::TextStore` keeps one laid-out `render_text::Buffer` per
   text node; [`render-text`](../text) does the fonts, shaping, line layout
   and glyph images. `text_draw` packs glyph images into a mask atlas and a

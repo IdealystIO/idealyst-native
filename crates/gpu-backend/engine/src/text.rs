@@ -1002,6 +1002,15 @@ pub struct StagedText<'a> {
     pub opacity: f32,
 }
 
+impl StagedText<'_> {
+    /// Draw this text `opacity` times as opaque: its ink and the glyphs
+    /// that draw in a colour of their own alike.
+    pub fn fade(&mut self, opacity: f32) {
+        self.color[3] *= opacity;
+        self.opacity *= opacity;
+    }
+}
+
 /// The surface a text pass draws into: its size in physical px and the
 /// physical px per logical px on each axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
