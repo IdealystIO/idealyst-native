@@ -10,31 +10,19 @@ use idea_ui_layout::{SidebarState, SidebarToggle};
 use idealyst::accessibility::{AccessibilityTraits, Role};
 use idealyst::{
     after_ms_scoped, component, component_styles, derived, memo, on_defer, signal, ui, AlignItems, DisplayKind,
-    Element, FillRule, FlexDirection, FontWeight, IconData, JustifyContent, Length, ReadSignal, Ref, Route,
-    ScrollViewHandle, TextAlign, ViewHandle,
+    Element, FlexDirection, FontWeight, JustifyContent, Length, ReadSignal, Ref, Route, ScrollViewHandle,
+    TextAlign, ViewHandle,
 };
 
 use crate::context;
 use crate::index::Entry;
+use crate::logo::Logo;
 use crate::theme::{mark, on_mark, scheme, space};
 use crate::{DocsCrate, Kind, Page};
 
 /// With more groups than this, each folds.
 const GROUPS_UNFOLDED: usize = 6;
 const REPOSITORY: &str = "https://github.com/IdealystIO/idealyst-native";
-
-/// The lightbulb: `websites/website/assets/light.svg` at 48 by 48.
-const LOGO: IconData = IconData {
-    view_box: (48, 48),
-    paths: &[
-        "M20.119 41.566C21.957 42.179 26.553 41.668 26.553 40.443C26.553 39.217 20.119 39.728 \
-         20.119 37.889C20.119 36.664 26.553 38.604 26.86 34.621C26.86 26.349 31.945 23.081 \
-         32.477 17.872C33.15 11.268 30.332 6.74 24.204 6.332C18.077 6.536 15.319 10.621 \
-         15.319 17.872C15.932 22.774 20.119 27.268 20.119 34.621L20.119 37.889",
-    ],
-    fill_rule: FillRule::NonZero,
-    filled: false,
-};
 
 /// Where the sidebar's list is scrolled, for its current row to come into view.
 #[derive(Clone, Copy)]
@@ -49,9 +37,7 @@ fn Brand(#[prop(required)] home: Route<()>) -> Element {
     ui! {
         link(route = &home, params = (), a11y_label = "idealyst docs, home") {
             view(style = SidebarStyles::brand()) {
-                view(style = SidebarStyles::tile()) {
-                    icon(data = LOGO, size = 22.0, color = || on_mark().resolve())
-                }
+                Logo()
                 text(style = SidebarStyles::brand_name()) { "idealyst docs" }
             }
         }
@@ -281,16 +267,6 @@ component_styles! {
                 gap: t.spacing.sm(),
                 padding_horizontal: t.spacing.xs(),
                 min_height: 36.0,
-            }
-        }
-        slot tile {
-            base(t) {
-                width: 28.0,
-                height: 28.0,
-                border_radius: t.radius.md(),
-                background: mark(),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
             }
         }
         slot brand_name { base(t) { font_size: t.typography.body_size(), font_weight: FontWeight::SemiBold, color: t.color.text() } }

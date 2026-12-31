@@ -21,6 +21,7 @@ mod example;
 mod figure;
 mod home;
 mod index;
+mod logo;
 mod page;
 mod prose;
 mod reference;
