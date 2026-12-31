@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). The T-20 checks that failed passed on 2026-12-31. #4342 (BR-13 on Android) is fixed and not yet run on a device. Open: #4333 |
-| Version | 0.7.0. The default detail (#4340: BR-25 to BR-34, WP-7) is approved and not built yet. Fragment addresses (#4347: BR-35 to BR-42, WP-8) are a draft, not approved |
+| Version | 0.8.0. The default detail (#4340: BR-25 to BR-34, WP-7) is approved and not built yet. Fragment addresses (#4347: BR-35 to BR-42, WP-8) are approved and not built yet |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -247,7 +247,7 @@ the width.
   covers a link, a reload, a `push` and a widening. The browser's Forward
   entry this leaves does nothing, since going there folds again.
 
-**Addresses** (#4347, draft)
+**Addresses** (#4347)
 
 | On screen | Address today | Address with this change |
 |---|---|---|
@@ -1466,8 +1466,7 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
       narrow for a settings form.
     - `CODEC_VERSION` is 36 today. Take the next free number.
 
-- **WP-8 Fragment addresses** (#4347, 4 h). Draft: not to be started before
-  Nicho approves it
+- **WP-8 Fragment addresses** (#4347, 4 h)
   - Implements: DB-7, API-15 to API-19, BR-35 to BR-42, UC-15 to UC-18
   - Owns: new `crates/runtime/vocabulary/src/handlers/nav_address.rs`;
     `src/handlers/{mod,navigator,nav_anchor}.rs`,
@@ -1632,7 +1631,7 @@ says a device is free.
 - **D-25** The default detail is approved, with its three options off unless
   set. By: Nicho, 2026-12-31, chose "Approve as written".
 
-Fragment addresses (#4347). The draft isn't approved.
+Fragment addresses (#4347).
 
 - **D-27** The page stays in the path and the adaptive screen's own path goes
   in the fragment. By: Nicho, 2026-12-31: "Supporting something like
@@ -1658,6 +1657,8 @@ Fragment addresses (#4347). The draft isn't approved.
 - **D-32** On the web the page shows alone for the first frame. Why: hydration
   must match what the server sent, and the server can't see the fragment. By:
   author.
+- **D-33** The fragment addresses are approved. By: Nicho, 2026-12-31, chose
+  "Approve as written". The question named D-30, D-31 and D-32.
 
 No open questions.
 
@@ -1733,3 +1734,5 @@ No open questions.
 - 0.7.0 2026-12-31: draft of fragment addresses (#4347): BR-35 to BR-42, UC-15
   to UC-18, DB-7, API-15 to API-19, T-36 to T-43, WP-8 and D-27 to D-32. BR-9,
   BR-26 and D-23 name the exception for a default detail. Not approved.
+- 0.8.0 2026-12-31: fragment addresses approved by Nicho (D-33). The rules
+  didn't change.
