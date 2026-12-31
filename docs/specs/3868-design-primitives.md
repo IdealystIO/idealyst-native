@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.18.0 (8.7 and 12.2e are in review; the rest is approved) |
+| Version | 0.18.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -35,7 +35,7 @@ its questions (D-59 to D-62). Section 12.2c holds its work packages.
 
 On 2026-12-31 Nicho asked for the studio to draw a project's hand-written
 components, compiled in, wherever a declarative component places one.
-Section 8.7 describes it and 12.2e holds its work packages (D-89 to D-94,
+Section 8.7 describes it and 12.2e holds its work packages (D-89 to D-95,
 LumiTask #4364).
 
 ## 1 Summary
@@ -3731,8 +3731,8 @@ runs the existing tests of the crates it touches.
 | WP-R5 (#4126) | done (added in 0.6.3): a required event a bundle doesn't send fails the component; only the framework's `handler!` is read as one | 7d6106a04 |
 | WP-R6 (#4120, #4121, #4122) | done (added in 0.6.3). Deviations: a choice or record list passed to a child is refused (`shared-type`), not shared, in two cases: two sheets each pick an arm with it (a `component_styles!` axis type can't convert to another), and the two sides' keys differ or are reordered; matching it and passing literals is the way round both | 4a9fbaf35, 4a02d20ae |
 | WP-X3 (#4079) | done: `Slot<T>`, `Children`, `slot name(arg) { … }` fills; T-21 passes; a declarative body lowers only fills with no data | 5eb9dfa75 |
-| WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started. WP-X6 (#4082) is split into WP-X6a and WP-X6b (D-92) | |
-| WP-X12 to WP-X14 | added in 0.18.0 (12.2e); not started | |
+| WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started. WP-X6 is split into WP-X6a (#4372) and WP-X6b (#4082) (D-92) | |
+| WP-X12 to WP-X14 | added in 0.18.0 (12.2e); LumiTask #4369 to #4371; not started. WP-X14 waits for UI-15's design | |
 | WP-X8a (#4084, #4317) | done 2026-12-30 | e27bf4973, ccb262120, c6833e31a, e18104c0b, 79fb5aa5b |
 | WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
 | WP-X8c (#4320) | done 2026-12-30; closes G-13. Beyond 9.7's list, `.tone(…)` on another theme's group is data too. Generating a theme that extends a Rust one writes its values out, and a design whose only theme is Rust, with no theme file, gets no token module. Past Owns: `design/{preview,host,fixture}` and `runtime/core`'s exports. Release together: runtime-shared, runtime-macros-declarative, runtime-macros-expand, runtime-macros, runtime-vocabulary, runtime-core, mcp-catalog, catalog-scan, design-model, design-source, design-codegen, design-mcp, design-preview, design-host, idea-theme, idea-ui-layout | a6e9db2d3 |
@@ -4555,7 +4555,7 @@ It must land before the next design-mcp release.
 
 ### 12.2e The project's own components in the studio (8.7)
 
-Added in 0.18.0 for D-89 to D-94 (#4364).
+Added in 0.18.0 for D-89 to D-95 (#4364).
 
 **Order.** WP-X12 comes first and stands alone. After it, WP-X13 and WP-X6a
 (12.2b) can run side by side, since they own different files. WP-X14 waits
@@ -5671,6 +5671,12 @@ manager to confirm.
   that command, it writes the component table a wasm module needs, and a
   separate process can run at low priority.
   - By: this spec's author, 2026-12-31.
+- **D-95** 8.7 and 12.2e are approved, UI-15's design excepted: it is still
+  to be made and approved. The approval covers D-93, D-94, BR-15 (the
+  project's components can't call servers in the studio) and publishing
+  design-preview for the first time with WP-X13's release.
+  - By: Nicho, 2026-12-31, choosing "Approve" over allowing server calls and
+    over approving only WP-X12.
 
 ## 14 Alternatives considered
 
@@ -5944,12 +5950,11 @@ manager to confirm.
 - 0.17.0 (2026-12-30): WP-X8c is done and G-13 closed; 12.0 records its
   deviations and the crates that release together.
 - 0.18.0 (2026-12-31): the studio draws a project's hand-written components
-  (#4364). In review: Nicho has settled D-89 to D-92 and has not yet approved
-  the text.
+  (#4364). Approved by Nicho the same day (D-95).
   - Added: 8.7 (the native node catalog and box, the project renderer, what
     compiles when; BR-8 to BR-15, UC-1 to UC-8, API-1 to API-6); UI-15,
     pending design; S-10 and S-11; WP-X12 to WP-X14 (12.2e); T-31 to T-36;
-    D-89 to D-94; five rejected alternatives (14).
+    D-89 to D-95; five rejected alternatives (14).
   - Changed: WP-X6 is split into WP-X6a and WP-X6b, and T-24 with it; WP-X9
     leaves the hand-written-Rust box to WP-X12; WP-X10 reuses WP-X13's rule
     for a save; UI-13's box text; 8.2, 8.5 and 8.6 name the box and the
