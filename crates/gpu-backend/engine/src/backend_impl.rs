@@ -3144,6 +3144,11 @@ pub(crate) fn move_focus(backend: &RefCell<WgpuBackend>, next: Option<WgpuNode>)
         .filter_map(std::rc::Weak::upgrade)
         .collect();
     let previous = std::mem::replace(&mut b.focused_input, next.clone());
+    // Focus arriving anywhere makes its selection the current one: a
+    // read-only selection goes, as a page's does when a field is focused.
+    if next.is_some() {
+        b.set_text_selection(None);
+    }
     drop(b);
     // Focus leaving a field ends its input method composition: the marked
     // text stays, as a browser's does on blur.

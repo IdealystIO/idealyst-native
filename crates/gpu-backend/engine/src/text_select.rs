@@ -16,6 +16,13 @@
 //! every selectable text between them in tree order (the order the page
 //! reads in) is selected in whole or in part. A press anywhere else
 //! clears it. Copying joins the selected parts with line breaks.
+//!
+//! The selection made last is the current one. Selecting read-only text
+//! takes focus from a field (on a mouse press, or at a long press), as a
+//! browser, AppKit and UIKit do, and focus or an edit reaching a field
+//! afterwards clears the read-only selection. A field that keeps focus
+//! anyway (its `on_blur` says so, or the press was in a `preserves_focus`
+//! region, or inside the focused view) yields Copy to the newer selection.
 
 use std::ops::Range;
 

@@ -2244,6 +2244,9 @@ impl Host {
                 (node, origin)
             }
             HoldTarget::Text(node, how) => {
+                // A selectable `UITextView` / `TextView` takes focus at
+                // the long press, and the on-screen keyboard goes.
+                self.blur_on_tap_outside();
                 let (index, text) = {
                     let backend = self.backend.borrow();
                     (backend.text_index_at(&node, hold.start), backend.drawn_text(&node))
@@ -2291,7 +2294,8 @@ impl Host {
         let Some(caret) = caret else { return false };
         let mid = crate::touch_select::caret_mid(caret);
         let grab = (mid.0 - at.0, mid.1 - at.1);
-        let drag = if let Some(node) = self.focused_input() {
+        let read_only = self.read_only_selected();
+        let drag = if let Some(node) = self.focused_input().filter(|_| !read_only) {
             let range = match &node.borrow().kind {
                 NodeKind::TextInput { edit, .. } | NodeKind::TextArea { edit, .. } => edit.selection(),
                 _ => return false,
@@ -2377,6 +2381,9 @@ impl Host {
             crate::text_select::Selectable::Text => (clicks, click_range(&text, index, clicks, false)),
         };
         let (anchor, caret) = if clicks == 1 { (index, index) } else { (origin.start, origin.end) };
+        // As on web and AppKit, selecting text takes focus from a field
+        // (unless the press keeps it, or lands in the focused view).
+        self.blur_on_tap_outside();
         self.backend
             .borrow_mut()
             .set_text_selection(Some(crate::text_select::TextSelection::within(node, anchor, caret)));
@@ -2568,6 +2575,7 @@ impl Host {
     }
 
     fn run_composition(&mut self, node: &WgpuNode, f: impl FnOnce(&str, &mut crate::text_edit::EditState) -> Option<String>) -> bool {
+        self.backend.borrow_mut().set_text_selection(None);
         let edit = self.backend.borrow_mut().apply_composition(node, f);
         if let Some((value, on_change)) = edit.changed {
             on_change(value);
@@ -2605,9 +2613,25 @@ impl Host {
         }
     }
 
-    /// The copy and select-all shortcuts with no field focused: they act
-    /// on the read-only text selection, if there is one. Whether the key
-    /// was one of them and was used.
+    /// Whether read-only text is selected. While it is, it is the current
+    /// selection: it takes focus from a field as it is made
+    /// ([`Self::blur_on_tap_outside`]), and focus or an edit reaching a
+    /// field afterwards clears it. So a field that still has focus here
+    /// (its `on_blur` kept it, or the press was in a `preserves_focus`
+    /// region) holds the older selection.
+    fn read_only_selected(&self) -> bool {
+        self.backend.borrow().selected_text().is_some()
+    }
+
+    fn is_copy_shortcut(&self, event: &KeyEvent) -> bool {
+        let m = event.modifiers;
+        let mac = self.backend.borrow().platform_impl().is_apple();
+        let shortcut = if mac { m.meta } else { m.ctrl };
+        shortcut && !m.alt && !m.shift && web_key_name(event).eq_ignore_ascii_case("c")
+    }
+
+    /// The copy and select-all shortcuts for the read-only text selection,
+    /// if there is one. Whether the key was one of them and was used.
     fn read_only_text_key(&mut self, event: &KeyEvent) -> bool {
         let m = event.modifiers;
         let mac = self.backend.borrow().platform_impl().is_apple();
@@ -3484,8 +3508,15 @@ impl Host {
         let Some(node) = self.focused_input() else {
             return self.read_only_text_key(event);
         };
+        // A read-only selection made while something kept focus is newer
+        // than anything in it, so Copy takes it ([`Self::read_only_selected`]).
+        if self.read_only_selected() && self.is_copy_shortcut(event) {
+            return self.read_only_text_key(event);
+        }
         if node.borrow().focusable {
-            return self.view_text_key(&node, event);
+            // The view's own text first; Copy and Select All are not text,
+            // and reach a selection in its read-only texts.
+            return self.view_text_key(&node, event) || self.read_only_text_key(event);
         }
         // While an input method's composition is open the key is the
         // IME's (a shell that sends it anyway, after its `on_key_down`
@@ -3542,7 +3573,8 @@ impl Host {
         let _selection = self.selection_report();
         use crate::text_edit::Command;
         use crate::touch_select::EditCommand;
-        let field = self.focused_input().filter(|n| !n.borrow().disabled);
+        let read_only = self.read_only_selected();
+        let field = self.focused_input().filter(|n| !n.borrow().disabled && !read_only);
         let took = if let Some(node) = field {
             let edit = match cmd {
                 EditCommand::Cut => Command::Cut,
@@ -3605,7 +3637,8 @@ impl Host {
         use crate::touch_select::EditCommand;
         let backend = self.backend.borrow();
         let mut commands = Vec::new();
-        if let Some(node) = backend.focused_input.clone().filter(|n| !n.borrow().disabled) {
+        let read_only = backend.selected_text().is_some();
+        if let Some(node) = backend.focused_input.clone().filter(|n| !n.borrow().disabled && !read_only) {
             let secure = backend.edit_field_of(&node).is_some_and(|f| f.secure);
             let (selected, all) = match &node.borrow().kind {
                 NodeKind::TextInput { value, edit, .. } | NodeKind::TextArea { value, edit, .. } => {
@@ -3641,6 +3674,10 @@ impl Host {
     /// backend released since the handler is the author's; the text is
     /// then pasted unless the handler skipped it.
     pub(crate) fn run_edit(&mut self, node: &WgpuNode, cmd: crate::text_edit::Command) -> bool {
+        // Any command but Copy makes the field's selection the current one.
+        if cmd != crate::text_edit::Command::Copy {
+            self.backend.borrow_mut().set_text_selection(None);
+        }
         if cmd == crate::text_edit::Command::Paste && !self.deliver_paste(node) {
             return true;
         }

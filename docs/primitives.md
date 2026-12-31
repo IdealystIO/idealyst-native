@@ -590,6 +590,13 @@ middle click is left to the browser. In a `selectable` text a tap (or
 click) on a link opens it and a long press still selects, on every host. A host without styled text
 (Windows) renders a link as its plain words, and it can't be opened.
 
+Selecting `selectable` text takes focus from a focused field, as on the web,
+so the copy shortcut acts on the selection. The field's `on_blur` runs. On
+the GPU hosts a field whose `on_blur` keeps focus, or a press inside a
+`preserves_focus` region, leaves the field focused; the copy shortcut and the
+touch edit menu still act on the newer text selection until something is
+typed, selected or focused in a field.
+
 For an EDITABLE surface with the same per-range styling, see
 `codeblock::code_editor` — a scene-registry primitive built on this
 one.

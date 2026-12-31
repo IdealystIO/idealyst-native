@@ -382,3 +382,39 @@ fn the_platform_dismissing_the_menu_keeps_the_selection() {
     assert_eq!(f.commands(), None);
     assert_eq!(f.copied().as_deref(), Some("alpha"));
 }
+
+/// LumiTask #4363 by touch: a long press on read-only text while a field
+/// is focused takes focus from the field, so the menu and its Copy act on
+/// the text.
+#[test]
+fn regression_4363_long_press_on_read_only_text_takes_focus_from_a_field() {
+    let _clock = clock();
+    let build = || {
+        let v = runtime_world::signal("draft".to_string());
+        runtime_vocabulary::view()
+            .style(StyleRules {
+                width: Some(Tokenized::Literal(Length::Percent(100.0))),
+                height: Some(Tokenized::Literal(Length::Percent(100.0))),
+                ..Default::default()
+            })
+            .children(vec![
+                text_input(v, move |next: String| v.set(next))
+                    .with_style(StyleRules {
+                        width: Some(Tokenized::Literal(Length::Px(380.0))),
+                        height: Some(Tokenized::Literal(Length::Px(32.0))),
+                        ..text_style()
+                    })
+                    .into_element(),
+                runtime_vocabulary::builders::text().content(TEXT).selectable(true).style(text_style()).build(),
+            ])
+            .build()
+    };
+    let Some(mut f) = Fixture::mount(build) else { return };
+    f.down(ON_ALPHA_IN_FIELD);
+    f.up(ON_ALPHA_IN_FIELD);
+    assert!(f.shot.host_mut().focused_input_layout().is_some(), "the field takes focus");
+    f.long_press((ON_ALPHA.0, 32.0 + Y));
+    assert!(f.shot.host_mut().focused_input_layout().is_none(), "the long press takes it away");
+    assert_eq!(f.commands(), Some(vec![EditCommand::Copy, EditCommand::SelectAll]));
+    assert_eq!(f.copied().as_deref(), Some("alpha"));
+}

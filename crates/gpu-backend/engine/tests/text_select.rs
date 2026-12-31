@@ -50,6 +50,48 @@ enum How {
     Paragraphs,
     /// [`MARKDOWN`] rendered by the `markdown` SDK under `user_select: Text`.
     Markdown,
+    /// A chat: a composer [`FIELD`] with a selectable message under it.
+    Composer,
+    /// [`How::Composer`] with a composer whose `on_blur` answers
+    /// `BlurOutcome::Keep`.
+    KeepingComposer,
+    /// A selectable message inside a focusable view.
+    FocusableView,
+}
+
+/// The composer's height; the message is one line under it.
+const FIELD: f32 = 40.0;
+/// The composer's text.
+const DRAFT: &str = "my draft";
+/// Vertical middle of the message under the composer.
+const MESSAGE_Y: f32 = FIELD + 12.0;
+
+/// A controlled composer holding [`DRAFT`] above the selectable [`TEXT`].
+fn composer(keep: bool) -> Element {
+    use runtime_shared::primitives::text_input::BlurOutcome;
+    let value = runtime_world::signal(DRAFT.to_string());
+    let field = runtime_vocabulary::glue::primitives::text_input::text_input(value, move |v: String| value.set(v))
+        .with_style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Px(300.0))),
+            height: Some(Tokenized::Literal(Length::Px(FIELD))),
+            color: Some(Tokenized::Literal(Color("#000000".into()))),
+            ..Default::default()
+        });
+    let field = if keep { field.on_blur(|| BlurOutcome::Keep) } else { field };
+    use runtime_vocabulary::glue::IntoElement;
+    page_of(vec![field.into_element(), label(true)])
+}
+
+fn page_of(children: Vec<Element>) -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Percent(100.0))),
+            height: Some(Tokenized::Literal(Length::Percent(100.0))),
+            background: Some(Tokenized::Literal(Color("#ffffff".into()))),
+            ..Default::default()
+        })
+        .children(children)
+        .build()
 }
 
 /// Two paragraphs, as a chat reply in markdown.
@@ -115,6 +157,20 @@ fn mount(how: How) -> Option<Fixture> {
             use runtime_vocabulary::glue::IntoElement;
             markdown::markdown(MARKDOWN.to_string()).into_element()
         }),
+        How::Composer => composer(false),
+        How::KeepingComposer => composer(true),
+        How::FocusableView => {
+            use runtime_vocabulary::glue::IntoElement;
+            runtime_vocabulary::glue::view(vec![label(true)])
+                .focusable(true)
+                .with_style(StyleRules {
+                    width: Some(Tokenized::Literal(Length::Percent(100.0))),
+                    height: Some(Tokenized::Literal(Length::Percent(100.0))),
+                    background: Some(Tokenized::Literal(Color("#ffffff".into()))),
+                    ..Default::default()
+                })
+                .into_element()
+        }
         How::Plain => page(None, label(false)),
         How::Prop => page(None, label(true)),
         How::AncestorText => page(Some(UserSelect::Text), label(false)),
@@ -346,4 +402,82 @@ fn regression_3185_a_drag_selects_across_markdown_paragraphs() {
     let Some(mut f) = mount(How::Markdown) else { return };
     f.drag((0.5, 4.0), (390.0, 96.0));
     assert_eq!(f.copied().as_deref(), Some("para one\npara two"));
+}
+
+/// Focus the composer by clicking it.
+fn focus_composer(f: &mut Fixture) {
+    f.click((20.0, FIELD / 2.0));
+    assert!(f.shot.host_mut().focused_input_layout().is_some(), "the composer takes focus");
+}
+
+/// Drag across the whole message under the composer.
+fn select_message(f: &mut Fixture) {
+    f.drag((0.5, MESSAGE_Y), (390.0, MESSAGE_Y));
+}
+
+/// LumiTask #4363: with a text field focused, ⌘C on a read-only selection
+/// went to the field, which had nothing selected, so nothing was copied.
+/// The selection takes focus from the field, as on web and AppKit.
+#[test]
+fn regression_4363_copy_with_a_field_focused_takes_the_read_only_selection() {
+    let Some(mut f) = mount(How::Composer) else { return };
+    focus_composer(&mut f);
+    select_message(&mut f);
+    assert!(f.shot.host_mut().focused_input_layout().is_none(), "the field loses focus");
+    assert_eq!(f.copied().as_deref(), Some(TEXT));
+    assert!(f.chord('a'), "Cmd+A acts on the read-only selection");
+    assert_eq!(f.copied().as_deref(), Some(TEXT));
+}
+
+#[test]
+fn regression_4363_a_field_focused_again_copies_its_own_selection() {
+    let Some(mut f) = mount(How::Composer) else { return };
+    focus_composer(&mut f);
+    select_message(&mut f);
+    focus_composer(&mut f);
+    f.chord('a');
+    assert_eq!(f.copied().as_deref(), Some(DRAFT));
+}
+
+/// Focus that reaches the field with no press on it (Tab here) makes its
+/// selection the current one.
+#[test]
+fn regression_4363_tabbing_into_a_field_drops_the_read_only_selection() {
+    let Some(mut f) = mount(How::Composer) else { return };
+    select_message(&mut f);
+    f.shot.host_mut().key(&KeyEvent {
+        key: Key::Tab,
+        text: None,
+        modifiers: KeyModifiers::default(),
+        pressed: true,
+        code: "Tab".into(),
+        repeat: false,
+    });
+    f.shot.capture_rgba();
+    assert_eq!(f.copied().as_deref(), Some(DRAFT), "Tab selects the single-line field's text");
+}
+
+/// A field that keeps its focus still loses the copy shortcut to the newer
+/// read-only selection, until its own selection changes.
+#[test]
+fn regression_4363_a_field_that_keeps_focus_yields_copy_to_the_newer_selection() {
+    let Some(mut f) = mount(How::KeepingComposer) else { return };
+    focus_composer(&mut f);
+    f.chord('a');
+    select_message(&mut f);
+    assert!(f.shot.host_mut().focused_input_layout().is_some(), "on_blur kept focus");
+    assert_eq!(f.copied().as_deref(), Some(TEXT));
+    f.chord('a');
+    assert_eq!(f.copied().as_deref(), Some(DRAFT), "Cmd+A stays the field's, and is newer");
+}
+
+/// A focused view keeps focus while its text is selected; the shortcuts
+/// still reach the selection.
+#[test]
+fn regression_4363_copy_in_a_focused_view_takes_its_selected_text() {
+    let Some(mut f) = mount(How::FocusableView) else { return };
+    f.drag((0.5, Y), (390.0, Y));
+    assert_eq!(f.copied().as_deref(), Some(TEXT));
+    assert!(f.chord('a'));
+    assert_eq!(f.copied().as_deref(), Some(TEXT));
 }

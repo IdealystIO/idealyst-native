@@ -11,6 +11,15 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **GPU hosts: selecting read-only text takes focus from a text field, so
+  ⌘C / Ctrl+C copies it** (`render-wgpu` patch; #4363). A focused field took
+  the shortcut, had nothing selected and copied nothing. As on web, AppKit
+  and UIKit, a mouse press or long press on selectable text now blurs the
+  field (its `on_blur` runs). A field that keeps focus (`on_blur` answers
+  `Keep`, or `preserves_focus`) yields Copy and the edit menu to the newer
+  selection, and focus or an edit reaching a field clears it. A focused
+  `focusable` view also passes Copy and Select All to text selected inside it.
+
 - **`Markdown` turns bare web addresses into links** (`markdown` minor,
   `mcp-catalog` patch; #4362). `https://…`, `http://…` and `www.…` in text are
   links by GFM's autolink literal rules, on by default, and are pressed through
