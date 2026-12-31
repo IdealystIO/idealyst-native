@@ -148,6 +148,7 @@ button(label = "Search".to_string(), on_click = move || {
 | a `button`, `pressable`, `link`, a link run of a styled text, a `toggle`, a `slider` or a native navigation bar's button | stays up, and the field keeps focus |
 | blank space, on the page or in a modal, sheet or popover | is dismissed: the field loses focus |
 | another text field | stays up, and focus moves there |
+| a `focusable` view | focus moves to that view and stays there; its keyboard shows if it has `on_text`, and otherwise the keyboard goes away |
 | inside a `keeps_keyboard(true)` view | stays up |
 | inside a `preserves_focus(true)` view or pressable | stays up |
 

@@ -8,7 +8,8 @@
 //!   begins on it or bubbles up to it makes it first responder, and
 //!   `ViewHandle::focus` goes through the shared attach-safe
 //!   `pending_focus`. Its first-responder transitions drive
-//!   `on_focus_change`.
+//!   `on_focus_change`. A tap elsewhere on blank space takes focus away
+//!   (`callbacks::KeyboardDismissTarget`); one on or in the view does not.
 //! - **Keys.** While it is first responder its `pressesBegan:` /
 //!   `pressesEnded:` see every hardware press. A press-down runs the view's
 //!   `on_key_down`, then the app's `on_key` sink (the app's key responder is

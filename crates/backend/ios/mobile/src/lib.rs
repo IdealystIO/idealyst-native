@@ -118,6 +118,29 @@ mod keeps_keyboard_source_tests {
     }
 }
 
+/// UIKit's order on a tap (the view's `touchesBegan:`, then the dismiss
+/// recognizer's action) needs a real window, so
+/// `tests/focusable_view.rs` runs the fix on the simulator. This pins its
+/// two halves on the host.
+#[cfg(test)]
+mod focusable_tap_source_tests {
+    #[test]
+    fn regression_4335_tapping_a_focusable_view_does_not_blur_it() {
+        let callbacks = include_str!("imp/callbacks.rs");
+        let body = |from: &str, to: &str| {
+            let rest = callbacks.split_once(from).expect(from).1;
+            rest.split_once(to).expect(to).0.to_string()
+        };
+        let receive = body("fn should_receive_touch(", "impl KeyboardDismissTarget");
+        assert!(receive.contains("focusable.push(Weak::from(ancestor))"), "the touch records its focusable views");
+        let before_end_editing = body("fn dismiss(", "endEditing: true");
+        assert!(
+            before_end_editing.contains("if self.tap_is_in_focused_view() {\n                return;"),
+            "a tap in a focused view returns before `endEditing:`"
+        );
+    }
+}
+
 // `runtime_scene::Host` + the `runtime_vocabulary::caps` traits on
 // `IosBackend`, the mount path (`newcore::run_in_view`), and its
 // dispatch-site flush driver. NOT target-gated as a whole (unlike

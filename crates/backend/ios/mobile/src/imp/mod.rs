@@ -3331,8 +3331,9 @@ impl IosBackend {
     /// the root). `cancelsTouchesInView = NO` so the tap still reaches what is
     /// under it; the target's `shouldReceiveTouch:` skips text inputs, so
     /// field→field focus transfer stays a clean native handoff, and
-    /// `preserves_focus` regions and `keeps_keyboard` views. The field's `on_blur` veto still applies via
-    /// `textFieldShouldEndEditing:`.
+    /// `preserves_focus` regions and `keeps_keyboard` views. A tap on or in
+    /// a focusable view that holds focus leaves it focused. The field's
+    /// `on_blur` veto still applies via `textFieldShouldEndEditing:`.
     fn install_keyboard_dismiss(&mut self, view: &UIView) {
         let mtm = self.mtm;
         let target = self

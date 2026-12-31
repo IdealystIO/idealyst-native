@@ -2,12 +2,13 @@ use runtime_shared::primitives::key::{KeyDownHandler, KeyEvent, KeyOutcome};
 use runtime_shared::primitives::scroll_view::EndReach;
 use runtime_shared::primitives::text_input::{BlurHandler, BlurOutcome};
 use objc2::encode::{Encode, Encoding};
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_foundation::{CGFloat, MainThreadMarker, NSObject, NSRange, NSString};
 use objc2_ui_kit::{UIScrollView, UITextField, UITextView, UIView, UIWindow};
 use std::cell::RefCell;
 use std::rc::Rc;
+use super::focus_view::FocusHost as _;
 
 /// `UIEdgeInsets` — UIKit's per-side rect inset struct. objc2-foundation
 /// doesn't ship this type; we declare it here with a matching `Encode`
@@ -1530,7 +1531,8 @@ pub(crate) fn has_marked_text(field: &NSObject) -> bool {
 // A tap a control takes keeps the keyboard up, as in any native iOS app. The field's `on_blur` veto
 // (`textFieldShouldEndEditing:`) still applies. `shouldReceiveTouch:` skips
 // taps landing on a text input so field-to-field focus transfer stays a clean
-// native handoff instead of a dismiss+refocus flicker.
+// native handoff instead of a dismiss+refocus flicker. A tap on a focusable
+// `view` that holds focus leaves it there.
 
 /// Sentinel `UIView.tag` marking a focus-preserving press region
 /// (`InputOps::mark_preserves_focus`): touches landing inside a view (or
@@ -1553,6 +1555,13 @@ pub(crate) const PRESERVES_FOCUS_TAG: isize = 0x1DEA_F0C5;
 /// the user, so a tap on it dismisses like one on blank space.
 pub(crate) const SURFACE_RECOGNIZER_NAME: &str = "idealyst.surface";
 
+/// The focusable views (`view(focusable = true)`) the last touch let through
+/// landed on or in, held weakly until the tap ends.
+#[derive(Default)]
+pub(crate) struct KeyboardDismissIvars {
+    touched_focusable: RefCell<Vec<Weak<UIView>>>,
+}
+
 declare_class!(
     pub(crate) struct KeyboardDismissTarget;
 
@@ -1563,15 +1572,21 @@ declare_class!(
     }
 
     impl DeclaredClass for KeyboardDismissTarget {
-        type Ivars = ();
+        type Ivars = KeyboardDismissIvars;
     }
 
     unsafe impl KeyboardDismissTarget {
         /// Gesture action — end editing in the window of the recognizer's
         /// view (the host root or a portal container), blurring whatever
-        /// field is first responder, in the page or in an overlay.
+        /// field is first responder, in the page or in an overlay. Not when
+        /// the tap is on or in a focusable view that holds focus:
+        /// `touchesBegan:` gave it focus before the tap was recognized, and
+        /// `endEditing:` would take it straight back.
         #[method(dismiss:)]
         fn dismiss(&self, gesture: &NSObject) {
+            if self.tap_is_in_focused_view() {
+                return;
+            }
             let view: *mut NSObject = unsafe { msg_send![gesture, view] };
             if !view.is_null() {
                 let window: *mut NSObject = unsafe { msg_send![view, window] };
@@ -1621,6 +1636,7 @@ declare_class!(
                     }
                 }
             }
+            let mut focusable = Vec::new();
             // Ancestor walk from the touched view: the sentinel tag usually
             // sits on a wrapping container (the menu panel), while the touch
             // is delivered to the deepest hit-test view (a row / label).
@@ -1632,13 +1648,19 @@ declare_class!(
                 }
                 // SAFETY: `cur` is a live view in the touched view's chain.
                 let ancestor = unsafe { &*cur.cast::<UIView>() };
-                if super::touch::IdealystTouchView::of_view(ancestor)
-                    .is_some_and(|v| v.keeps_keyboard())
-                {
+                let touch_view = super::touch::IdealystTouchView::of_view(ancestor);
+                if touch_view.is_some_and(|v| v.keeps_keyboard()) {
                     return objc2::runtime::Bool::new(false);
+                }
+                if touch_view.is_some_and(|v| v.focus_keys().is_focusable()) {
+                    focusable.push(Weak::from(ancestor));
                 }
                 cur = unsafe { msg_send![cur, superview] };
             }
+            // Decided when the tap ends, not here: this runs before the
+            // touch reaches the view, and a child that consumes the touch
+            // keeps the view from taking focus.
+            *self.ivars().touched_focusable.borrow_mut() = focusable;
             objc2::runtime::Bool::new(true)
         }
     }
@@ -1647,8 +1669,15 @@ declare_class!(
 impl KeyboardDismissTarget {
     pub(crate) fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = mtm.alloc::<Self>();
-        let this = this.set_ivars(());
+        let this = this.set_ivars(KeyboardDismissIvars::default());
         unsafe { msg_send_id![super(this), init] }
+    }
+
+    /// Whether a focusable view the tap landed on or in is first responder.
+    fn tap_is_in_focused_view(&self) -> bool {
+        self.ivars().touched_focusable.borrow().iter().any(|view| {
+            view.load().is_some_and(|view| unsafe { msg_send![&*view, isFirstResponder] })
+        })
     }
 }
 

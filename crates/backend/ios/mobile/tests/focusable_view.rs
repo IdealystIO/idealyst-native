@@ -4,6 +4,13 @@
 //! text, the soft keyboard's return and delete as keys, Paste through a
 //! named pasteboard, and `focusable = false` giving focus up.
 //!
+//! REGRESSION (LumiTask #4335): a tap on a focusable view with no press
+//! handler focused it and blurred it at once, because the tap that dismisses
+//! the keyboard ended editing in the whole window. A test process can't send
+//! UIKit a real touch, so the test makes UIKit's calls in UIKit's order: the
+//! recognizer's delegate, the view's `touchesBegan:`, the recognizer's
+//! action. The hit-slop demo's section 12 is the check with a finger.
+//!
 //! A test process can't make a hardware key press (UIKit has no public way
 //! to build a `UIPress`), so the press routing (the view's handler, then the
 //! app's listeners, then Escape) is tested on the host in
@@ -35,8 +42,8 @@ mod imp {
     use backend_ios::{IosBackend, IosNode};
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, AnyProtocol};
-    use objc2::{class, msg_send, msg_send_id, sel};
-    use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSString};
+    use objc2::{class, declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
+    use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSObject, NSString};
     use objc2_ui_kit::{UIView, UIWindow};
     use runtime_scene::Host;
     use runtime_shared::accessibility::AccessibilityProps;
@@ -112,6 +119,8 @@ mod imp {
         let term = backend.create_view(&a11y);
         let board = backend.create_view(&a11y);
         let plain = backend.create_view(&a11y);
+        // A plain child of the keys-only view, to tap inside it.
+        let label = backend.create_view(&a11y);
         let term_log: Rc<Log> = Rc::default();
         let board_log: Rc<Log> = Rc::default();
         wire(&mut backend, &term, &term_log, true);
@@ -120,6 +129,8 @@ mod imp {
         // Attach-safe: focus asked for before the view has a window.
         backend.make_view_handle(&term).focus();
         backend.insert(&mut root, term.clone());
+        let mut board_parent = board.clone();
+        backend.insert(&mut board_parent, label.clone());
         backend.insert(&mut root, board.clone());
         backend.insert(&mut root, plain.clone());
         backend.finish(root);
@@ -189,7 +200,95 @@ mod imp {
         backend.make_view_handle(&term).blur();
         spin_runloop();
         assert!(!is_first_responder(term_view), "blur() resigned");
+
+        backend.set_focusable(&board, true);
+        board_log.focus.borrow_mut().clear();
+        regression_4335_tapping_a_focusable_view_does_not_blur_it(
+            &host,
+            board_view,
+            label.as_view(),
+            plain.as_view(),
+            &board_log,
+        );
         println!("focusable_view: ok");
+    }
+
+    declare_class!(
+        /// What the dismiss recognizer's delegate reads of a `UITouch`.
+        struct TouchOn;
+
+        unsafe impl ClassType for TouchOn {
+            type Super = NSObject;
+            type Mutability = mutability::MainThreadOnly;
+            const NAME: &'static str = "IdealystTestTouchOn";
+        }
+
+        impl DeclaredClass for TouchOn {
+            type Ivars = Retained<UIView>;
+        }
+
+        unsafe impl TouchOn {
+            #[method(view)]
+            fn view(&self) -> *const UIView {
+                Retained::as_ptr(self.ivars())
+            }
+        }
+    );
+
+    /// The host root's keyboard-dismiss recognizer and its delegate.
+    fn dismiss_recognizer(host: &UIView) -> (Retained<NSObject>, Retained<NSObject>) {
+        unsafe {
+            let all: Retained<NSObject> = msg_send_id![host, gestureRecognizers];
+            let count: usize = msg_send![&all, count];
+            (0..count)
+                .find_map(|i| {
+                    let gesture: Retained<NSObject> = msg_send_id![&all, objectAtIndex: i];
+                    let delegate: Option<Retained<NSObject>> = msg_send_id![&gesture, delegate];
+                    let delegate = delegate?;
+                    (delegate.class().name() == "IdealystKeyboardDismissTarget").then_some((gesture, delegate))
+                })
+                .expect("the host root has the dismiss recognizer")
+        }
+    }
+
+    /// A tap on `view`, as UIKit runs it: the delegate is asked, the view
+    /// gets the touch, then the recognizer fires.
+    fn tap(host: &UIView, view: &UIView) {
+        let mtm = MainThreadMarker::new().expect("main thread");
+        let (gesture, delegate) = dismiss_recognizer(host);
+        unsafe {
+            let on = Retained::retain(view as *const UIView as *mut UIView).expect("a live view");
+            let touch = mtm.alloc::<TouchOn>().set_ivars(on);
+            let touch: Retained<TouchOn> = msg_send_id![super(touch), init];
+            let receives: bool = msg_send![&delegate, gestureRecognizer: &*gesture, shouldReceiveTouch: &*touch];
+            let touches: Retained<NSObject> = msg_send_id![class!(NSSet), set];
+            let nil: *mut AnyObject = std::ptr::null_mut();
+            let _: () = msg_send![view, touchesBegan: &*touches, withEvent: nil];
+            if receives {
+                let _: () = msg_send![&delegate, dismiss: &*gesture];
+            }
+        }
+        spin_runloop();
+    }
+
+    fn regression_4335_tapping_a_focusable_view_does_not_blur_it(
+        host: &UIView,
+        board: &UIView,
+        inside: &UIView,
+        blank: &UIView,
+        log: &Log,
+    ) {
+        tap(host, board);
+        assert!(is_first_responder(board), "the tap that focused the view leaves it focused");
+        tap(host, board);
+        tap(host, inside);
+        assert!(is_first_responder(board), "so does a tap on it, or in it, while it has focus");
+        assert_eq!(*log.focus.borrow(), [true], "and it never heard a blur");
+        tap(host, blank);
+        assert!(!is_first_responder(board), "a tap on blank space still takes focus away");
+        assert_eq!(*log.focus.borrow(), [true, false]);
+        tap(host, inside);
+        assert!(is_first_responder(board), "a tap on a plain child focuses the view and leaves it focused");
     }
 
     /// The edit menu's Paste: offered while the pasteboard has text, and

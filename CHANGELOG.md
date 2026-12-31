@@ -8452,6 +8452,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   stack ignored them. The swipe starts within 13 points of the window's
   leading edge; drags that start further in stay the app's.
 
+- **On iOS a tap on a `focusable` view leaves it focused**
+  (`backend-ios-mobile` patch; #4335). The tap gave the view focus, and the
+  tap that puts the keyboard away on blank space took it back at once. A tap
+  on blank space elsewhere still takes focus off the view.
+
 - **On iOS a field keeps focus when rotating back to the wide form**
   (`backend-ios-mobile` patch; #4328). Opening the drawer or region took
   first responder for its Escape listener, and that passed for the user
