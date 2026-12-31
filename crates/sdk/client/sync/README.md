@@ -39,6 +39,22 @@ entity `T`:
   (concurrency detection). Results are positional: `Applied`, `Duplicate`,
   `Conflict { server_value }`, `Gone`, or `Rejected`.
 
+What `push` answers for each op, before any domain validation
+([`reference::Authority`](src/reference.rs) is the runnable version):
+
+| Op | No live row | Live row at `base_rev` | Live row at another rev |
+|---|---|---|---|
+| `Create` (no base) | `Applied` | `Conflict` | `Conflict` |
+| `Update` at `base_rev` | `Gone` | `Applied` | `Conflict` |
+| `Delete` | `Gone` | `Applied` | `Applied` |
+
+A `Create` never carries a base. When a merge keeps the local side (or a
+merged value) against the server, the engine retargets the op: an `Update`
+of the server's live row at its rev, a local create included, since the
+server holds the id now; or a fresh `Create` when the server has no row
+(`Gone`, or a tombstone). The reference answers `Gone` to a create that
+has a base and finds no live row.
+
 The app authors the *server bodies* of these (their own `#[server]` fns over
 their DB) and the *merge policy*; the SDK owns persistence, the outbox, the
 engine, and the protocol. The crate has **no dependency on `server`** — the

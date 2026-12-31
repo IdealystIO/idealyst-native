@@ -88,9 +88,10 @@ pub enum SyncState {
 pub enum Intent {
     /// Nothing queued.
     None,
-    /// Exists only locally; never acknowledged by the server.
+    /// The server holds no live row for it: never acknowledged, or
+    /// deleted there since. Its op carries no `base_rev`.
     Create,
-    /// Edited on top of a known `base_rev`.
+    /// Edited on top of the server's live row at `base_rev`.
     Update,
     /// Deletion queued.
     Delete,

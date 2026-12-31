@@ -209,25 +209,25 @@ impl<T: Clone> Authority<T> {
         match op.kind {
             OpKind::Create | OpKind::Update => {
                 // Concurrency check: the op's base must match what we hold.
-                // A live row's rev must equal base_rev; a create expects no
-                // live row.
-                let live_rev = current.as_ref().and_then(|r| r.value.as_ref().map(|_| r.rev));
-                let base_ok = match (op.kind, live_rev) {
-                    (OpKind::Create, None) => op.base_rev.is_none(),
-                    (OpKind::Update, Some(rev)) => op.base_rev == Some(rev),
-                    // Update of a missing/tombstoned row.
+                // An update targets the live row at its rev; a create
+                // expects no live row and carries no base.
+                let live = current.and_then(|r| r.value.map(|v| (r.rev, v)));
+                match (op.kind, live) {
+                    // Nothing live to build on: an update of a missing or
+                    // tombstoned row, or a create that expects one.
                     (OpKind::Update, None) => return OpResult::Gone { id: op.id.clone() },
-                    // Create over an existing live row → conflict.
-                    (OpKind::Create, Some(_)) => false,
-                    _ => false,
-                };
-                if !base_ok {
-                    let r = current.unwrap();
-                    return OpResult::Conflict {
-                        id: op.id.clone(),
-                        server_rev: r.rev,
-                        server_value: r.value.expect("conflict only against a live row"),
-                    };
+                    (OpKind::Create, None) if op.base_rev.is_some() => {
+                        return OpResult::Gone { id: op.id.clone() }
+                    }
+                    // A create over a live row, or an update from a stale
+                    // base: hand back the server's row to merge against.
+                    (OpKind::Create, Some((rev, value))) => {
+                        return conflict(&op.id, rev, value)
+                    }
+                    (OpKind::Update, Some((rev, value))) if op.base_rev != Some(rev) => {
+                        return conflict(&op.id, rev, value)
+                    }
+                    _ => {}
                 }
                 let value = op
                     .value
@@ -262,6 +262,14 @@ impl<T: Clone> Authority<T> {
     /// The number of live (non-tombstone) rows — handy in tests.
     pub fn live_count(&self) -> usize {
         self.rows.values().filter(|r| r.value.is_some()).count()
+    }
+}
+
+fn conflict<T>(id: &Id, server_rev: Rev, server_value: T) -> OpResult<T> {
+    OpResult::Conflict {
+        id: id.clone(),
+        server_rev,
+        server_value,
     }
 }
 
@@ -389,5 +397,36 @@ mod tests {
         let resp = a.pull(None, Some(2));
         assert_eq!(resp.changes.len(), 2);
         assert!(resp.has_more);
+    }
+
+    /// A create that expects a row the server has deleted: the conflict
+    /// path unwrapped a live row that isn't there.
+    #[test]
+    fn regression_a_create_with_a_base_against_a_tombstone_is_gone() {
+        let mut a = Authority::<Item>::new();
+        a.push(vec![op("k1", "a", OpKind::Create, None, Some(1))]);
+        a.push(vec![op("k2", "a", OpKind::Delete, Some(1), None)]);
+        let resp = a.push(vec![op("k3", "a", OpKind::Create, Some(1), Some(2))]);
+        assert!(matches!(resp.results[0], OpResult::Gone { .. }), "{:?}", resp.results[0]);
+    }
+
+    #[test]
+    fn regression_a_create_with_a_base_for_an_unknown_id_is_gone() {
+        let mut a = Authority::<Item>::new();
+        let resp = a.push(vec![op("k1", "a", OpKind::Create, Some(5), Some(1))]);
+        assert!(matches!(resp.results[0], OpResult::Gone { .. }), "{:?}", resp.results[0]);
+    }
+
+    #[test]
+    fn a_create_over_a_live_row_conflicts_with_it() {
+        let mut a = Authority::<Item>::new();
+        a.seed("a", Item { n: 9 });
+        let resp = a.push(vec![op("k1", "a", OpKind::Create, None, Some(1))]);
+        match &resp.results[0] {
+            OpResult::Conflict { server_rev, server_value, .. } => {
+                assert_eq!((*server_rev, server_value), (Rev(1), &Item { n: 9 }));
+            }
+            other => panic!("expected a conflict, got {other:?}"),
+        }
     }
 }

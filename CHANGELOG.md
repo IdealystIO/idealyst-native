@@ -8681,6 +8681,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Keeping your side of a sync conflict lands it** (`sync` patch; #4273).
+  When two devices created the same id and the merge kept the local value
+  (`client_wins`, a newer last-writer-wins value, or a conflict resolved
+  as "keep mine"), the engine rebased the record onto the server's row but
+  left it a create. Every flush then pushed a create with a base, which
+  conflicted with the live row, and the record never synced. If the other
+  device had since deleted the row, the reference server panicked. A kept
+  or merged local value now pushes an update of the server's live row, or
+  a fresh create with no base when the server has none. That includes
+  keeping an edit after the server answered `Gone`, which used to push the
+  same update and get `Gone` again. The reference server answers `Gone` to
+  a create that carries a base and finds no live row. The README lists
+  what `push` answers for each op.
 - **One stalled connection no longer freezes the dev server** (`dev-server`
   patch; #4270). The server runs every session on one poll loop, and that
   loop ran each new connection's WebSocket upgrade and waited for its

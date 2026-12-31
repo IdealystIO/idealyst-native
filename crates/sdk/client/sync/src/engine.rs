@@ -412,12 +412,12 @@ impl<T: Clone + Serialize + DeserializeOwned + Merge> PartitionInner<T> {
 
         match resolution {
             Resolution::TakeLocal => {
-                // Keep the local edit, rebase onto the server's new rev so
-                // the next push targets current state.
+                // Keep the local edit, rebased onto the server's state at
+                // `server_rev` so the next push targets it.
                 if let Some(r) = self.records.get_mut(&id) {
                     r.base_rev = Some(server_rev);
                     r.base_value = incoming;
-                    r.sync = SyncState::Dirty;
+                    owe_local_side(r);
                 }
                 self.rebuild_op_for(&id);
             }
@@ -432,18 +432,12 @@ impl<T: Clone + Serialize + DeserializeOwned + Merge> PartitionInner<T> {
                 );
             }
             Resolution::Merged(v) => {
-                self.records.insert(
-                    id.clone(),
-                    Record {
-                        id: id.clone(),
-                        value: Some(v),
-                        base_rev: Some(server_rev),
-                        base_value: incoming,
-                        sync: SyncState::Dirty,
-                        intent: Intent::Update,
-                        presence: Presence::Live,
-                    },
-                );
+                if let Some(r) = self.records.get_mut(&id) {
+                    r.value = Some(v);
+                    r.base_rev = Some(server_rev);
+                    r.base_value = incoming;
+                    owe_local_side(r);
+                }
                 self.rebuild_op_for(&id);
             }
             Resolution::Unresolved => {
@@ -638,8 +632,12 @@ impl<T: Clone + Serialize + DeserializeOwned + Merge> PartitionInner<T> {
                 self.records.remove(id);
             }
             Resolution::Unresolved => {
+                // Anchor on the server having no row (see
+                // `owe_local_side`): kept or merged by the app, the record
+                // re-creates it, and taking the server's side drops it.
                 if let Some(r) = self.records.get_mut(id) {
                     r.sync = SyncState::Conflicted;
+                    r.base_value = None;
                 }
             }
         }
@@ -661,10 +659,7 @@ impl<T: Clone + Serialize + DeserializeOwned + Merge> PartitionInner<T> {
         match resolution {
             Resolution::TakeLocal => {
                 if let Some(r) = self.records.get_mut(&id) {
-                    r.sync = SyncState::Dirty;
-                    if matches!(r.intent, Intent::None) {
-                        r.intent = Intent::Update;
-                    }
+                    owe_local_side(r);
                 }
                 self.rebuild_op_for(&id);
             }
@@ -690,14 +685,41 @@ impl<T: Clone + Serialize + DeserializeOwned + Merge> PartitionInner<T> {
             Resolution::Merged(v) => {
                 if let Some(r) = self.records.get_mut(&id) {
                     r.value = Some(v);
-                    r.sync = SyncState::Dirty;
-                    r.intent = Intent::Update;
-                    r.presence = Presence::Live;
+                    owe_local_side(r);
                 }
                 self.rebuild_op_for(&id);
             }
             Resolution::Unresolved => {}
         }
+    }
+}
+
+/// Make a record whose local side won (kept, or merged into its `value`)
+/// owe the op the server can apply to the state the record is anchored
+/// on, `base_rev` and `base_value`:
+///
+/// - `base_value` set: the server holds a live row at `base_rev`, so the
+///   record updates it. A local create becomes an update here: a create
+///   over a live row is a conflict, and one with a base is malformed.
+/// - `base_value` empty: the server holds no row (never acknowledged, or
+///   deleted at `base_rev`), so the record creates it from scratch, with
+///   no base.
+/// - No local value: the pending delete stays a delete.
+///
+/// A dirty or conflicted record's `base_value` is the server value its
+/// state builds on (the frozen ancestor, or the incoming value a merge
+/// anchored it to), so an empty one means no live row there.
+fn owe_local_side<T>(r: &mut Record<T>) {
+    r.sync = SyncState::Dirty;
+    if r.value.is_none() {
+        return;
+    }
+    r.presence = Presence::Live;
+    if r.base_value.is_some() {
+        r.intent = Intent::Update;
+    } else {
+        r.base_rev = None;
+        r.intent = Intent::Create;
     }
 }
 
@@ -1040,5 +1062,167 @@ mod tests {
         // No seq collision between restored and fresh ops.
         let unique: std::collections::HashSet<_> = seqs.iter().collect();
         assert_eq!(unique.len(), seqs.len());
+    }
+
+    // ---- the local side kept: the op the server can apply ----
+
+    /// Keeps the local side of every divergence ([`policy::client_wins`]).
+    ///
+    /// [`policy::client_wins`]: crate::policy::client_wins
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    struct Mine(i32);
+
+    impl Merge for Mine {
+        fn merge(ctx: MergeCtx<'_, Self>) -> Resolution<Self> {
+            crate::policy::client_wins(ctx)
+        }
+    }
+
+    /// Leaves every divergence to the app.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    struct Ask(i32);
+
+    impl Merge for Ask {
+        fn merge(_ctx: MergeCtx<'_, Self>) -> Resolution<Self> {
+            Resolution::Unresolved
+        }
+    }
+
+    fn partition<T: Clone + Serialize + DeserializeOwned + Merge>() -> PartitionInner<T> {
+        PartitionInner::new("client".into(), "p".into(), Vec::new(), Vec::new(), None)
+    }
+
+    fn only_op(ops: Vec<OutboxOp>) -> (OpKind, Option<Rev>) {
+        assert_eq!(ops.len(), 1, "one op owed: {ops:?}");
+        (ops[0].kind, ops[0].base_rev)
+    }
+
+    /// Two devices create the same id. Keeping the local value rebased it
+    /// onto the server's row but left it a create, so it pushed a create
+    /// with a base: a conflict against the live row, merged and kept
+    /// again, on every flush.
+    #[test]
+    fn regression_keeping_a_local_create_over_a_server_create_pushes_an_update() {
+        let mut p = partition::<Mine>();
+        p.enqueue_upsert(Id::from("a"), Mine(1));
+        p.apply_pull(
+            PullMode::Delta,
+            vec![Change::Upsert { id: Id::from("a"), rev: Rev(3), value: Mine(9) }],
+        );
+        assert_eq!(only_op(p.outbox_vec()), (OpKind::Update, Some(Rev(3))));
+        assert_eq!(p.live_values(), vec![Mine(1)]);
+    }
+
+    /// The same collision left to the app, then resolved as "keep mine".
+    #[test]
+    fn regression_a_create_conflict_kept_as_mine_pushes_an_update() {
+        let mut p = inner();
+        p.enqueue_upsert(Id::from("a"), doc("mine", "b"));
+        let sent = p.seal_for_push();
+        p.process_push_results(
+            &sent,
+            vec![OpResult::Conflict {
+                id: Id::from("a"),
+                server_rev: Rev(4),
+                server_value: doc("theirs", "b"),
+            }],
+        );
+        assert!(p.has_conflict());
+        p.resolve(Id::from("a"), Resolution::TakeLocal);
+        assert_eq!(only_op(p.outbox_vec()), (OpKind::Update, Some(Rev(4))));
+    }
+
+    /// A local edit kept over a server delete has no row to update: it
+    /// re-creates the record, with no base.
+    #[test]
+    fn keeping_a_local_edit_over_a_server_delete_recreates_it() {
+        let mut p = partition::<Mine>();
+        p.apply_pull(
+            PullMode::Delta,
+            vec![Change::Upsert { id: Id::from("a"), rev: Rev(1), value: Mine(1) }],
+        );
+        p.enqueue_upsert(Id::from("a"), Mine(2));
+        p.apply_pull(PullMode::Delta, vec![Change::Tombstone { id: Id::from("a"), rev: Rev(2) }]);
+        assert_eq!(only_op(p.outbox_vec()), (OpKind::Create, None));
+        assert_eq!(p.live_values(), vec![Mine(2)]);
+    }
+
+    /// An edit the server answers `Gone`, left to the app and resolved as
+    /// "keep mine", pushed the same update again: `Gone` again, and back to
+    /// the app.
+    #[test]
+    fn regression_a_gone_conflict_kept_as_mine_recreates_it() {
+        let mut p = partition::<Ask>();
+        p.apply_pull(
+            PullMode::Delta,
+            vec![Change::Upsert { id: Id::from("a"), rev: Rev(1), value: Ask(1) }],
+        );
+        p.enqueue_upsert(Id::from("a"), Ask(2));
+        let sent = p.seal_for_push();
+        p.process_push_results(&sent, vec![OpResult::Gone { id: Id::from("a") }]);
+        assert!(p.has_conflict());
+        p.resolve(Id::from("a"), Resolution::TakeLocal);
+        assert_eq!(only_op(p.outbox_vec()), (OpKind::Create, None));
+    }
+
+    /// Push until nothing is owed, or give up after `rounds`.
+    #[cfg(feature = "reference-server")]
+    fn sync_against<T>(p: &mut PartitionInner<T>, server: &mut crate::reference::Authority<T>, rounds: usize) -> bool
+    where
+        T: Clone + Serialize + DeserializeOwned + Merge,
+    {
+        for _ in 0..rounds {
+            if p.outbox_vec().is_empty() {
+                return true;
+            }
+            let sent = p.seal_for_push();
+            let results = server.push(sent.clone()).results;
+            p.process_push_results(&sent, results);
+        }
+        p.outbox_vec().is_empty()
+    }
+
+    #[cfg(feature = "reference-server")]
+    fn server_value<T: Clone>(server: &crate::reference::Authority<T>, id: &str) -> Option<T> {
+        server.pull(None, None).changes.into_iter().find_map(|c| match c {
+            Change::Upsert { id: cid, value, .. } if cid == Id::from(id) => Some(value),
+            _ => None,
+        })
+    }
+
+    /// The create/create collision against the reference server: the kept
+    /// value lands instead of conflicting on every flush.
+    #[cfg(feature = "reference-server")]
+    #[test]
+    fn regression_a_create_collision_kept_as_mine_syncs() {
+        let mut server = crate::reference::Authority::new();
+        server.seed("a", Mine(9));
+        let mut p = partition::<Mine>();
+        p.enqueue_upsert(Id::from("a"), Mine(1));
+        assert!(sync_against(&mut p, &mut server, 4), "still owed: {:?}", p.outbox_vec());
+        assert_eq!(server_value(&server, "a"), Some(Mine(1)));
+    }
+
+    /// The kept create's server row is deleted before it lands: the
+    /// reference server panicked on a create with a base and no live row.
+    #[cfg(feature = "reference-server")]
+    #[test]
+    fn regression_a_kept_create_whose_server_row_was_deleted_syncs() {
+        let mut server = crate::reference::Authority::new();
+        server.seed("a", Mine(9));
+        let mut p = partition::<Mine>();
+        p.enqueue_upsert(Id::from("a"), Mine(1));
+        p.apply_pull(PullMode::Delta, server.pull(None, None).changes);
+        // Another device deletes the row.
+        let delete = Op {
+            idem_key: "other-device:1".into(),
+            id: Id::from("a"),
+            kind: OpKind::Delete,
+            base_rev: None,
+            value: None,
+        };
+        server.push(vec![delete]);
+        assert!(sync_against(&mut p, &mut server, 4), "still owed: {:?}", p.outbox_vec());
+        assert_eq!(server_value(&server, "a"), Some(Mine(1)));
     }
 }
