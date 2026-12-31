@@ -8,7 +8,8 @@
 //! root, which drifts left beneath it, both on `transform_transition` (the
 //! `AppShell` drawer's mechanism, so every backend plays it its own way).
 //! The distances are px from the window's width, not percent of the layer:
-//! Android snaps a percent translate instead of animating it.
+//! Android snaps a percent translate instead of animating it. Nothing fades,
+//! and under reduced motion nothing slides: the levels swap at once.
 //!
 //! The root stays mounted under a pane, so it keeps its scroll and state.
 //! Once the pane has covered it, it is `display: none`: out of the Tab
@@ -37,8 +38,9 @@ use crate::OptionalSlot;
 /// a fraction of the window's.
 pub const DRILL_SHEET_HEIGHT_FRACTION: f32 = 0.74;
 
-/// How long a pane takes to slide in or out.
-const SLIDE_MS: u32 = 280;
+/// How long a pane takes to slide in or out. The curve covers 95% of the way
+/// in the first half of it, so the rest is the settle.
+const SLIDE_MS: u32 = 350;
 /// When a slide is over: its length, plus the frames before it starts and
 /// some slack, so a layer is never taken away while it still shows.
 const SETTLED_MS: i32 = SLIDE_MS as i32 + 70;
@@ -551,8 +553,9 @@ stylesheet! {
             yes(_t) { display: DisplayKind::None }
         }
         transitions {
-            // SLIDE_MS.
-            transform: 280ms EaseOut,
+            // SLIDE_MS, on a curve close to an iOS navigation push: off
+            // quickly, then a long settle.
+            transform: 350ms cubic_bezier(0.32, 0.72, 0.0, 1.0),
         }
     }
 }
@@ -639,6 +642,7 @@ mod tests {
             let rules = runtime_core::resolve_style(&DrillLayer().into_style_application());
             let slide = rules.transform_transition.as_ref().expect("a layer slides");
             assert_eq!(slide.duration_ms, SLIDE_MS);
+            assert_eq!(slide.easing, Easing::CubicBezier(0.32, 0.72, 0.0, 1.0));
             assert!(SETTLED_MS > SLIDE_MS as i32);
         });
     }

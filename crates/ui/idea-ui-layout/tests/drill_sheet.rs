@@ -17,12 +17,15 @@ use idea_ui::{tone, variant, Button, Typography};
 use idea_ui_layout::{
     install_layout_labels, DrillCx, DrillHeight, DrillSheet, LayoutLabels, SheetPushRow, DRILL_SHEET_HEIGHT_FRACTION,
 };
-use runtime_core::{rx, signal, ui, DisplayKind, Element, Length, PointerEvents, Signal, Transform};
+use runtime_core::{
+    rx, signal, ui, DisplayKind, Easing, Element, Length, PointerEvents, Signal, Transform, Transition,
+};
 use runtime_shared::app_state::{set_overrides, Overrides};
 
 const W: f32 = 390.0;
 const H: f32 = 800.0;
-const SLIDE_MS: u32 = 280;
+/// Close to an iOS navigation push (LumiTask #4365).
+const SLIDE: Transition = Transition { duration_ms: 350, easing: Easing::CubicBezier(0.32, 0.72, 0.0, 1.0) };
 
 /// What a test sets; the rest is the sheet every test opens: a short root
 /// titled "Filters" and a pane of forty rows.
@@ -271,7 +274,7 @@ fn a_push_slides_the_pane_in_and_drifts_the_root() {
     let [root, pane] = o.layers();
     for layer in [root, pane] {
         let live = o.laid.live.borrow();
-        assert_eq!(live[&layer].transform_transition.as_ref().map(|t| t.duration_ms), Some(SLIDE_MS));
+        assert_eq!(live[&layer].transform_transition, Some(SLIDE));
     }
     assert_eq!(o.at(), (0.0, W), "the pane waits off the right edge");
     assert!(o.text("Pane 0").is_none(), "and is empty");

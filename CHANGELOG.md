@@ -8543,6 +8543,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`DrillSheet`'s levels slide on a steeper curve** (`idea-ui-layout` patch
+  on its own; #4365). `cubic_bezier(0.32, 0.72, 0.0, 1.0)` over 350 ms, close
+  to an iOS navigation push, where it was `EaseOut` over 280 ms.
 - **`Easing::CubicBezier` plays its own curve on every backend**
   (`backend-ios-core` and `backend-apple-core` minor; `backend-ios-mobile`,
   `backend-macos` and `backend-web` patch; #4365). iOS played it as
