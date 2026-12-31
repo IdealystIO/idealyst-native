@@ -3219,8 +3219,11 @@ impl IosBackend {
         // paint order and an explicit `pointer_events` on the link is
         // honored; with no touch handler it forwards touches to `super`,
         // so the tap recognizer below behaves as on a plain `UIView`.
-        let view: Retained<UIView> =
-            Retained::into_super(touch::IdealystTouchView::new(self.mtm));
+        let touch_view = touch::IdealystTouchView::new(self.mtm);
+        // A link with no label is named by its text, as `<a>` is. One that
+        // holds no text either (a bare icon) falls back to where it goes.
+        touch_view.set_fallback_name(if config.external { config.url } else { config.route.to_string() });
+        let view: Retained<UIView> = Retained::into_super(touch_view);
         let _: () = unsafe { msg_send![&view, setUserInteractionEnabled: true] };
 
         let target = CallbackTarget::new(self.mtm, config.on_activate);
@@ -3241,26 +3244,9 @@ impl IosBackend {
 
         let _ = self.layout_for_view(&view);
         let node = IosNode::View(view);
-        // Default Link label = the route (in-app) or the URL
-        // (external), if no author label was given. `a11y::apply`
-        // clears the label when `props.label.is_none()`; we re-set it
-        // afterwards so reactive prop changes that explicitly clear
-        // the label fall back rather than leaving the link unlabelled.
-        // Author overrides still win.
-        let resolved_label = a11y.label.clone().unwrap_or_else(|| {
-            if config.external {
-                config.url.clone()
-            } else {
-                config.route.to_string()
-            }
-        });
-        let effective_a11y = runtime_shared::accessibility::AccessibilityProps {
-            label: Some(resolved_label),
-            ..a11y.clone()
-        };
         a11y::apply(
             &node,
-            &effective_a11y,
+            a11y,
             Some(runtime_shared::accessibility::Role::Link),
         );
         node
@@ -5576,9 +5562,8 @@ impl IosBackend {
         a11y::apply(node, a11y_props, inferred_role);
         // `a11y::apply` CLEARS `accessibilityLabel` when the author
         // supplies none, which would drop a transformed label's
-        // untransformed announcement. Same shape as the Link default in
-        // `create_link_impl`: re-assert afterwards, author overrides
-        // still win.
+        // untransformed announcement. Re-assert it afterwards; an
+        // author's label still wins.
         if let Some(label) = node.as_display_text() {
             let key = label as *const UIView as usize;
             if let Some(entry) = self.label_texts.get_mut(&key) {

@@ -44,6 +44,7 @@ mod imp {
     use runtime_scene::Element;
     use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
     use runtime_shared::primitives::icon::{FillRule, IconData};
+    use runtime_shared::primitives::link::LinkConfig;
     use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
     use runtime_shared::primitives::virtualizer::VirtualLayout;
     use runtime_shared::{
@@ -53,7 +54,7 @@ mod imp {
     use runtime_vocabulary::caps::IntrospectionOps;
     use runtime_vocabulary::caps::{
         A11yOps, ActivityIndicatorOps, IconOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps, SliderOps,
-        StyleOps, TextInputOps, ViewOps, VirtualizerOps,
+        LinkOps, StyleOps, TextInputOps, TextOps, ViewOps, VirtualizerOps,
     };
 
     #[allow(non_upper_case_globals)]
@@ -698,13 +699,77 @@ mod imp {
         println!("test live_presence_anims ... ok");
     }
 
+    /// LumiTask #4396: a button or row with no label had no
+    /// accessible name, whatever its text said. Needs no window.
+    fn regression_4396_a_control_is_named_by_its_text(mtm: MainThreadMarker) {
+        let none = AccessibilityProps::default();
+        let labelled = |label: &str| AccessibilityProps { label: Some(label.into()), ..Default::default() };
+        let hidden = AccessibilityProps { hidden: true, ..Default::default() };
+        let mut backend = MacosBackend::new(mtm);
+        let name = |node: &MacosNode| ax_string(&view_of(node), "accessibilityLabel");
+
+        // A row: its label, and a trailing stack with the summary.
+        let mut row = backend.create_pressable(Rc::new(|| {}), &none);
+        assert_eq!(name(&row), None, "nothing in it yet");
+        let title = backend.create_text("Group by", &none);
+        let mut trailing = backend.create_view(&none);
+        let summary = backend.create_text("Status", &none);
+        let glyph = backend.create_text("›", &hidden);
+        backend.insert(&mut trailing, summary.clone());
+        backend.insert(&mut trailing, glyph);
+        backend.insert(&mut row, title);
+        backend.insert(&mut row, trailing.clone());
+        assert_eq!(name(&row).as_deref(), Some("Group by, Status"));
+        assert_eq!(name(&trailing), None, "a plain container is walked into, not named");
+
+        backend.update_text(&summary, "Priority");
+        assert_eq!(name(&row).as_deref(), Some("Group by, Priority"), "follows its text");
+
+        // The author's label wins, and clearing it gives the text back.
+        backend.update_accessibility(&row, &labelled("Grouping"), Some(Role::Button));
+        assert_eq!(name(&row).as_deref(), Some("Grouping"));
+        backend.update_accessibility(&row, &none, Some(Role::Button));
+        assert_eq!(name(&row).as_deref(), Some("Group by, Priority"));
+
+        // A labelled descendant is named by its label.
+        let mut close = backend.create_pressable(Rc::new(|| {}), &none);
+        let icon = backend.create_view(&labelled("Close"));
+        backend.insert(&mut close, icon);
+        assert_eq!(name(&close).as_deref(), Some("Close"));
+
+        // A `view` with an authored control role is a control too.
+        let mut tab = backend.create_view(&AccessibilityProps { role: Some(Role::Tab), ..Default::default() });
+        let words = backend.create_text("Overlays", &none);
+        backend.insert(&mut tab, words);
+        assert_eq!(name(&tab).as_deref(), Some("Overlays"));
+
+        // A link is named by its text, and by its route only without one.
+        let config = LinkConfig {
+            route: "settings",
+            url: "/settings".into(),
+            external: false,
+            on_activate: Rc::new(|| {}),
+            new_tab: false,
+        };
+        let mut link = backend.create_link(config, &none);
+        assert_eq!(name(&link).as_deref(), Some("settings"));
+        let words = backend.create_text("Your settings", &none);
+        backend.insert(&mut link, words);
+        assert_eq!(name(&link).as_deref(), Some("Your settings"));
+        println!("test regression_4396_a_control_is_named_by_its_text ... ok");
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
-        // `-- 4034` runs that regression alone, which opens no window.
+        // `-- 4034` and `-- 4396` run that regression alone, which opens no window.
+        if std::env::args().any(|a| a == "4396") {
+            return regression_4396_a_control_is_named_by_its_text(mtm);
+        }
         if std::env::args().any(|a| a == "4034") {
             return regression_cleared_live_a11y_restores_default_4034(mtm);
         }
+        regression_4396_a_control_is_named_by_its_text(mtm);
         regression_cleared_live_a11y_restores_default_4034(mtm);
         let mut backend = MacosBackend::new(mtm);
         live_preserves_focus(mtm, &mut backend);

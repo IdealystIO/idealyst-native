@@ -235,27 +235,10 @@ fn state_tail(props: &AccessibilityProps) -> Option<String> {
 }
 
 /// Does this role imply the element should be marked
-/// `importantForAccessibility = YES` even without an explicit label?
-/// Matches the iOS `role_forces_accessibility_element` policy — roles
-/// that should *be* the focused element get forced into the AX tree.
+/// `importantForAccessibility = YES` even without an explicit label? The
+/// roles read as one element are the ones a focus lands on.
 fn role_forces_focus(role: Role) -> bool {
-    matches!(
-        role,
-        Role::Button
-            | Role::Link
-            | Role::NavigationLink
-            | Role::Image
-            | Role::Header
-            | Role::SearchField
-            | Role::Slider
-            | Role::Switch
-            | Role::Checkbox
-            | Role::RadioButton
-            | Role::Tab
-            | Role::ProgressBar
-            | Role::Spinner
-            | Role::MenuItem
-    )
+    role.reads_as_one_element()
 }
 
 #[cfg(test)]

@@ -3854,6 +3854,9 @@ impl MacosBackend {
         // right `NavCommand` — `Select` for the drawer). The trait default drops
         // it, so sidebar / in-body links never navigated on macOS.
         let flipped = FlippedView::new(self.mtm);
+        // A link with no label is named by its text, as `<a>` is. One that
+        // holds no text either (a bare icon) falls back to where it goes.
+        flipped.set_fallback_name(if config.external { config.url } else { config.route.to_string() });
         let on_activate = config.on_activate;
         flipped.set_handler(make_tap_handler(on_activate.clone()));
         // Keyboard half: a link is a tab stop that activates on Space/Return,
@@ -3868,22 +3871,9 @@ impl MacosBackend {
         let view: Retained<NSView> = Retained::into_super(flipped);
         let _ = self.layout_for_view(&view);
         let node = MacosNode::View(view);
-        // Default the a11y label to the route / URL when the author gave none,
-        // matching iOS so VoiceOver announces the link target.
-        let resolved_label = a11y.label.clone().unwrap_or_else(|| {
-            if config.external {
-                config.url.clone()
-            } else {
-                config.route.to_string()
-            }
-        });
-        let effective_a11y = runtime_shared::accessibility::AccessibilityProps {
-            label: Some(resolved_label),
-            ..a11y.clone()
-        };
         a11y::apply(
             &node,
-            &effective_a11y,
+            a11y,
             Some(runtime_shared::accessibility::Role::Link),
         );
         node

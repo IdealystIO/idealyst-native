@@ -2,7 +2,7 @@
 //! when tapped (the framework wraps push/replace/reset dispatch in
 //! there, so the backend doesn't have to care about the nav shape).
 //!
-//! Implementation: a `FrameLayout` (`RustFrameLayout`) with `setClickable(true)` and a
+//! Implementation: a `FrameLayout` (`RustLinkLayout`) with `setClickable(true)` and a
 //! `setOnClickListener` wired to a `RustClickListener` whose
 //! `nativePtr` is the handle of a `ClickCallback` the link owns
 //! (`callback_registry`). `Host::insert` then
@@ -16,8 +16,17 @@ use backend_android_core::helpers::apply_default_layout_params;
 use jni::objects::{GlobalRef, JValue};
 use jni::sys::jlong;
 
-pub(crate) fn create(b: &AndroidBackend, on_activate: std::rc::Rc<dyn Fn()>) -> GlobalRef {
-    create_as(b, "io/idealyst/runtime/RustFrameLayout", on_activate)
+/// `fallback_name` is what TalkBack reads when neither the author nor the
+/// link's content names it.
+pub(crate) fn create(b: &AndroidBackend, on_activate: std::rc::Rc<dyn Fn()>, fallback_name: &str) -> GlobalRef {
+    let node = create_as(b, "io/idealyst/runtime/RustLinkLayout", on_activate);
+    with_env(|env| {
+        let name = env.new_string(fallback_name).unwrap();
+        env.call_method(node.as_obj(), "setFallbackName", "(Ljava/lang/String;)V", &[JValue::Object(&name)])
+            .unwrap();
+        let _ = env.delete_local_ref(name);
+    });
+    node
 }
 
 /// [`create`] with the container built as `class`, a `FrameLayout` subclass

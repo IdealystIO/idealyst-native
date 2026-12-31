@@ -11,9 +11,8 @@
 //!
 //! That collides with [`crate::imp::a11y::apply`], which owns
 //! `accessibilityLabel` and CLEARS it when the author supplies none.
-//! The resolution is the same one `create_link_impl` already uses for
-//! the Link's default label: the author's own `a11y.label` always wins,
-//! and the derived fallback is (re-)asserted around it.
+//! The author's own `a11y.label` always wins, and the derived fallback is
+//! (re-)asserted around it.
 //!
 //! Kept un-gated (no `target_os`) so the decision is host-testable; the
 //! `setText:` / `performSelector:` half that consumes it is ios-only.
@@ -65,8 +64,7 @@ mod tests {
     use super::*;
 
     /// An author's own `a11y.label` outranks the derived fallback in
-    /// every direction — the same precedence `create_link_impl` gives
-    /// the Link's default label.
+    /// every direction.
     #[test]
     fn an_author_label_is_never_overwritten() {
         for prev in [TextTransform::None, TextTransform::Uppercase] {

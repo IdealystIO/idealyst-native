@@ -43,6 +43,15 @@
 //!   document the trait as unsupported on this backend rather than
 //!   plant a custom attribute that VoiceOver wouldn't recognize.
 //!
+//! ### Names from content
+//!
+//! AppKit doesn't name a view after its subviews: a `pressable` around a text
+//! would be a button with no name. So an unlabelled view whose role reads as
+//! one element ([`Role::reads_as_one_element`]) answers `accessibilityLabel`
+//! with the names of what it holds ([`content_name`]), as on iOS.
+//! `FlippedView` computes it when AppKit asks, so it follows a changed text or
+//! child with no bookkeeping.
+//!
 //! ### Live regions
 //!
 //! AppKit has no per-view "aria-live"-equivalent setter — live updates
@@ -65,13 +74,13 @@
 //!   `backend_apple_core::a11y_value`.
 
 use runtime_shared::accessibility::{
-    AccessibilityProps, AccessibilityTraits, LiveRegionPriority, Role,
+    name_from_content, AccessibilityProps, AccessibilityTraits, LiveRegionPriority, Role,
 };
 use objc2::ffi::{objc_getAssociatedObject, objc_setAssociatedObject, OBJC_ASSOCIATION_RETAIN_NONATOMIC};
 use objc2::rc::Retained;
-use objc2::{msg_send, msg_send_id};
+use objc2::{class, msg_send, msg_send_id};
 use objc2_app_kit::NSView;
-use objc2_foundation::{ns_string, NSString};
+use objc2_foundation::{ns_string, NSArray, NSString};
 
 use crate::imp::MacosNode;
 
@@ -122,6 +131,14 @@ pub(crate) fn apply(node: &MacosNode, props: &AccessibilityProps, inferred_role:
     // `aria-hidden="true"` semantics where descendants inherit hide.
     let element_active = !props.hidden;
     let _: () = unsafe { msg_send![view, setAccessibilityElement: element_active] };
+    // `NO` is also what a view reads that nothing was written to, so a hidden
+    // one is marked for `collect_names`.
+    if props.hidden || !associated(view, &HIDDEN_KEY).is_null() {
+        associate(view, &HIDDEN_KEY, props.hidden.then_some(ns_string!("")));
+    }
+    if let Some(flipped) = crate::imp::as_flipped_view(view) {
+        flipped.set_named_by_content(resolved_role.is_some_and(Role::reads_as_one_element));
+    }
 
     // State flags. AppKit splits per-attribute (unlike UIKit's traits
     // bitfield).
@@ -172,6 +189,8 @@ pub(crate) fn apply(node: &MacosNode, props: &AccessibilityProps, inferred_role:
 static ROLE_BEFORE_KEY: u8 = 0;
 static SUBROLE_BEFORE_KEY: u8 = 0;
 static EXPANDED_WRITTEN_KEY: u8 = 0;
+/// Set on a view whose props say `hidden`.
+static HIDDEN_KEY: u8 = 0;
 
 /// Write the role and subrole, or give the view back its own once no role
 /// resolves.
@@ -182,8 +201,8 @@ fn set_role(view: &NSView, role: Option<(Role, &'static NSString)>) {
                 let before: Option<Retained<NSString>> = unsafe { msg_send_id![view, accessibilityRole] };
                 let sub: Option<Retained<NSString>> = unsafe { msg_send_id![view, accessibilitySubrole] };
                 let empty = ns_string!("");
-                associate(view, &ROLE_BEFORE_KEY, before.as_deref().unwrap_or(empty));
-                associate(view, &SUBROLE_BEFORE_KEY, sub.as_deref().unwrap_or(empty));
+                associate(view, &ROLE_BEFORE_KEY, Some(before.as_deref().unwrap_or(empty)));
+                associate(view, &SUBROLE_BEFORE_KEY, Some(sub.as_deref().unwrap_or(empty)));
             }
             let _: () = unsafe { msg_send![view, setAccessibilityRole: name] };
             // A nil subrole clears the previous role's (Tab → Button).
@@ -215,7 +234,7 @@ fn set_expanded(view: &NSView, expanded: Option<bool>) {
         return;
     }
     // Any non-nil object serves as the mark.
-    associate(view, &EXPANDED_WRITTEN_KEY, ns_string!(""));
+    associate(view, &EXPANDED_WRITTEN_KEY, Some(ns_string!("")));
     let _: () = unsafe { msg_send![view, setAccessibilityExpanded: expanded.unwrap_or(false)] };
 }
 
@@ -224,17 +243,62 @@ fn associated(view: &NSView, key: &'static u8) -> *const NSString {
     unsafe { objc_getAssociatedObject(object, key as *const u8 as *const _) as *const NSString }
 }
 
-/// Have `view` retain `value` under `key`.
-fn associate(view: &NSView, key: &'static u8, value: &NSString) {
+/// Have `view` retain `value` under `key`, or drop what it has there.
+fn associate(view: &NSView, key: &'static u8, value: Option<&NSString>) {
     let object = view as *const NSView as *mut _;
     unsafe {
         objc_setAssociatedObject(
             object,
             key as *const u8 as *const _,
-            value as *const NSString as *mut _,
+            value.map_or(std::ptr::null(), |v| v as *const NSString) as *mut _,
             OBJC_ASSOCIATION_RETAIN_NONATOMIC,
         )
     };
+}
+
+/// The name `view` takes from what it holds, for a view that reads as one
+/// element and has no label of its own. `None` when nothing in it has one.
+pub(crate) fn content_name(view: &NSView) -> Option<String> {
+    let mut names = Vec::new();
+    collect_names(view, &mut names);
+    name_from_content(names)
+}
+
+/// The names under `view`, in tree order. A subview with a name (its label,
+/// or a text's words) gives that and isn't looked into. A native control or
+/// text view with no name gives nothing: its insides are AppKit's own.
+fn collect_names(view: &NSView, names: &mut Vec<String>) {
+    let subviews: Retained<NSArray<NSView>> = unsafe { msg_send_id![view, subviews] };
+    for sub in subviews.iter() {
+        let hidden: bool = unsafe { msg_send![sub, isHidden] };
+        if hidden || !associated(sub, &HIDDEN_KEY).is_null() {
+            continue;
+        }
+        let label: Option<Retained<NSString>> = unsafe { msg_send_id![sub, accessibilityLabel] };
+        let label = label.map(|l| l.to_string()).filter(|l| !l.is_empty());
+        if let Some(name) = label.or_else(|| native_text(sub)) {
+            names.push(name);
+            continue;
+        }
+        let control: bool = unsafe { msg_send![sub, isKindOfClass: class!(NSControl)] };
+        let text_view: bool = unsafe { msg_send![sub, isKindOfClass: class!(NSTextView)] };
+        let named_by_content = crate::imp::as_flipped_view(sub).is_some_and(|v| v.named_by_content());
+        if !control && !text_view && !named_by_content {
+            collect_names(sub, names);
+        }
+    }
+}
+
+/// The words a text label shows. AppKit reports them as the label's value and
+/// not its accessibility label. An editable field's text is no name.
+fn native_text(view: &NSView) -> Option<String> {
+    let is_field: bool = unsafe { msg_send![view, isKindOfClass: class!(NSTextField)] };
+    if !is_field {
+        return None;
+    }
+    let editable: bool = unsafe { msg_send![view, isEditable] };
+    let text: Retained<NSString> = unsafe { msg_send_id![view, stringValue] };
+    (!editable).then(|| text.to_string())
 }
 
 // ---------------------------------------------------------------------------

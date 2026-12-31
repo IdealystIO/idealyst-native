@@ -61,3 +61,9 @@ fn a_named_container_reads_as_its_name_and_keeps_its_controls() {
 fn hidden_text_is_not_reached() {
     expect_no_failure("hidden");
 }
+
+/// #4396: a link with no label was read by its route, whatever text it held.
+#[test]
+fn regression_4396_a_link_is_named_by_its_text() {
+    expect_no_failure("link-name");
+}

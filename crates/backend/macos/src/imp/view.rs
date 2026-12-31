@@ -207,6 +207,12 @@ pub struct FlippedViewIvars {
     /// (`makeBackingLayer`), so `z_index` on its children stacks against
     /// its siblings exactly as web stacks a `display: contents` node's.
     layout_transparent: Cell<bool>,
+    /// The view's role reads as one element, so with no label it is named by
+    /// what it holds. Written by `a11y::apply`.
+    named_by_content: Cell<bool>,
+    /// The accessible name when the author gave none and nothing in the view
+    /// has one: a `link`'s route or URL. `None` on every other view.
+    fallback_name: RefCell<Option<String>>,
     /// `view(focusable = …)` and its key, text and own-focus handlers
     /// (`imp::focus_view`). Defaults on every view that never sets them.
     focus_keys: super::focus_view::FocusKeys,
@@ -799,6 +805,15 @@ declare_class!(
                 || unsafe { msg_send![super(self), accessibilityPerformPress] }
         }
 
+        // A control the author didn't label takes its name from what it holds
+        // (`a11y::content_name`). Computed when AppKit asks, so a changed
+        // text renames it.
+        #[method_id(accessibilityLabel)]
+        fn accessibility_label(&self) -> Option<Retained<NSString>> {
+            let own: Option<Retained<NSString>> = unsafe { msg_send_id![super(self), accessibilityLabel] };
+            backend_apple_core::crash::abort_on_panic("FlippedView::accessibilityLabel", || self.name_or(own))
+        }
+
         // Attach notification for `ViewHandle::focus` before attach (see
         // `pending_focus`).
         #[method(viewDidMoveToWindow)]
@@ -1219,6 +1234,8 @@ impl FlippedView {
             pointer_events: Cell::new(None),
             preserves_focus: Cell::new(false),
             layout_transparent: Cell::new(false),
+            named_by_content: Cell::new(false),
+            fallback_name: RefCell::new(None),
             focus_keys: Default::default(),
         });
         unsafe { msg_send_id![super(this), init] }
@@ -1249,6 +1266,30 @@ impl FlippedView {
     /// `layout_transparent`. Set once at `create_anchor`.
     pub(crate) fn set_layout_transparent(&self) {
         self.ivars().layout_transparent.set(true);
+    }
+
+    pub(crate) fn set_named_by_content(&self, named: bool) {
+        self.ivars().named_by_content.set(named);
+    }
+
+    pub(crate) fn named_by_content(&self) -> bool {
+        self.ivars().named_by_content.get()
+    }
+
+    /// The name to use when neither the author nor the content gives one.
+    pub(crate) fn set_fallback_name(&self, name: String) {
+        *self.ivars().fallback_name.borrow_mut() = Some(name);
+    }
+
+    /// The label `own` the author set, or the name this view answers with
+    /// instead when its role reads as one element.
+    fn name_or(&self, own: Option<Retained<NSString>>) -> Option<Retained<NSString>> {
+        if !self.named_by_content() || own.as_ref().is_some_and(|label| label.length() > 0) {
+            return own;
+        }
+        super::a11y::content_name(self)
+            .or_else(|| self.ivars().fallback_name.borrow().clone())
+            .map(|name| NSString::from_str(&name))
     }
 
     /// Mark this host as keyboard-interactive (a `pressable` / `link`): store the

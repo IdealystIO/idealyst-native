@@ -60,6 +60,9 @@ pub(crate) struct TouchViewIvars {
     /// (`accessibilityActivate`) and the handle's `PressableOps::click` run.
     /// `None` on every other view.
     activate: RefCell<Option<Rc<dyn Fn()>>>,
+    /// The accessible name when the author gave none and nothing in the view
+    /// has one: a `link`'s route or URL. `None` on every other view.
+    fallback_name: RefCell<Option<String>>,
     /// `view(focusable = …)` and its key, text and own-focus handlers
     /// (`imp::focus_view`). Defaults on every view that never sets them.
     focus_keys: crate::imp::focus_view::FocusKeys,
@@ -138,6 +141,15 @@ declare_class!(
             crate::imp::ffi_guard::guard_ffi("IdealystTouchView::accessibilityActivate", || {
                 self.fire_activate()
             }) || unsafe { msg_send![super(self), accessibilityActivate] }
+        }
+
+        // An accessibility element hides its subviews, so one the author
+        // didn't label takes its name from them (`a11y::content_name`).
+        // Computed when UIKit asks, so a changed text renames it.
+        #[method_id(accessibilityLabel)]
+        fn accessibility_label(&self) -> Option<Retained<NSString>> {
+            let own: Option<Retained<NSString>> = unsafe { msg_send_id![super(self), accessibilityLabel] };
+            crate::imp::ffi_guard::guard_ffi("IdealystTouchView::accessibilityLabel", || self.name_or(own))
         }
 
         #[method(touchesCancelled:withEvent:)]
@@ -669,6 +681,7 @@ impl IdealystTouchView {
             pointer_events: Cell::new(None),
             keeps_keyboard: Cell::new(false),
             activate: RefCell::new(None),
+            fallback_name: RefCell::new(None),
             focus_keys: Default::default(),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), init] };
@@ -687,6 +700,23 @@ impl IdealystTouchView {
     /// `InputOps::install_touch_handler` impl on `IosBackend`.
     pub(crate) fn set_handler(&self, handler: TouchHandler) {
         *self.ivars().handler.borrow_mut() = Some(handler);
+    }
+
+    /// The name to use when neither the author nor the content gives one.
+    pub(crate) fn set_fallback_name(&self, name: String) {
+        *self.ivars().fallback_name.borrow_mut() = Some(name);
+    }
+
+    /// The label `own` the author set, or the name this view answers with
+    /// instead while it is an accessibility element.
+    fn name_or(&self, own: Option<Retained<NSString>>) -> Option<Retained<NSString>> {
+        let is_element: bool = unsafe { msg_send![self, isAccessibilityElement] };
+        if !is_element || own.as_ref().is_some_and(|label| label.length() > 0) {
+            return own;
+        }
+        crate::imp::a11y::content_name(self)
+            .or_else(|| self.ivars().fallback_name.borrow().clone())
+            .map(|name| NSString::from_str(&name))
     }
 
     /// Store a pressable's action for [`fire_activate`](Self::fire_activate).

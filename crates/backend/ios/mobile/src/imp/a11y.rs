@@ -15,6 +15,14 @@
 //! [`dump_accessibility_tree`](runtime_vocabulary::caps::A11yOps::dump_accessibility_tree)
 //! stays `None` for this backend.
 //!
+//! ### Names from content
+//!
+//! A view that is an accessibility element hides its subviews, and UIKit
+//! doesn't name it after them: a `pressable` around a text would be a button
+//! with no name. So an unlabelled one answers `accessibilityLabel` with the
+//! names of what it holds ([`content_name`]). `IdealystTouchView` computes it
+//! when UIKit asks, so it follows a changed text or child with no bookkeeping.
+//!
 //! ### Live regions
 //!
 //! UIKit has no per-view "aria-live"-equivalent setter — live updates
@@ -43,7 +51,7 @@
 //!   iOS.
 
 use runtime_shared::accessibility::{
-    AccessibilityProps, AccessibilityTraits, LiveRegionPriority, Role,
+    name_from_content, AccessibilityProps, AccessibilityTraits, LiveRegionPriority, Role,
 };
 use objc2::ffi::{objc_getAssociatedObject, objc_setAssociatedObject, OBJC_ASSOCIATION_RETAIN_NONATOMIC};
 use objc2::rc::Retained;
@@ -92,9 +100,7 @@ pub(crate) fn apply(node: &IosNode, props: &AccessibilityProps, inferred_role: O
     // default — UIView defaults to `false` and lets UIKit walk into
     // children; UILabel/UIButton/UISwitch default to `true`. A view this
     // module forced gets its default back once neither holds.
-    let role_forces_element = resolved_role
-        .map(role_forces_accessibility_element)
-        .unwrap_or(false);
+    let role_forces_element = resolved_role.is_some_and(Role::reads_as_one_element);
     // A labelled overlay (a dialog) or landmark stays a container: its label
     // names it, and VoiceOver still walks into what it holds.
     let label_makes_element =
@@ -260,30 +266,57 @@ fn role_to_traits_bits(role: Role) -> u64 {
     }
 }
 
-/// Does this role imply the element should be marked
-/// `isAccessibilityElement = true`? UIKit defaults
-/// `UIView.isAccessibilityElement` to `false` so VoiceOver walks
-/// into children. For roles that should *be* the focused element
-/// (Button, Link, Image, …) we force it on even when the underlying
-/// view class (UIView, not UIButton) would otherwise default to off.
-fn role_forces_accessibility_element(role: Role) -> bool {
-    matches!(
-        role,
-        Role::Button
-            | Role::Link
-            | Role::NavigationLink
-            | Role::Image
-            | Role::Header
-            | Role::SearchField
-            | Role::Slider
-            | Role::Switch
-            | Role::Checkbox
-            | Role::RadioButton
-            | Role::Tab
-            | Role::ProgressBar
-            | Role::Spinner
-            | Role::MenuItem
-    )
+/// The name `view` takes from what it holds, for an accessibility element
+/// with no label of its own. `None` when nothing in it has one.
+pub(crate) fn content_name(view: &UIView) -> Option<String> {
+    let mut names = Vec::new();
+    collect_names(view, &mut names);
+    name_from_content(names)
+}
+
+/// The names under `view`, in tree order. A subview with a name (its label,
+/// or a text's words) gives that and isn't looked into. One that is an
+/// element or a native control but has no name gives nothing: its insides are
+/// UIKit's own.
+fn collect_names(view: &UIView, names: &mut Vec<String>) {
+    for sub in view.subviews().iter() {
+        let sub: &UIView = sub;
+        let hidden: bool = unsafe { msg_send![sub, isHidden] };
+        let elements_hidden: bool = unsafe { msg_send![sub, accessibilityElementsHidden] };
+        if hidden || elements_hidden {
+            continue;
+        }
+        let label: Option<Retained<NSString>> = unsafe { msg_send_id![sub, accessibilityLabel] };
+        let label = label.map(|l| l.to_string()).filter(|l| !l.is_empty());
+        if let Some(name) = label.or_else(|| native_text(sub)) {
+            names.push(name);
+            continue;
+        }
+        let element: bool = unsafe { msg_send![sub, isAccessibilityElement] };
+        let control: bool = unsafe { msg_send![sub, isKindOfClass: class!(UIControl)] };
+        let text_view: bool = unsafe { msg_send![sub, isKindOfClass: class!(UITextView)] };
+        if !element && !control && !text_view {
+            collect_names(sub, names);
+        }
+    }
+}
+
+/// The words a native text view or button shows. Read from the view: UIKit
+/// answers `accessibilityLabel` with them only while an assistive technology
+/// is running. An editable text view's text is its value, not a name.
+fn native_text(view: &UIView) -> Option<String> {
+    let is = |class: &objc2::runtime::AnyClass| -> bool { unsafe { msg_send![view, isKindOfClass: class] } };
+    let text: Option<Retained<NSString>> = if is(class!(UILabel)) {
+        unsafe { msg_send_id![view, text] }
+    } else if is(class!(UITextView)) {
+        let editable: bool = unsafe { msg_send![view, isEditable] };
+        if editable { None } else { unsafe { msg_send_id![view, text] } }
+    } else if is(class!(UIButton)) {
+        unsafe { msg_send_id![view, currentTitle] }
+    } else {
+        None
+    };
+    text.map(|t| t.to_string())
 }
 
 /// Combine role-derived + per-element trait bits.
@@ -560,11 +593,11 @@ mod tests {
 
     #[test]
     fn forces_accessibility_element_for_focusable_roles() {
-        assert!(role_forces_accessibility_element(Role::Button));
-        assert!(!role_forces_accessibility_element(Role::Navigation), "a landmark is walked into");
-        assert!(role_forces_accessibility_element(Role::Slider));
-        assert!(!role_forces_accessibility_element(Role::Group));
-        assert!(!role_forces_accessibility_element(Role::Text));
+        assert!(Role::Button.reads_as_one_element());
+        assert!(!Role::Navigation.reads_as_one_element(), "a landmark is walked into");
+        assert!(Role::Slider.reads_as_one_element());
+        assert!(!Role::Group.reads_as_one_element());
+        assert!(!Role::Text.reads_as_one_element());
     }
 
     /// LumiTask #3782: a navigation landmark is a landmark container, and a
@@ -583,7 +616,7 @@ mod tests {
     fn regression_4329_a_named_region_is_a_landmark() {
         assert_eq!(container_type_for(Some(Role::Region), true), 3);
         assert_eq!(container_type_for(Some(Role::Region), false), 0, "a landmark needs a name");
-        assert!(!role_forces_accessibility_element(Role::Region), "walked into");
+        assert!(!Role::Region.reads_as_one_element(), "walked into");
     }
 
 }

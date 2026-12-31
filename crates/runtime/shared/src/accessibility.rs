@@ -304,6 +304,51 @@ impl Role {
                 | Role::Region
         )
     }
+
+    /// Whether assistive tech reads an element of this role as one thing: a
+    /// control or a leaf it lands on, with no way into what the element
+    /// holds. iOS makes such a view an accessibility element, which hides its
+    /// subviews.
+    ///
+    /// One with no label takes its name from its content (a `pressable`
+    /// around a text is named by the text), as a browser names a `<button>`.
+    /// A platform that doesn't do that itself gets it from its backend, with
+    /// [`name_from_content`].
+    pub fn reads_as_one_element(self) -> bool {
+        matches!(
+            self,
+            Role::Button
+                | Role::Link
+                | Role::NavigationLink
+                | Role::Image
+                | Role::Header
+                | Role::SearchField
+                | Role::Slider
+                | Role::Switch
+                | Role::Checkbox
+                | Role::RadioButton
+                | Role::Tab
+                | Role::ProgressBar
+                | Role::Spinner
+                | Role::MenuItem
+        )
+    }
+}
+
+/// The name of an unlabelled element that reads as one
+/// ([`Role::reads_as_one_element`]), from the names of what it holds in tree
+/// order: a labelled descendant's label, a text's words. `None` when nothing
+/// in it has a name.
+///
+/// Joined with a comma, as UIKit names a table cell after its labels, so a
+/// row reads "Group by, Status" with a pause between the two.
+pub fn name_from_content(names: impl IntoIterator<Item = String>) -> Option<String> {
+    let names: Vec<String> = names
+        .into_iter()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// What assistive tech is told about a checkable element.
@@ -903,6 +948,21 @@ mod tests {
         assert_eq!(default_role(PrimitiveKind::ScrollView), None);
         assert_eq!(default_role(PrimitiveKind::Portal), None);
         assert_eq!(default_role(PrimitiveKind::Presence), None);
+    }
+
+    /// LumiTask #4396: a button or row named only by its text had no name on
+    /// iOS and macOS.
+    #[test]
+    fn regression_4396_a_name_from_content_joins_what_has_words() {
+        let name = |parts: &[&str]| name_from_content(parts.iter().map(|s| s.to_string()));
+        assert_eq!(name(&["Save"]).as_deref(), Some("Save"));
+        assert_eq!(name(&["Group by", " ", "", "Status "]).as_deref(), Some("Group by, Status"));
+        assert_eq!(name(&["", "  "]), None, "nothing to say is no name");
+        assert_eq!(name(&[]), None);
+        assert!(Role::Button.reads_as_one_element());
+        for role in [Role::Text, Role::Group, Role::ListItem, Role::Dialog, Role::Navigation] {
+            assert!(!role.reads_as_one_element(), "{role:?} is walked into");
+        }
     }
 
     #[test]

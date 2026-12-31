@@ -30,6 +30,22 @@ releases.
     hairline table row, on every platform.
   - See [`docs/accessibility.md`](docs/accessibility.md#accessible-by-default).
 
+- **A button, row or link with no label is named by its text**
+  (`runtime-shared` minor; `backend-ios-mobile`, `backend-macos`,
+  `render-wgpu` and `backend-android-mobile` patch; #4396). On iOS and macOS a
+  `pressable` with no `a11y_label` had no accessible name, so idea-ui's
+  `Button`, `ListItem`, tab bar and sidebar rows gave a screen reader or a
+  UI test nothing but "button". They are now named by what they hold ("Group
+  by, Status"), as on the web and Android, and the name follows the text. An
+  author's label still wins.
+  - A `link` with no label was named by its route (`settings`) on iOS, macOS
+    and Android. It is now named by its text, and by its route or URL only when
+    it holds no words. A UI test that finds a link by its route needs the new
+    name or an `a11y_label`.
+  - The GPU backend's semantics tree had no name for a text or a `button`
+    either. Both now carry their words.
+  - New: `Role::reads_as_one_element` and `accessibility::name_from_content`.
+
 - **A `Field`'s button adornment sits where an icon would** (`idea-ui` patch;
   #4390). On a phone the 44 pt touch floor made an `Adornment::Button`'s box 44
   wide, so its glyph sat 14 pt further in than a leading icon's. The box is now

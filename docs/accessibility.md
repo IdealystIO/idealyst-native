@@ -46,6 +46,23 @@ intent diverge (a `Pressable` that's really a navigation link), when an
 element carries state a screen reader should announce (selected,
 disabled, expanded), or when content is decorative and should be hidden.
 
+### Names from content
+
+A control with no `label` is named by what it holds: a `pressable` or `link`
+around "Group by" and "Status" is a button or link called "Group by, Status".
+So is a `view` given a control's role (`Role::Tab`, `Role::Checkbox`). The
+name follows the text when it changes.
+
+- The author's `a11y_label` wins over the content. Inside the control, a
+  child's label is used in place of that child's text.
+- Hidden children (`a11y_hidden`) and the text typed into a field add nothing.
+- A control that holds no words, such as a bare icon, has no name: give it an
+  `a11y_label`. A `link` falls back to its route or URL on iOS, macOS and
+  Android.
+
+The web and TalkBack do this themselves. The iOS, macOS and GPU backends do it
+for the roles in `Role::reads_as_one_element`.
+
 ---
 
 ## The model

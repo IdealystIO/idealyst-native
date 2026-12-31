@@ -3111,30 +3111,13 @@ impl AndroidBackend {
         config: runtime_shared::primitives::link::LinkConfig,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> GlobalRef {
-        let route = config.route;
-        let url = config.url.clone();
-        let external = config.external;
-        let node = primitives::link::create(self, config.on_activate);
-        // Mirror iOS: default Link label = the route (in-app) or the
-        // URL (external), if no author label was given. `a11y::apply`
-        // clears the label when `props.label.is_none()`; we re-set it
-        // afterwards so reactive prop changes that explicitly clear
-        // the label fall back rather than leaving the link unlabelled.
-        // Author overrides still win.
-        let resolved_label = a11y.label.clone().unwrap_or_else(|| {
-            if external {
-                url.clone()
-            } else {
-                route.to_string()
-            }
-        });
-        let effective_a11y = runtime_shared::accessibility::AccessibilityProps {
-            label: Some(resolved_label),
-            ..a11y.clone()
-        };
+        // A link with no label is named by its text, as `<a>` is. One that
+        // holds no text either (a bare icon) falls back to where it goes.
+        let fallback_name = if config.external { config.url } else { config.route.to_string() };
+        let node = primitives::link::create(self, config.on_activate, &fallback_name);
         a11y::apply(
             &node,
-            &effective_a11y,
+            a11y,
             Some(runtime_shared::accessibility::Role::Link),
         );
         node

@@ -194,6 +194,18 @@ uses the underlying NSString constants
 - **`Image`** — on Android an `icon` or `image` with no label, hint or state,
   and no authored role, stays out of the tree. TalkBack would read it as
   "Unlabelled" after the text beside it.
+- **A control reads as one element** (`Role::reads_as_one_element`:
+  `Button`, `Link`, `NavigationLink`, `Image`, `Header`, `SearchField`,
+  `Slider`, `Switch`, `Checkbox`, `RadioButton`, `Tab`, `ProgressBar`,
+  `Spinner`, `MenuItem`). iOS makes it an accessibility element, which hides
+  its subviews, and neither UIKit nor AppKit names a view after them. So an
+  unlabelled one is named by the labels and texts in it, joined with ", " as
+  UIKit names a table cell (`name_from_content`). iOS and macOS answer this
+  from `accessibilityLabel` on `IdealystTouchView` and `FlippedView` when the
+  OS asks, so nothing has to track a changed text or child. The GPU backend
+  writes it into the semantics tree; AccessKit's own fallback reads only
+  `Label` and `Image` nodes, and a `text` is a `Paragraph` there. The web and
+  TalkBack name a control from its content themselves.
 - **`Separator`** — visual on iOS / Android (no AX node). Web emits
   `<hr role="separator">`. macOS uses `.splitter`. None of these are
   focusable unless paired with `Slider`-like behavior, which we leave to
@@ -392,7 +404,8 @@ reactive system — author code that wants a reactive label wraps the
 prop builder in an `Effect` and re-calls `update_accessibility`. The
 "use the primitive's visible text" case (Button without explicit label
 falls back to its text) is the **backend's** job — it's the only side
-that knows what the visible text is, and Flutter solves this the same
+that knows what the visible text is (§1, "A control reads as one
+element"), and Flutter solves this the same
 way ([SemanticsConfiguration](https://api.flutter.dev/flutter/semantics/SemanticsConfiguration-class.html)
 absorbs child semantics when the explicit label is empty). Keeping the
 prop a simple `Option<String>` matches Flutter's `SemanticsConfiguration.label`

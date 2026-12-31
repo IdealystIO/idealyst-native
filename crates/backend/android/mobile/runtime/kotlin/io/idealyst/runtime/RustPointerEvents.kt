@@ -123,9 +123,9 @@ object RustPointerEvents {
 // The stock views the backend would otherwise build directly, each asking
 // [RustPointerEvents].
 
-/** A plain container: a `link`, a portal's full-window overlay, a scroll
- *  view's content, a navigator's host. */
-class RustFrameLayout(context: Context) : FrameLayout(context) {
+/** A plain container: a portal's full-window overlay, a scroll view's
+ *  content, a navigator's host, and a `link` ([RustLinkLayout]). */
+open class RustFrameLayout(context: Context) : FrameLayout(context) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
         RustPointerEvents.takes(this, ev) && super.dispatchTouchEvent(ev)
 

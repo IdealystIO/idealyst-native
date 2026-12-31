@@ -14,6 +14,7 @@ import android.content.Context
 import android.view.AttachInfo_Accessor
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 
@@ -133,11 +134,33 @@ private fun hiddenTextIsNotReached(context: Context) = Screen(context).run {
     expect("hidden", stops(), emptyList<String>())
 }
 
+/** #4396: a link with no label is named by its text, which TalkBack does when
+ *  the node has no description, and by its route only when it holds none. */
+private fun aLinkIsNamedByItsText(context: Context) = Screen(context).run {
+    val link = RustLinkLayout(context).apply { fallbackName = "settings" }
+    fun description() = AccessibilityNodeInfo.obtain()
+        .also { link.onInitializeAccessibilityNodeInfo(it) }.contentDescription?.toString()
+    root.addView(link)
+    link.addView(icon())
+    expect("link-name", description(), "settings")
+
+    val words = text("Your settings")
+    link.addView(view(words))
+    expect("link-name", description(), null)
+
+    words.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    expect("link-name", description(), "settings")
+
+    named("Preferences", link)
+    expect("link-name", description(), "Preferences")
+}
+
 fun main(args: Array<String>) {
     val context = startLayoutlib(args[0])
     aPushRowIsReachedAndReadsItsText(context)
     aPlainTextIsReached(context)
     aNamedContainerReadsAsItsName(context)
     hiddenTextIsNotReached(context)
+    aLinkIsNamedByItsText(context)
     finish("a11y-tree")
 }

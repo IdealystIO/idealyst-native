@@ -7,4 +7,4 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 bash "$here/../host/run.sh" A11yTreeCheckKt "$here/host" \
     RustLabel.kt RustLinkSpan.kt RustSelectableText.kt RustPressDownLayout.kt \
-    RustPointerEvents.kt RustHitSlop.kt RustScrollViews.kt RustNestedScroll.kt
+    RustPointerEvents.kt RustHitSlop.kt RustLinkLayout.kt RustScrollViews.kt RustNestedScroll.kt
