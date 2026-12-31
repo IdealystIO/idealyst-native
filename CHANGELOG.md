@@ -8476,6 +8476,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   - `overscroll_behavior: Contain` or `None` on the inner scroller keeps the
     drag from the outer one, as on the web.
 
+- **On Android a scroller's border stays on its box** (`backend-android-mobile`
+  patch; #4337). It moved with the content of any `scroll_view` or grid.
+
 - **On Android, keyboard focus and TalkBack stay in a modal**
   (`backend-android-mobile` patch; #4331). Tab and TalkBack reached the page
   behind any modal portal, so behind every `Modal` and drawer.

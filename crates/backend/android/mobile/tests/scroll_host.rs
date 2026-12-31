@@ -1,10 +1,11 @@
 //! Runs `tests/scroll/run-host.sh` once: the runtime's Kotlin scrollers under
-//! real `MotionEvent`s and Android's own view dispatch, on this machine. It needs the layoutlib and Kotlin
+//! real `MotionEvent`s and Android's own view dispatch, and their borders
+//! drawn to a bitmap, on this machine. It needs the layoutlib and Kotlin
 //! compiler Android Studio ships; without them it says so and passes, and
 //! `scroll_axis_policy` still holds that every scroller takes part.
 //!
-//! What only a device shows (a finger, a fling, the real
-//! `RecyclerView`) is in `tests/scroll/CHECKLIST.md`.
+//! What only a device shows (a finger, a fling, the hardware renderer, the
+//! real `RecyclerView`) is in `tests/scroll/CHECKLIST.md`.
 
 use std::process::Command;
 use std::sync::OnceLock;
@@ -43,4 +44,11 @@ fn expect_no_failure(of: &str) {
 #[test]
 fn regression_vertical_scroll_view_inside_a_scrolling_page_never_scrolls() {
     expect_no_failure("nested");
+}
+
+/// #4337: a horizontal `scroll_view`'s border moved with its content. So did
+/// every other self-scrolling view's.
+#[test]
+fn regression_horizontal_scroll_view_border_scrolls_away_with_its_content() {
+    expect_no_failure("border");
 }

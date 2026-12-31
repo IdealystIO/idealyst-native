@@ -1,13 +1,17 @@
 // The runtime's scrollers on this machine: real `MotionEvent`s through
-// Android's own dispatch into `ScrollView` and `HorizontalScrollView`, from
-// the layoutlib that ships with Android Studio (run-host.sh).
+// Android's own dispatch into `ScrollView` and `HorizontalScrollView`, and
+// their borders drawn to a bitmap, from the layoutlib that ships with Android
+// Studio (run-host.sh).
 //
-// Not covered: the real `RecyclerView` (a stand-in here, RecyclerView.kt) and
-// a fling. CHECKLIST.md has the steps for those.
+// Not covered: the real `RecyclerView` (a stand-in here, RecyclerView.kt), a
+// fling, and the hardware renderer. CHECKLIST.md has the steps for those.
 
 package io.idealyst.runtime
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -185,6 +189,47 @@ private fun aCoveredScrollerDoesNotHoldTheDrag(context: Context) {
     expect("nested: a drag on what covers a scroller moves the page", n.outer.scrollY > 40 && !moved(n.inner), true)
 }
 
+/** #4337. The border is on the scroller's box at every scroll offset. */
+private fun theBorderStaysOnTheFrame(context: Context) {
+    val scrollers = listOf(
+        "horizontal" to RustHorizontalScrollView(context),
+        "vertical" to RustScrollView(context),
+        "two-axis" to RustTwoAxisScrollView(context),
+        "grid" to RustVirtualGrid(context, 0),
+    )
+    for ((name, scroller) in scrollers) for (uniform in listOf(true, false)) {
+        (scroller.parent as? ViewGroup)?.removeView(scroller)
+        scroller.removeAllViews()
+        val root = FrameLayout(context).apply { layout(0, 0, 400, 400) }
+        root.addView(scroller)
+        fill(scroller, FrameLayout(context), 600, 600, 50, 50, 200, 200)
+        // One colour is a single stroke; two are drawn side by side.
+        val side = if (uniform) Color.RED else Color.BLUE
+        scroller.foreground = RustBorderDrawable().apply { update(4, Color.RED, 4, side, 4, Color.RED, 4, side) }
+        val still = draw(root)
+        val what = "border: a $name scroller's${if (uniform) "" else " two-colour"} border"
+        expect("$what is on its left edge", still.getPixel(52, 150), side)
+        withoutRust { scroller.scrollTo(92, 92) }
+        expect("$what has scrolled content under it", moved(scroller), true)
+        val scrolled = draw(root)
+        var differing = 0
+        for (x in 0 until 400) for (y in 0 until 400) if (still.getPixel(x, y) != scrolled.getPixel(x, y)) differing++
+        expect("$what does not move with the content (pixels changed)", differing, 0)
+        withoutRust { scroller.scrollTo(0, 0) }
+    }
+}
+
+/** What [root] draws, without the scrollbars, which do move. */
+private fun draw(root: ViewGroup): Bitmap {
+    root.getChildAt(0).apply {
+        isHorizontalScrollBarEnabled = false
+        isVerticalScrollBarEnabled = false
+    }
+    val bitmap = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+    root.draw(Canvas(bitmap))
+    return bitmap
+}
+
 fun main(args: Array<String>) {
     val context = startLayoutlib(args[0])
     aVerticalScrollerInAPageTakesTheDrag(context)
@@ -194,5 +239,6 @@ fun main(args: Array<String>) {
     everyPairSettlesTheSameWay(context)
     theInnermostThatCanMoveWins(context)
     aCoveredScrollerDoesNotHoldTheDrag(context)
+    theBorderStaysOnTheFrame(context)
     finish("scroll")
 }

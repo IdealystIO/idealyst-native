@@ -9,6 +9,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.view.View
 
 /**
  * Custom Drawable that paints per-side borders (top / right / bottom /
@@ -175,9 +176,30 @@ class RustBorderDrawable : Drawable() {
             && rightColor == bottomColor
             && bottomColor == leftColor
 
+    /**
+     * A view draws its foreground on the canvas it has already moved by its
+     * own scroll offset, unlike its background, for which it undoes the
+     * offset first. The border belongs to the view's box, so undo it here:
+     * otherwise a scroller's border leaves with its content, and a text
+     * field's with its text.
+     */
     override fun draw(canvas: Canvas) {
+        if (bounds.isEmpty) return
+        val host = callback as? View
+        val scrollX = host?.scrollX ?: 0
+        val scrollY = host?.scrollY ?: 0
+        if (scrollX == 0 && scrollY == 0) {
+            drawBorder(canvas)
+            return
+        }
+        val save = canvas.save()
+        canvas.translate(scrollX.toFloat(), scrollY.toFloat())
+        drawBorder(canvas)
+        canvas.restoreToCount(save)
+    }
+
+    private fun drawBorder(canvas: Canvas) {
         val b = bounds
-        if (b.isEmpty) return
         if (borderStyle != STYLE_SOLID) {
             drawPatterned(canvas, b)
             return

@@ -1,8 +1,9 @@
-# Nested scrolling on Android: emulator checklist
+# Nested scrolling and scroller borders on Android: emulator checklist
 
 `cargo test -p backend-android-mobile --test scroll_host` runs `run-host.sh`:
-the scrollers under Android's own touch dispatch, with no device. The steps below are what it leaves: injected touches on a real window,
-flings and the real `RecyclerView`.
+the scrollers under Android's own touch dispatch and software drawing, with no
+device. The steps below are what it leaves: injected touches on a real window,
+flings, the hardware renderer and the real `RecyclerView`.
 
 The probe app is `examples/hit-slop-demo`, section 5: a 260 dp list
 (`s5-list`) and a horizontal strip (`s5-strip`) in the page's own scroller,
@@ -37,3 +38,11 @@ a `flat_list` row, or `overscroll_behavior: Contain` on the inner scroller:
     next drag moves the list.
 11. A `flat_list` in a page scrolls itself, and at its edge the page moves.
 12. With `Contain`, step 4 moves nothing.
+
+## Borders (#4337)
+
+13. Drag `s5-strip` left by about 100 dp and take a screenshot. All four sides
+    of its 1 dp border are on its box, and no line crosses the strip.
+14. Drag `s5-list` up and take a screenshot. Its border is on its box too.
+15. Type more text than fits into a one-line bordered `text_input`. The border
+    stays on the field as the text scrolls.
