@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A dialog's footer is one row on a phone** (`idea-ui-layout` minor,
+  `design-mcp` patch for its copy of the kit's rules; #4380). `DialogFooter`
+  stacked its buttons at full width below `Sm`. With one or two children
+  they now share a row in equal widths, in the order given: the way out on
+  the left, the verb on the right. Three or more children still stack. From
+  `Sm` nothing changes. Apps need no edit where the footer lists the way out
+  first and its buttons pass `block = dialog_block()`.
+  - The count is of the footer's children: an `if` or `match` child counts
+    even when it draws nothing, and a label too long for half a phone wraps
+    inside its half.
+  - `DialogFooter` is no longer `#[component(declarative)]`: a declarative
+    body can't count its children. Its props and `ui!` calls are unchanged.
+
 - **A native node keeps working inside a design** (`runtime-vocabulary` major,
   `runtime-macros-expand` minor, `design-live` minor; spec 3868 WP-X6a,
   #4372). A hand-written component's event now passes its values to the

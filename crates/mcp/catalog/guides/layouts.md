@@ -740,7 +740,13 @@ Dialog(
 - `content`, `body` and `footer` are builders (`move || ui! { … }`): they
   run on each open.
 - Each button in a `DialogFooter` passes `block = dialog_block()`, which
-  makes it full-width in the sheet and label-wide in the card.
+  makes it fill in the sheet and label-wide in the card.
+- List the footer's verbs way out first, verb last. On a phone one or two
+  children share a row in equal widths (Cancel on the left); three or more
+  stack at full width. From `Sm` it is a right-aligned row.
+- The count is of the footer's children, so a conditional verb
+  (`if can_delete { … }`) counts even while hidden and stacks the footer.
+  A label too long for half a phone wraps inside its half.
 - A long or multi-step form passes `phone = DialogPhone::FullScreen`: on a
   phone it takes the whole screen, with the title and ✕ (and back arrow)
   at the top, the body scrolling, and the footer on the bottom edge,

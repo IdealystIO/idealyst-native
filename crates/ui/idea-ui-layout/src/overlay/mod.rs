@@ -77,13 +77,14 @@ pub fn dialog_presentation() -> Reactive<ModalPresentation> {
     rx!(if sheet_serves() { ModalPresentation::Sheet } else { ModalPresentation::Centered }).into()
 }
 
-/// What the `Button`s of a [`DialogFooter`] pass to `block`: full width
-/// in a sheet, hugging their label in a card.
+/// What the `Button`s of a [`DialogFooter`] pass to `block`: filling in
+/// a sheet, hugging their label in a card. In the sheet's row of two that
+/// is an equal half each; in its column of three or more, the full width.
 ///
 /// A per-button prop because the footer cannot impose it: a button that
-/// is not `block` sets `align_self: Center`, which beats the footer's
-/// `align_items: Stretch`, so a column footer alone would leave two
-/// centred, label-wide buttons in a full-width sheet.
+/// is not `block` is sized to its label (`width: FitContent`), which
+/// neither the column's `align_items: Stretch` nor a row can grow, so the
+/// footer alone would leave label-wide buttons in a full-width sheet.
 ///
 /// ```ignore
 /// Button(label = "Save", block = dialog_block(), on_click = save.clone())

@@ -50,7 +50,10 @@ One that passes `styles = …` to another component still can't move
 
 ## The pilot (done)
 
-All seven are declarative (#4246), and nothing about them changed. Their
+All seven moved to declarative (#4246), and nothing about them changed.
+DialogFooter went back to Rust with #4380: its phone form picks a row or a
+column by how many children it has, and a declarative body has no child
+count. The pilot's
 server-rendered nodes and rules match the text saved before the rewrite,
 Chromium draws the same pixels at 1280px and 390px, and every caller in
 this workspace compiles unedited. The check is
@@ -102,7 +105,7 @@ rewrite removes every reason.
 | FieldGrid | idea-ui-layout | `blocks/field_grid.rs` | A | 9 / 9 | shape only | Children in a grid; the column count picks one of three static sheets. The three sheets become a `cols` axis, picked with `if columns == ..`, with an `sm` breakpoint in its arms. |
 | Toolbar | idea-ui-layout | `toolbar/mod.rs` | A | 7 / 6 | shape only | Three optional slots in static views. |
 | FieldGridRow | idea-ui-layout | `blocks/field_grid.rs` | A | 3 / 4 | shape only | Only children in one static view. `GridPlacement::SPAN_ALL` is refused in a sheet; its value, `Lines(1, -1)`, is accepted. |
-| DialogFooter | idea-ui-layout | `overlay/dialog_footer.rs` | A | 3 / 4 | shape only | Children in one styled view, with one breakpoint arm of tokens. |
+| DialogFooter | idea-ui-layout | `overlay/dialog_footer.rs` | A | 3 / 4 | `code_expression` | A row or a column by `children.len()` (#4380), which a declarative body can't express. |
 | SheetHeading | idea-ui-layout | `overlay/rows.rs` | A | 3 / 3 | shape only | It passes one text prop to MenuLabel. |
 | HelpHint | idea-ui-layout | `blocks/help_hint.rs` | A | 2 / 4 | shape only | A static glyph inside a Tooltip, with one text prop. **Look risk:** the glyph colour moves from a closure to a sheet, so the snapshot may differ. |
 | BadgeDot (private) | idea-ui-layout | `toolbar/button.rs` | A | 1 / 1 | shape only | One bool prop shows or hides a static dot. A computed offset becomes the literal -2. |

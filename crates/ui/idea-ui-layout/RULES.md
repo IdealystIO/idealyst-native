@@ -661,8 +661,10 @@ them scroll.**
 - From `Sm` the card is anchored at the top, not centred: a form that
   grows as it is filled would otherwise re-centre and move the field
   being typed in.
-- On a phone it is a bottom sheet, its verbs full width and stacked
-  with the verb the dialog is for nearest the thumb.
+- On a phone it is a bottom sheet. Cancel and the verb share one row in
+  equal widths, the way out on the left, as an iOS alert has them. Three
+  or more verbs stack at full width, the verb the dialog is for nearest
+  the thumb.
 - The ✕, the backdrop and Escape are the same close.
 - A dialog of steps is `Dialog(frame = DialogFrame::Bare)` around a
   `Flow` hosted in it (rule `layout-flow`): the dialog draws only its

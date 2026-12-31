@@ -146,6 +146,7 @@ fn dialog_footer() {
         "dialog_footer.txt",
         vec![
             state("two children", || ui! { DialogFooter { text { "Cancel" } text { "Save" } } }),
+            state("three children", || ui! { DialogFooter { text { "Cancel" } text { "Archive" } text { "Delete" } } }),
             state("no children", || ui! { DialogFooter() }),
             state("a condition as a child", || {
                 let can_delete = true;

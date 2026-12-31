@@ -72,14 +72,21 @@ below: Option < Element > = Optional(None)
   costs no height.
 
 == DialogFooter
-The row a form dialog ends with: Cancel and the verb. A full-width
-column on a phone and a right-aligned row from `Sm`, by stylesheet,
-so a rotation restyles the footer and keeps its pressed state.
+The row a form dialog ends with: Cancel and the verb. On a phone, up to
+two children share one row in equal widths, the way out on the left and
+the verb on the right; three or more stack in a full-width column. From
+`Sm` it is a right-aligned row. The width switch is the stylesheet's, so
+a rotation restyles the footer and keeps its pressed state.
 
 Each `Button` inside passes `block = dialog_block()`
 ([`dialog_block`](super::dialog_block) says why the footer cannot do
 it for them). The footer adds no bottom padding: the sheet carries
 the home indicator's inset itself.
+
+The count is of the children the footer is given, so an `if` or `match`
+that draws no button still counts as one: a footer with a conditional
+third verb stacks even while it is hidden. The footer can't see labels
+either, so a label too long for half a phone wraps inside its half.
 
 ```ignore
 DialogFooter {
@@ -91,8 +98,8 @@ DialogFooter {
 
 children: Vec < Element > = Text("Child content")
   The dialog's verbs in reading order: the way out first, the verb
-  last. In the sheet form this is a column, so the last child is
-  the one nearest the thumb.
+  last. That is left to right in a row, and in a phone's column the
+  last child is the one nearest the thumb.
 
 == SheetHeading
 A heading line inside a sheet: what the rows under it are about.

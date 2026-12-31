@@ -80,6 +80,8 @@ mod text_link_tests;
 #[cfg(test)]
 mod declarative_pixel_tests;
 #[cfg(test)]
+mod dialog_footer_layout_tests;
+#[cfg(test)]
 mod drill_sheet_tests;
 #[cfg(test)]
 mod header_layout_tests;
