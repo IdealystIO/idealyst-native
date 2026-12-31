@@ -155,8 +155,9 @@ pub fn names_rust(path: &str) -> bool {
 /// A design stream's event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DesignEvent {
-    /// The upload to draw (what design_preview draws), at a revision.
-    Revision { revision: u64, source: String },
+    /// The upload to draw (what design_preview draws), at a revision, and
+    /// the renderer it needs: `stock` or `project`.
+    Revision { revision: u64, source: String, renderer: String },
     /// Why the files can't be drawn now, and the findings as records.
     Problem { revision: u64, error: String, problems: Vec<Problem> },
 }
@@ -167,7 +168,11 @@ impl DesignEvent {
         let value: Json = serde_json::from_str(data).ok()?;
         let revision = value["revision"].as_u64()?;
         match name {
-            "revision" => Some(DesignEvent::Revision { revision, source: value["source"].as_str()?.to_owned() }),
+            "revision" => Some(DesignEvent::Revision {
+                revision,
+                source: value["source"].as_str()?.to_owned(),
+                renderer: value["renderer"].as_str().unwrap_or("stock").to_owned(),
+            }),
             "problem" => Some(DesignEvent::Problem {
                 revision,
                 error: value["error"].as_str()?.to_owned(),
@@ -1667,12 +1672,12 @@ pub fn logged(log: &[LogLine], text: String, updated: Option<String>, not_run: b
 }
 
 /// The renderer's address for a frame drawn in `mode` (`?mode=dark`): the
-/// one thing frames of one request differ in.
-pub fn render_url(mode: Option<&str>) -> String {
-    match mode {
-        Some(mode) => format!("/render.html?mode={}", query_escape(mode)),
-        None => "/render.html".to_owned(),
-    }
+/// one thing frames of one request differ in. `build` is the project
+/// renderer's, `None` for the stock one.
+pub fn render_url(build: Option<&str>, mode: Option<&str>) -> String {
+    let at = build.map(|id| format!("/renderer/{}", query_escape(id))).unwrap_or_default();
+    let mode = mode.map(|mode| format!("?mode={}", query_escape(mode))).unwrap_or_default();
+    format!("{at}/render.html{mode}")
 }
 
 /// The request a format-3 frame reads at load: the upload, the route, the
@@ -1700,8 +1705,8 @@ mod tests {
     #[test]
     fn events_parse_and_others_are_ignored() {
         assert_eq!(
-            DesignEvent::parse("revision", r#"{"revision":3,"path":"a.json","source":"{}"}"#),
-            Some(DesignEvent::Revision { revision: 3, source: "{}".into() })
+            DesignEvent::parse("revision", r#"{"revision":3,"path":"a.json","source":"{}","renderer":"project"}"#),
+            Some(DesignEvent::Revision { revision: 3, source: "{}".into(), renderer: "project".into() })
         );
         assert_eq!(
             DesignEvent::parse("problem", r#"{"revision":4,"error":"bad"}"#),
@@ -2153,8 +2158,9 @@ mod tests {
 
     #[test]
     fn a_frame_names_its_mode_and_the_request_its_theme() {
-        assert_eq!(render_url(Some("dark")), "/render.html?mode=dark");
-        assert_eq!(render_url(None), "/render.html");
+        assert_eq!(render_url(None, Some("dark")), "/render.html?mode=dark");
+        assert_eq!(render_url(None, None), "/render.html");
+        assert_eq!(render_url(Some("0a1b-17"), Some("dark")), "/renderer/0a1b-17/render.html?mode=dark");
         let props = BTreeMap::from([("checked".to_string(), json!({"bool": true}))]);
         assert_eq!(
             serde_json::from_str::<Json>(&request3("{}", None, Some("brand"), &props, &BTreeMap::from([("on_x".to_string(), true)]))).unwrap(),

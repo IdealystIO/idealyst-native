@@ -270,8 +270,7 @@ impl Images {
         };
         let mut answer = self.post(&name, &bytes, token(), at).await;
         if answer == Uploaded::StaleToken {
-            if let Some(fresh) = bridge::get_text("/").await.ok().and_then(|page| logic::token_in_page(&page)) {
-                TOKEN.with(|t| *t.borrow_mut() = Some(fresh.clone()));
+            if let Some(fresh) = fresh_token().await {
                 answer = self.post(&name, &bytes, fresh, at).await;
             }
         }
@@ -322,6 +321,27 @@ impl Images {
 /// The token uploads send: the newest fetched, else the page's.
 fn token() -> String {
     TOKEN.with(|t| t.borrow().clone()).unwrap_or_else(bridge::token)
+}
+
+/// The token of the server that answers now: it differs from this page's once
+/// the server restarted.
+async fn fresh_token() -> Option<String> {
+    let fresh = logic::token_in_page(&bridge::get_text("/").await.ok()?)?;
+    TOKEN.with(|t| *t.borrow_mut() = Some(fresh.clone()));
+    Some(fresh)
+}
+
+/// POST nothing to `url` as this page; the answer's status and body.
+pub(crate) async fn post(url: &str) -> (u16, String) {
+    const REFUSED: u16 = 403;
+    let answer = bridge::upload(url, &token(), &[], |_| {}).await;
+    if answer.0 != REFUSED {
+        return answer;
+    }
+    match fresh_token().await {
+        Some(fresh) => bridge::upload(url, &fresh, &[], |_| {}).await,
+        None => answer,
+    }
 }
 
 /// A thumbnail's side, in CSS pixels: big enough to tell photos apart in

@@ -471,9 +471,38 @@ already running for the project. An explicit port that is taken fails
 rather than moving. Pass `--no-preview` to the MCP server, or set
 `DESIGN_MCP_PREVIEW=off` in its environment (for CI), to leave the
 preview off; then nothing opens either. `serve` never opens a browser.
-The preview always draws with the stock kit, also under
-`--project-host`, so a project component that isn't declarative shows as a
-labelled box.
+
+**The project's own components.** Declarative ones draw from their source as
+soon as they are saved. One written in Rust that isn't declarative has to be
+compiled, so it shows as a labelled box until the page's **Build** is
+pressed. That builds a copy of the renderer with the project linked, for the
+web, with the project's `idealyst` command.
+
+- The first build takes minutes and a few gigabytes of disk (a small app: 96
+  seconds and 1.5 GB), so it is never started for you. Deleting the project's
+  `target` asks again.
+- After that, a save that changes hand-written Rust, a `Cargo.toml` or the
+  lockfile builds by itself while a page shows a design that needs it (a small
+  app: 3 to 8 seconds). The old drawing stays until the new one is ready, and
+  the frames then reload with the same props, route, theme and mode. An edit
+  to a declarative component, a sheet or a theme builds nothing.
+- When it doesn't compile, the page lists the errors and the last good
+  renderer keeps drawing. A component that panics is boxed with its message,
+  and the rest of the design draws; **Try again** draws it as itself.
+- The server needs `idealyst` on its `PATH` and Rust's
+  `wasm32-unknown-unknown` target. The page says which is missing and the
+  command that installs it.
+- The renderer comes from the project's framework release and the page from
+  design-mcp's. When they are too far apart, the page says which to update and
+  the stock renderer draws.
+- A generic component, or one from a crate that no Rust in the project uses,
+  stays a box after a build.
+- A file that Rust includes by macro (`include_str!`), or that a build script
+  reads, starts no build by itself.
+
+The components run in the page, their handlers and timers too, but can't reach
+a server: the frame fetches nothing outside the preview's own origin except
+`https://` images.
 
 `design_edit` starts with a note when the file changed on disk since
 this session last read or wrote it (another agent, or an editor). The
@@ -539,7 +568,8 @@ The data behind the studio design (spec 3868 §5.15, S-1 to S-11).
 The page is the `design-studio` web app (idea-ui and idea-ui-layout). Its
 words are [`DesignLabels`](studio/src/labels.rs), with the Images panel's
 `AssetsLabels` and the theme surfaces' `ThemeLabels` among its fields.
-Each render is its own `<iframe>` of the stock renderer, because a
+Each render is its own `<iframe>` of a renderer, the stock one or the
+project's, because a
 render must see its own viewport width for breakpoints, a design's theme
 must not recolour the page, and on web a component panic ends only the
 frame it happens in. Its server routes and event formats are documented

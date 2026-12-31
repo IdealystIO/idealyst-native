@@ -33,8 +33,11 @@ idea-ui-layout = { workspace = true }
 # The studio's icons (lucide names, spec 3868 5.15); `registry` is the name
 # list an icon prop's picker offers.
 icons-lucide = { workspace = true, features = ["registry"] }
-# Each width's render is an `<iframe>` of the stock renderer.
+# Each width's render is an `<iframe>` of the stock renderer, or of the
+# project's own.
 webview = { workspace = true }
+# The protocol a renderer has to speak with this page.
+design-model = { workspace = true }
 # The Images panel: drop or pick image files to upload into the project.
 file-picker = { workspace = true }
 # The Images panel's copy controls.

@@ -110,6 +110,8 @@ labels! {
         assets: crate::assets::AssetsLabels = crate::assets::AssetsLabels::english(),
         /// The settings pane's props, events and event log (UI-7 to UI-9).
         props: crate::design3::PropsLabels = crate::design3::PropsLabels::english(),
+        /// What the page says of the project's own renderer (UI-15).
+        project: crate::project_renderer::ProjectLabels = crate::project_renderer::ProjectLabels::english(),
         /// The Theme tab's and theme pages' words (UI-10, UI-11).
         theme_words: crate::theme_page::ThemeLabels = crate::theme_page::ThemeLabels::english(),
         /// A route's option, from its label and path.

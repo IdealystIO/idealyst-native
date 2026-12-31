@@ -6,6 +6,8 @@
 //! request with `parent.design_input()` and the kit vocabulary with
 //! `parent.vocabulary_input()` while it builds, then reports with
 //! `parent.design_ready(window, metadata, inspect, revise, control)`.
+//! `metadata` is `{"title", "notes", "protocol", "natives"}`, or `{"error"}`
+//! with `native`, the path of the native node that stopped it, if one did.
 //! A format-3 frame also calls `parent.design_event(window, event)` for
 //! each `emit` at its root (`{"event", "args"}`) and, once drawn,
 //! `parent.design_drawn(window, {"visible"})`. [`install`] defines those
@@ -17,7 +19,36 @@
 //! caller's handlers end with `runtime_shared::host::request_flush()`.
 //! Off wasm each function is inert, so the shell builds and tests natively,
 //! except that the request is kept in memory: `request()` reads back what
-//! `set_request` last wrote, as on the web, so tests can check it.
+//! `set_request` last wrote, as on the web, so tests can check it. What
+//! [`set_boxed`] holds is part of every request read, whoever wrote it.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+std::thread_local! {
+    /// The native nodes to draw as the box, by path, with why.
+    static BOXED: RefCell<BTreeMap<String, String>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Have the frames that load from now on draw these native nodes as the box.
+pub fn set_boxed(boxed: BTreeMap<String, String>) {
+    BOXED.with(|b| *b.borrow_mut() = boxed);
+}
+
+pub fn boxed() -> BTreeMap<String, String> {
+    BOXED.with(|b| b.borrow().clone())
+}
+
+/// `request` as a frame reads it, with what to box.
+fn boxing(request: String) -> String {
+    let boxed = boxed();
+    let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&request) else { return request };
+    if boxed.is_empty() || !json.is_object() {
+        return request;
+    }
+    json["boxed"] = serde_json::json!(boxed);
+    json.to_string()
+}
 
 #[cfg(target_arch = "wasm32")]
 mod web {
@@ -97,15 +128,19 @@ mod web {
     }
 
     /// Define the frames' hooks on this window. `on_ready` gets each frame's
-    /// report (`{"title","notes"}` or `{"error"}`), `on_event` each root
+    /// report (the metadata above), `on_event` each root
     /// `emit` a format-3 frame reports, and `on_blank` whether every frame
     /// that has drawn draws nothing to see.
     pub fn install(on_ready: impl Fn(String) + 'static, on_event: impl Fn(String) + 'static, on_blank: impl Fn(bool) + 'static) {
         let w = window();
-        let input = Closure::new_with_args(|_| REQUEST.with(|r| JsValue::from_str(&r.borrow())));
+        let input = Closure::new_with_args(|_| JsValue::from_str(&request()));
         let vocabulary = Closure::new_with_args(|_| VOCABULARY.with(|v| JsValue::from_str(&v.borrow())));
         let ready = Closure::new_with_args(move |args: &[JsValue]| {
             let metadata = args.get(1).and_then(JsValue::as_string).unwrap_or_default();
+            // A frame that was taken down speaks for nothing on screen.
+            if !args.first().is_some_and(open_child) {
+                return JsValue::undefined();
+            }
             if let (Some(child), Some(revise)) = (args.first(), args.get(3)) {
                 if revise.is_function() {
                     let control = args.get(4).cloned().unwrap_or_else(JsValue::undefined);
@@ -149,7 +184,7 @@ mod web {
 
     /// The request the renders read: the latest source and route.
     pub fn request() -> String {
-        REQUEST.with(|r| r.borrow().clone())
+        super::boxing(REQUEST.with(|r| r.borrow().clone()))
     }
 
     pub fn set_vocabulary(text: String) {
@@ -411,7 +446,7 @@ mod inert {
         REQUEST.with(|r| *r.borrow_mut() = json);
     }
     pub fn request() -> String {
-        REQUEST.with(|r| r.borrow().clone())
+        super::boxing(REQUEST.with(|r| r.borrow().clone()))
     }
     pub fn set_vocabulary(_: String) {}
     pub fn forget_frames() {

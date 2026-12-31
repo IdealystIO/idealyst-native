@@ -32,6 +32,7 @@ mod files;
 mod footer;
 mod labels;
 pub mod logic;
+mod project_renderer;
 mod settings;
 mod shell;
 mod stage;
@@ -41,6 +42,7 @@ mod theme_page;
 pub use assets::AssetsLabels;
 pub use design3::PropsLabels;
 pub use labels::DesignLabels;
+pub use project_renderer::ProjectLabels;
 pub use shell::app;
 pub use theme_page::ThemeLabels;
 

@@ -27,6 +27,7 @@ use crate::files::{Sidebar, FILES_SIDE};
 use crate::footer::StageFooter;
 use crate::labels::DesignLabels;
 use crate::logic::{self, Crate, DesignEvent, Entry, Follow, Kept, Mode, Problem, Revised, Route, Stage, StageInput};
+use crate::project_renderer::{protocol_mismatch, ProjectRenderer};
 use crate::settings::{SettingsPane, PROPS_TAB};
 use crate::stage::StageArea;
 use crate::theme_page::Theming;
@@ -118,6 +119,8 @@ pub(crate) struct Studio {
     store: Signal<String>,
     /// The project's images and their panel's upload state.
     pub(crate) images: Images,
+    /// The project's own renderer, and what it draws as the box.
+    pub(crate) project: ProjectRenderer,
     /// A format-3 design's theme, mode, props harness and event log.
     pub(crate) d3: Format3,
     /// What the theme surfaces keep while the page is open.
@@ -173,6 +176,7 @@ impl Studio {
             seen: signal(BTreeMap::new()),
             store: signal(String::new()),
             images: Images::new(),
+            project: ProjectRenderer::new(),
             d3: Format3::new(),
             theming: Theming::new(),
         }
@@ -226,13 +230,14 @@ impl Studio {
     }
 
     /// What the stage's content is rebuilt for: everything but whether the
-    /// frames are stale, and each fresh mount and opened file.
-    pub(crate) fn stage_key(self) -> (Stage, u64, String) {
+    /// frames are stale, each fresh mount and opened file, and the renderer
+    /// the frames load.
+    pub(crate) fn stage_key(self) -> (Stage, u64, String, Option<String>) {
         let stage = match self.stage() {
             Stage::Frames { .. } => Stage::Frames { stale: false },
             other => other,
         };
-        (stage, self.epoch.get(), self.current.get())
+        (stage, self.epoch.get(), self.current.get(), self.project.build_drawn())
     }
 
     /// Whether the footer offers widths and pickers: not for a theme or
@@ -471,6 +476,12 @@ impl Studio {
         remount(self);
     }
 
+    /// Draw the boxed native nodes as themselves again.
+    pub(crate) fn unbox(self) {
+        self.project.unbox();
+        remount(self);
+    }
+
     /// Listen to the server again, from the file list's **Try again**.
     pub(crate) fn reconnect(self) {
         self.lost.set(false);
@@ -566,6 +577,18 @@ fn StudioScreen() -> Element {
 pub(crate) fn watch_state(s: Studio) {
     s.d3.watch_pickers();
     s.theming.watch(s.themes);
+    // Another renderer means fresh frames, which the stage mounts by its key.
+    // A new build may have mended what an old one had to box.
+    let drawn: Rc<RefCell<Option<String>>> = Rc::default();
+    effect(move || {
+        let build = s.project.build_drawn();
+        untrack(|| {
+            if drawn.replace(build.clone()) != build {
+                s.project.unbox();
+                forget_frames(s);
+            }
+        });
+    });
     // The frames' mode: switched in place, except to and from Light + dark,
     // which changes how many there are.
     let shown: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -626,7 +649,7 @@ fn load_vocabulary(s: Studio) {
 /// Listen to the project's list, dropping any earlier stream.
 fn listen(s: Studio) {
     PROJECT_STREAM.with(|p| *p.borrow_mut() = None);
-    let stream = bridge::Stream::open("/live/project", &["models", "assets"], move |name, data| {
+    let stream = bridge::Stream::open("/live/project", &["models", "assets", "renderer"], move |name, data| {
         on_project(s, name, &data);
         runtime_shared::host::request_flush();
     });
@@ -711,11 +734,16 @@ fn move_frames(id: &str) -> bool {
     !bridge::control_all(&serde_json::json!({"route": id}).to_string()).is_empty()
 }
 
-/// Mount fresh frames: they read the current request as they load.
-fn remount(s: Studio) {
+/// The frames on screen are going.
+fn forget_frames(s: Studio) {
     bridge::forget_frames();
     s.drawn.set(false);
     s.blank.set(false);
+}
+
+/// Mount fresh frames: they read the current request as they load.
+fn remount(s: Studio) {
+    forget_frames(s);
     // `update`, not `set(peek() + 1)`: two remounts in one turn must both
     // count, and `peek` reads the committed value, not one staged earlier
     // in the same turn.
@@ -739,6 +767,7 @@ pub(crate) fn connect(s: Studio, path: String) {
         }
     }
     s.d3.open(&path);
+    s.project.unbox();
     remount(s);
     if path.is_empty() {
         return;
@@ -753,7 +782,8 @@ pub(crate) fn connect(s: Studio, path: String) {
 
 pub(crate) fn on_design(s: Studio, name: &str, data: &str) {
     match DesignEvent::parse(name, data) {
-        Some(DesignEvent::Revision { source, .. }) => {
+        Some(DesignEvent::Revision { source, renderer, .. }) => {
+            s.project.on_revision(&renderer);
             let routes = logic::routes(&source);
             // The route this revision draws: the chosen one while the app
             // still has it, else its first. Held here and passed on, since
@@ -822,7 +852,25 @@ pub(crate) fn on_connection(s: Studio, name: &str) {
 /// A frame's report after loading.
 fn on_ready(s: Studio, metadata: &str) {
     let value: serde_json::Value = serde_json::from_str(metadata).unwrap_or_default();
-    match value["error"].as_str() {
+    let error = value["error"].as_str();
+    // One component stopped the frame: draw it again without that one.
+    if let (Some(error), Some(path)) = (error, value["native"].as_str()) {
+        if s.project.box_native(path, error) {
+            remount(s);
+        }
+        return;
+    }
+    // A project renderer that can't draw here gives way to the stock one.
+    if let Some(build) = untrack(|| s.project.build_drawn()) {
+        let why = match error {
+            Some(error) => (!s.drawn.peek()).then(|| error.to_owned()),
+            None => protocol_mismatch(value["protocol"].as_u64(), &s.labels.peek()),
+        };
+        if let Some(why) = why {
+            return s.project.refuse(build, why);
+        }
+    }
+    match error {
         // Frames that drew keep their last good drawing.
         Some(error) if s.drawn.peek() => s.problem.set(Some(Broken { error: error.to_owned(), problems: Vec::new() })),
         Some(error) => s.renderer.set(Some(error.to_owned())),
@@ -833,6 +881,9 @@ fn on_ready(s: Studio, metadata: &str) {
 pub(crate) fn on_project(s: Studio, name: &str, data: &str) {
     if name == "assets" {
         return s.images.on_event(data);
+    }
+    if name == "renderer" {
+        return s.project.on_event(data);
     }
     if name != "models" {
         return on_connection(s, name);
@@ -924,5 +975,7 @@ stylesheet! {
 mod layout_tests;
 #[cfg(test)]
 mod navigate_tests;
+#[cfg(test)]
+mod project_tests;
 #[cfg(test)]
 mod route_tests;

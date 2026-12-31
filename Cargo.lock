@@ -3790,6 +3790,7 @@ version = "1.5.2"
 dependencies = [
  "clipboard",
  "design-manifest",
+ "design-model",
  "design-preview",
  "file-picker",
  "host-mock",

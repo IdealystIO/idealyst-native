@@ -24,6 +24,7 @@ use runtime_core::{
 
 use crate::copy::CopyForAgent;
 use crate::logic::{self, Stage, Width};
+use crate::project_renderer::ProjectNotice;
 use crate::shell::{Form, Studio};
 use crate::theme_page::ThemeFilePage;
 
@@ -54,6 +55,9 @@ pub(crate) fn StageArea(#[prop(required, static)] s: Studio) -> Element {
     watch_width(seat.clone(), width);
     ui! {
         view(style = StageSeat(), test_id = "studio-stage", bind = seat) {
+            if matches!(s.stage(), Stage::Frames { .. }) {
+                ProjectNotice(s = s)
+            }
             match s.stage_key() {
                 key => { StageContent(s = s, stage = key.0.clone(), stage_width = width) }
             }
@@ -286,8 +290,9 @@ fn Render(
             ..Default::default()
         }
     };
+    let build = untrack(|| s.project.build_drawn());
     let frame = Element::from(
-        webview::WebView(webview::WebViewProps { url: webview::url(logic::render_url(mode.as_deref())), ..Default::default() })
+        webview::WebView(webview::WebViewProps { url: webview::url(logic::render_url(build.as_deref(), mode.as_deref())), ..Default::default() })
             .with_style(frame_style),
     );
     ui! {

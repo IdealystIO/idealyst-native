@@ -187,6 +187,7 @@ be drawn, on web or natively. An app links its kit by using it.
 ## Where it is used
 
 design-mcp's `design_preview` and live preview draw with this interpreter,
-in the stock renderer (`design-preview`) and in a project's own preview
-host (design-host), so a preview and a live design can't disagree. Static
+in the stock renderer (`design-preview`), in a project's own renderer (the
+same app with the project linked, which the live preview builds) and in its
+preview host (design-host), so a preview and a live design can't disagree. Static
 pages publish through `export_site_v3`.
