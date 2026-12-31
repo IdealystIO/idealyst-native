@@ -10,6 +10,10 @@
 //! total path length, then animate `stroke-dashoffset` from that
 //! length (nothing visible) to 0 (fully drawn). CSS transitions
 //! handle the interpolation — smooth, hardware-accelerated, zero JS.
+//!
+//! The caps are round, so a dash that only touches the path still draws a dot
+//! there. [`DRAWN_DASH`] and [`dash_offset`] keep every dash off both ends of
+//! a line that hasn't started.
 
 // `css_num`, not `f32: Display` — a bare `{}` on an f32 reinstates core's
 // ~12-15 KB flt2dec float formatter in every bundle (see css::css_num).
@@ -22,6 +26,18 @@ use web_glue::dom::Node;
 use crate::WebBackend;
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
+
+/// The dash of a path whose stroke progress is set: the whole path, and a gap
+/// of twice that. With an equal gap the next dash starts at the path's end
+/// while nothing is drawn.
+const DRAWN_DASH: &str = "1 2";
+/// The dash offset at progress 0. Past 1, so the dash ends short of the path.
+const UNDRAWN_OFFSET: f32 = 1.01;
+
+/// The `stroke-dashoffset` that shows `progress` (0 to 1) of a path.
+fn dash_offset(progress: f32) -> f32 {
+    if progress <= 0.0 { UNDRAWN_OFFSET } else { 1.0 - runtime_shared::num::clamp_f32(progress, 0.0, 1.0) }
+}
 
 pub(crate) fn create(b: &mut WebBackend, data: &IconData, color: Option<&Color>) -> Node {
     let (vw, vh) = data.view_box;
@@ -158,8 +174,7 @@ pub(crate) fn update_color(node: &Node, color: &Color) {
 /// Set stroke progress immediately (no transition).
 /// progress: 0.0 = nothing drawn, 1.0 = fully drawn.
 pub(crate) fn update_stroke(node: &Node, progress: f32) {
-    let offset = 1.0 - runtime_shared::num::clamp_f32(progress, 0.0, 1.0);
-    let offset_str = format!("{}", css_num(offset));
+    let offset_str = format!("{}", css_num(dash_offset(progress)));
 
     if let Ok(svg) = node.clone().dyn_into::<web_glue::dom::Element>() {
         // Apply to all <path> children by iterating child nodes.
@@ -167,6 +182,7 @@ pub(crate) fn update_stroke(node: &Node, progress: f32) {
         let child = svg.first_element_child();
         let mut current = child;
         while let Some(el) = current {
+            let _ = el.set_attribute("stroke-dasharray", DRAWN_DASH);
             let _ = el.set_attribute("stroke-dashoffset", &offset_str);
             let _ = el.set_attribute("style", "transition:none");
             current = el.next_element_sibling();
@@ -183,15 +199,14 @@ pub(crate) fn animate_stroke(
     easing: Easing,
     infinite: bool,
 ) {
-    let from_offset = 1.0 - runtime_shared::num::clamp_f32(from, 0.0, 1.0);
-    let to_offset = 1.0 - runtime_shared::num::clamp_f32(to, 0.0, 1.0);
-    let from_str = format!("{}", css_num(from_offset));
-    let to_str = format!("{}", css_num(to_offset));
+    let from_str = format!("{}", css_num(dash_offset(from)));
+    let to_str = format!("{}", css_num(dash_offset(to)));
 
     if let Ok(svg) = node.clone().dyn_into::<web_glue::dom::Element>() {
         let child = svg.first_element_child();
         let mut current = child;
         while let Some(el) = current {
+            let _ = el.set_attribute("stroke-dasharray", DRAWN_DASH);
             if infinite {
                 // CSS keyframes can't be inlined per-element, so we
                 // use the transition + transitionend approach: set
@@ -228,3 +243,58 @@ pub(crate) fn animate_stroke(
     }
 }
 
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    /// An icon with one path, as [`create`] writes it.
+    fn icon() -> (Node, web_glue::dom::Element) {
+        let doc = web_glue::dom::window().unwrap().document().unwrap();
+        let svg = doc.create_element_ns(Some(SVG_NS), "svg").unwrap();
+        let path = doc.create_element_ns(Some(SVG_NS), "path").unwrap();
+        for (name, value) in [("d", "M2 2L20 20"), ("pathLength", "1"), ("stroke-dasharray", "1"), ("stroke-dashoffset", "0")] {
+            path.set_attribute(name, value).unwrap();
+        }
+        svg.append_child(&path).unwrap();
+        (svg.unchecked_into(), path)
+    }
+
+    /// Whether a dash covers or touches `at`, a point 0 to 1 along the path.
+    /// A round cap draws a dot for a dash that only touches the path.
+    fn inked(path: &web_glue::dom::Element, at: f32) -> bool {
+        let number = |s: &str| s.trim().parse::<f32>().unwrap();
+        let dashes = path.get_attribute("stroke-dasharray").unwrap();
+        let mut dashes = dashes.split([' ', ',']).map(number);
+        let on = dashes.next().unwrap();
+        let every = on + dashes.next().unwrap_or(on);
+        let offset = number(&path.get_attribute("stroke-dashoffset").unwrap());
+        let into = (at + offset).rem_euclid(every);
+        into <= on || into == every
+    }
+
+    /// The end of the path had a dot until the line was some way along (#4408).
+    #[wasm_bindgen_test]
+    fn regression_an_undrawn_stroke_leaves_no_dot_at_either_end() {
+        let (svg, path) = icon();
+        update_stroke(&svg, 0.0);
+        assert!(!inked(&path, 0.0), "a dot at the start");
+        assert!(!inked(&path, 1.0), "a dot at the end");
+
+        update_stroke(&svg, 0.5);
+        assert!(inked(&path, 0.0) && inked(&path, 0.49));
+        assert!(!inked(&path, 0.51) && !inked(&path, 1.0));
+
+        update_stroke(&svg, 1.0);
+        assert!(inked(&path, 0.0) && inked(&path, 0.5) && inked(&path, 1.0));
+
+        let (svg, path) = icon();
+        animate_stroke(&svg, 0.0, 0.0, 100, Easing::Linear, false);
+        assert!(!inked(&path, 0.0) && !inked(&path, 1.0), "a dot before the line starts");
+        animate_stroke(&svg, 0.0, 1.0, 100, Easing::Linear, false);
+        assert!(inked(&path, 0.0) && inked(&path, 1.0));
+    }
+}

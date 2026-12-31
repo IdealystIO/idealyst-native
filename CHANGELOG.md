@@ -8784,6 +8784,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An icon that draws itself in no longer shows a dot at the end of its
+  line** before the line gets there (`backend-web`, #4408). `stroke = 0.0`
+  now draws nothing.
 - **Android re-lays out only what changed** (`backend-android-mobile` patch;
   #4265). Every layout pass wrote every view's frame onto its
   `LayoutParams`, and `setLayoutParams` asks the view to lay out again
