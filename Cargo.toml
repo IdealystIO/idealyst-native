@@ -474,6 +474,7 @@ members = [
     # written with, the reader that checks and indexes them, and the site.
     # Each documented crate's pages sit beside it, in its own `docs/`.
     "crates/docs/build",
+    "crates/docs/core",
     "crates/docs/kit",
     "crates/sdk/client/storage/docs",
     "websites/docs-site",

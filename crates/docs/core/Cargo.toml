@@ -1,0 +1,33 @@
+[package]
+name = "core-docs"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The docs for idealyst itself."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+idealyst = { workspace = true }
+docs-kit = { workspace = true }
+# The figure's colors and arrows. The examples use only `idealyst`.
+idea-theme = { workspace = true }
+idea-ui = { workspace = true }
+icons-lucide = { workspace = true }
+# The stand-in server's wait.
+futures-channel = "0.3"
+
+[dev-dependencies]
+# Draws a page to HTML, as a reader gets it before the app starts.
+backend-ssr = { workspace = true }
+
+[build-dependencies]
+docs-build = { workspace = true }
+
+[package.metadata.idealyst.app]
+name      = "Idealyst core docs"
+bundle_id = "io.idealyst.core_docs"
+version   = "0.0.1"
+targets   = ["web"]

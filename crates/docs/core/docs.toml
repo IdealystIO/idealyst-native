@@ -1,0 +1,40 @@
+title = "Core"
+group = "Core"
+kind = "core"
+path = "/core"
+
+[[page]]
+component = "pages::signals::SignalsPage"
+slug = "signals"
+guide = "reactivity"
+guide_title = "Reactivity: Signals, Effects, Bindings"
+guide_order = 30
+tags = ["core", "reactivity"]
+
+[[page]]
+component = "pages::derived_values::DerivedValuesPage"
+slug = "derived-values"
+guide = "reactivity"
+
+[[page]]
+component = "pages::effects::EffectsPage"
+slug = "effects"
+guide = "reactivity"
+
+[[page]]
+component = "pages::lists_and_conditions::ListsAndConditionsPage"
+slug = "lists-and-conditions"
+guide = "reactivity"
+
+[[page]]
+component = "pages::async_and_lifecycle::AsyncAndLifecyclePage"
+slug = "async-and-lifecycle"
+guide = "reactivity"
+
+[[page]]
+component = "pages::in_depth::InDepthPage"
+slug = "in-depth"
+guide = "reactivity-in-depth"
+guide_title = "Reactivity In Depth"
+guide_order = 32
+tags = ["core", "reactivity", "advanced", "patterns"]

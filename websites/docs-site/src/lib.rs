@@ -8,16 +8,16 @@ use idealyst::{AllCaps, Element, Registry};
 
 /// Every docs crate. Core first, then SDKs, in the sidebar's order.
 pub fn crates() -> Vec<DocsCrate> {
-    vec![storage_docs::docs()]
+    vec![core_docs::docs(), storage_docs::docs()]
 }
 
 /// The example on the home page.
 const HERO: Hero = Hero {
-    file: "saved_count",
-    source: include_str!("../../../crates/sdk/client/storage/docs/src/examples/saved_count.rs"),
+    file: "counter",
+    source: include_str!("../../../crates/docs/core/src/examples/counter.rs"),
     body: || {
-        use storage_docs::examples::saved_count::SavedCount;
-        idealyst::ui! { SavedCount() }
+        use core_docs::examples::counter::Counter;
+        idealyst::ui! { Counter() }
     },
 };
 

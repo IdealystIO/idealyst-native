@@ -45,6 +45,36 @@ pub(crate) fn scan(md: &str) -> Scan {
     out
 }
 
+/// `md`, unindented, with each link `change(href, label)` answers for replaced
+/// by its answer. `label` is markdown.
+pub(crate) fn map_links(md: &str, change: impl Fn(&str, &str) -> Option<String>) -> String {
+    let md = &*dedent(md);
+    let mut out = String::new();
+    let mut done = 0;
+    let mut link: Option<(String, Option<(usize, usize)>)> = None;
+    for (event, range) in parser(md).into_offset_iter() {
+        match (event, &mut link) {
+            (Event::Start(Tag::Link { dest_url, .. }), _) => link = Some((dest_url.to_string(), None)),
+            (Event::End(TagEnd::Link), Some((href, label))) => {
+                let label = label.map_or("", |(start, end)| &md[start..end]);
+                if let Some(new) = change(href, label) {
+                    out.push_str(&md[done..range.start]);
+                    out.push_str(&new);
+                    done = range.end;
+                }
+                link = None;
+            }
+            (_, Some((_, label))) => {
+                let start = label.map_or(range.start, |(start, _)| start);
+                *label = Some((start, range.end));
+            }
+            _ => {}
+        }
+    }
+    out.push_str(&md[done..]);
+    out
+}
+
 /// The words of `md` without its marks, for search.
 pub fn plain_text(md: &str) -> String {
     let md = &*dedent(md);
@@ -127,6 +157,14 @@ mod tests {
         let scan = scan("\n            See [this](/a).\n\n            - [that](/b)\n        ");
         assert!(scan.fences.is_empty());
         assert_eq!(scan.links.iter().map(|l| l.line).collect::<Vec<_>>(), [1, 3]);
+    }
+
+    #[test]
+    fn a_changed_link_leaves_the_text_around_it() {
+        let changed = map_links("\n    See [`a` **b**](/a), [c](/c) and\n    [d](/a#x).", |href, label| {
+            href.starts_with("/a").then(|| format!("<{label}>"))
+        });
+        assert_eq!(changed, "\nSee <`a` **b**>, [c](/c) and\n<d>.");
     }
 
     #[test]

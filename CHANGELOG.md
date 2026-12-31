@@ -758,7 +758,7 @@ releases.
     web. Dynamic `get`: 7.9 → 12.0 native, 17.0 → 24.3 web. A real
     table build (idea-ui `Table`, 1,000 rows × 5 cells on `host-mock`):
     build 8.16 → 9.07 ms native (+11%), 10.1 → 12.4 ms web (+23%); build, mount and drop together 49.0 → 48.5 ms native (−1%), 81.4 → 84.3 ms web (+3.5%). The build cost is the slot each prop now takes (one slab push, no `Box`); a read is a generation-checked slab lookup in place of a field read.
-    [Reactivity in depth](crates/mcp/catalog/guides/reactivity-in-depth.md#rx--an-inline-reactive-prop-value).
+    [Reactivity in depth](crates/mcp/catalog/guides/reactivity-in-depth.md#what-a-prop-is).
 
 - **A CPU-backend `scroll_view` fills its parent and scrolls; a terminal
   `ViewHandle::absolute_frame` is the window frame** (`backend-cpu`,
@@ -8301,6 +8301,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Changed
 
+- **The reactivity guides are new, and storage has one** (`mcp-catalog`; spec
+  4358 WP-2, #4367). `reactivity`, `reactivity-in-depth` and `storage` are now
+  generated from the docs pages, so every example in them compiles. They no
+  longer name `update_if_changed`, `inject_or` or `with_inject`, which apps
+  don't have. `memo_with`'s entry says its type needs `PartialEq`.
 - **Seven `idea-ui-layout` components are declarative** (`idea-ui-layout`;
   #4246). `FieldGrid`, `FieldGridRow`, `Toolbar`, `DialogFooter` and
   `SheetHeading`, with two private toolbar badges, are

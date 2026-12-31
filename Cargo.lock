@@ -2978,6 +2978,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-docs"
+version = "0.1.0"
+dependencies = [
+ "backend-ssr",
+ "docs-build",
+ "docs-kit",
+ "futures-channel",
+ "icons-lucide",
+ "idea-theme",
+ "idea-ui",
+ "idealyst",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4169,6 +4183,7 @@ name = "docs-site"
 version = "0.1.0"
 dependencies = [
  "backend-ssr",
+ "core-docs",
  "docs-kit",
  "idealyst",
  "storage-docs",

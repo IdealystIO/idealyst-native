@@ -12,10 +12,13 @@
 //! contents list and search are drawn from what it writes, so a page author
 //! writes none of them. Every rule a page must follow is checked here, and a
 //! broken page fails the build with its file and line.
+//!
+//! [`export`] writes the same pages as the guides an MCP client reads.
 
 mod api;
 mod dedent;
 mod emit;
+pub mod export;
 mod manifest;
 mod markdown;
 mod page;

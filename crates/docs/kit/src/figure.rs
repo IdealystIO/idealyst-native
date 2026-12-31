@@ -150,3 +150,30 @@ component_styles! {
         slot button_label { base(t) { font_size: t.typography.body_sm_size(), font_weight: FontWeight::Medium, color: t.color.text() } }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use idealyst::runtime_vocabulary::backend::runtime_shared::app_state::{set_overrides, Overrides};
+
+    /// Whether a figure in a running app can move, for a reader who did or
+    /// didn't ask for less motion.
+    fn can_move(asked_for_less: bool) -> bool {
+        set_overrides(Overrides { reduce_motion: Some(asked_for_less), ..Default::default() });
+        let world = idealyst::__World::new();
+        let state = world.enter(FigureState::new);
+        // Timers don't run here, and this is what the first one does.
+        state.live.set(true);
+        world.flush();
+        let can = world.enter(|| state.can_move());
+        set_overrides(Overrides::default());
+        can
+    }
+
+    /// T-13: it holds the step it starts on, its last, and has no button.
+    #[test]
+    fn a_figure_is_still_for_a_reader_who_asked_for_less_motion() {
+        assert!(can_move(false));
+        assert!(!can_move(true));
+    }
+}

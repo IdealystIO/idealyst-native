@@ -15,6 +15,7 @@ idealyst = { workspace = true }
 docs-kit = { workspace = true }
 
 # The docs. Each is also a line in `docs_site::crates`.
+core-docs = { path = "../../crates/docs/core" }
 storage-docs = { path = "../../crates/sdk/client/storage/docs" }
 
 [dev-dependencies]

@@ -331,7 +331,7 @@ inventory::submit! {
     UtilityEntry {
         name: "memo_with",
         module_path: "idealyst",
-        docs: "`memo` for a `T` without `PartialEq`: you supply the equality the change gate uses (`memo_with(|a, b| a.id == b.id, move || …)`). Same contract otherwise — pure body, no `.set()` inside, read-only output. See [[reactivity-in-depth]].",
+        docs: "`memo` with your own comparison deciding whether its readers run (`memo_with(|a: &Row, b: &Row| a.id == b.id, move || …)`; write the argument types). `T` still needs `PartialEq`: wrap a type that has none in `ByIdentity`. Same contract otherwise — pure body, no `.set()` inside, read-only output. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
                 name: "eq",
@@ -347,7 +347,7 @@ inventory::submit! {
         return_type: "ReadSignal<T>",
         return_type_short: "ReadSignal",
         category: UtilityCategory::Reactive,
-        snippet: "let ${1:name} = memo_with(|a, b| ${2:a == b}, move || ${3:expr});",
+        snippet: "let ${1:name} = memo_with(|a: &${2:T}, b: &${2:T}| ${3:a == b}, move || ${4:expr});",
         _seal: (),
     }
 }
