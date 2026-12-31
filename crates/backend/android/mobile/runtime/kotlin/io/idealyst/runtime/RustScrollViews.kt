@@ -5,6 +5,14 @@ import android.view.MotionEvent
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 
+// The stock scrollers answer `canScrollVertically` / `-Horizontally` from a
+// scroll range that is the content's far edge, but drag and clamp by the
+// content's size plus the scroller's padding. The two differ when the content
+// is offset by a margin (the check then reports more to scroll at the end, so
+// no scroller around this one ever got the drag, #4336) or when the scroller
+// has trailing padding (it reports the end early). The overrides below give
+// the check, and the scrollbar, the range the scroller really moves over.
+
 /** The outer view of a vertical `scroll_view`: the stock scroller, leaving a
  *  drag to a scroller inside it that can take it ([RustNestedScroll]). */
 class RustScrollView(context: Context) : ScrollView(context), RustScroller {
@@ -24,6 +32,12 @@ class RustScrollView(context: Context) : ScrollView(context), RustScroller {
             return false
         }
         return super.onInterceptTouchEvent(ev)
+    }
+
+    // `super` is the content's bottom edge, adjusted for overscroll.
+    override fun computeVerticalScrollRange(): Int {
+        val content = getChildAt(0) ?: return super.computeVerticalScrollRange()
+        return super.computeVerticalScrollRange() - content.top + paddingTop + paddingBottom
     }
 }
 
@@ -45,5 +59,9 @@ open class RustHorizontalScrollView(context: Context) : HorizontalScrollView(con
             return false
         }
         return super.onInterceptTouchEvent(ev)
+    }
+    override fun computeHorizontalScrollRange(): Int {
+        val content = getChildAt(0) ?: return super.computeHorizontalScrollRange()
+        return super.computeHorizontalScrollRange() - content.left + paddingLeft + paddingRight
     }
 }

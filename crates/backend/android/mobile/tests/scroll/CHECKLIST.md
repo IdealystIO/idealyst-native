@@ -22,6 +22,7 @@ to fling.
    The drag that gets there does not move the page, even when it is longer
    than what was left.
 4. Drag up on the list once more. The page moves and the offset does not.
+   At that offset the last row is whole, above the list's bottom border.
 5. Scroll back until the list's offset is 0, then drag down on the list. The
    page moves down.
 6. Drag up on the page beside the list. The page moves, the list does not.
@@ -30,6 +31,8 @@ to fling.
 8. Drag up starting on a small button in a row. The list scrolls and the
    button does not fire.
 9. Drag `s5-strip` sideways: the strip scrolls. Drag up on it: the page does.
+   Drag it left until the offset stops growing: the last cell is whole. In a
+   page that also scrolls sideways, one more drag left moves the page.
 
 With an app that has a `flat_list` in a scrolling page, a `scroll_view` inside
 a `flat_list` row, or `overscroll_behavior: Contain` on the inner scroller:

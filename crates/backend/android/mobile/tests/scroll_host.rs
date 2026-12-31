@@ -46,6 +46,13 @@ fn regression_vertical_scroll_view_inside_a_scrolling_page_never_scrolls() {
     expect_no_failure("nested");
 }
 
+/// #4336, reopened: a bordered inner scroller at its end still reported it
+/// could scroll, so the page around it never got the drag.
+#[test]
+fn regression_4336_bordered_inner_scroller_keeps_the_drag_at_its_end() {
+    expect_no_failure("nested");
+}
+
 /// #4337: a horizontal `scroll_view`'s border moved with its content. So did
 /// every other self-scrolling view's.
 #[test]

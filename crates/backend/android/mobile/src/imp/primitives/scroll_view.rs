@@ -244,8 +244,9 @@ pub(crate) fn observe_end(
 /// What a `scroll_view` can show and how far its content reaches, in device
 /// px on the watched axis: exactly the two numbers `ScrollView.scrollTo`
 /// clamps against, so its largest offset reads as zero distance from the
-/// end. The content's far edge rather than its height: a padded scroller
-/// offsets the inner by a margin.
+/// end. The content's size, which holds the scroll view's padding and border
+/// (`scroll_axis_policy::inner_forwarded_rules`); the padding read here is
+/// the view's own, a safe-area inset.
 fn scroller_extents(
     env: &mut JNIEnv,
     outer: &GlobalRef,
@@ -260,14 +261,14 @@ fn scroller_extents(
                 0
             })
     };
-    let (extent, lead, trail, edge) = if horizontal {
-        ("getWidth", "getPaddingLeft", "getPaddingRight", "getRight")
+    let (extent, lead, trail) = if horizontal {
+        ("getWidth", "getPaddingLeft", "getPaddingRight")
     } else {
-        ("getHeight", "getPaddingTop", "getPaddingBottom", "getBottom")
+        ("getHeight", "getPaddingTop", "getPaddingBottom")
     };
     let outer = outer.as_obj();
     let viewport = int(env, &outer, extent) - int(env, &outer, lead) - int(env, &outer, trail);
-    (viewport, int(env, &inner.as_obj(), edge))
+    (viewport, int(env, &inner.as_obj(), extent))
 }
 
 /// Hang `RustEndReachListener` on a `RecyclerView`. It looks its watcher up

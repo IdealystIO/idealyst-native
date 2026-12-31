@@ -126,6 +126,43 @@ private fun containKeepsTheDragAtTheEdge(context: Context) {
     expect("nested: contain has no edge to hold when the content fits", fits.outer.scrollY > 40, true)
 }
 
+/** Offset [scroller]'s content by [px] on both axes, as a margin does. */
+private fun inset(scroller: ViewGroup, px: Int) {
+    val content = scroller.getChildAt(0)
+    content.layout(px, px, px + content.width, px + content.height)
+}
+
+/** #4336. A bordered inner scroller whose content sat off its corner reported
+ *  more to scroll at its end, so the page never got the drag. The same for one
+ *  with padding of its own, which reported its end early. */
+private fun aBorderedScrollerPassesTheDragOnAtItsEnd(context: Context) {
+    for (horizontal in listOf(false, true)) for (padded in listOf(false, true)) {
+        val make = { if (horizontal) RustHorizontalScrollView(context) else RustScrollView(context) }
+        val n = Nest(context, make(), make(), outerW = if (horizontal) 3000 else 400, innerW = if (horizontal) 1000 else 200)
+        n.inner.foreground = RustBorderDrawable().apply { update(2, Color.RED, 2, Color.RED, 2, Color.RED, 2, Color.RED) }
+        n.inner.overScrollMode = View.OVER_SCROLL_NEVER
+        if (padded) {
+            n.inner.clipToPadding = false
+            n.inner.setPadding(2, 2, 2, 2)
+            n.inner.layout(100, 100, 300, 300)
+        }
+        inset(n.inner, 2)
+        val offset = { if (horizontal) n.inner.scrollX else n.inner.scrollY }
+        val page = { if (horizontal) n.outer.scrollX else n.outer.scrollY }
+        val end = 800 + if (padded) 4 else 0
+        val canScroll = { if (horizontal) n.inner.canScrollHorizontally(1) else n.inner.canScrollVertically(1) }
+        val what = "nested: a ${if (padded) "padded " else ""}bordered ${if (horizontal) "horizontal" else "vertical"} scroller"
+
+        n.inner.scrollTo(end - 2, end - 2)
+        expect("$what short of its end can still scroll", canScroll(), true)
+        n.drag(if (horizontal) -60 else 0, if (horizontal) 0 else -60)
+        expect("$what drags to its end", offset(), end)
+        expect("$what at its end cannot scroll further", canScroll(), false)
+        n.drag(if (horizontal) -60 else 0, if (horizontal) 0 else -60)
+        expect("$what at its end leaves the next drag to the page", page() > 40, true)
+    }
+}
+
 /** A strip in a page: each takes the drags along its own axis. */
 private fun crossedAxesDoNotCompete(context: Context) {
     val n = Nest(context, RustScrollView(context), RustHorizontalScrollView(context), outerW = 400, innerH = 200)
@@ -235,6 +272,7 @@ fun main(args: Array<String>) {
     aVerticalScrollerInAPageTakesTheDrag(context)
     aScrollerWhoseContentFitsLeavesTheDragToThePage(context)
     containKeepsTheDragAtTheEdge(context)
+    aBorderedScrollerPassesTheDragOnAtItsEnd(context)
     crossedAxesDoNotCompete(context)
     everyPairSettlesTheSameWay(context)
     theInnermostThatCanMoveWins(context)

@@ -8508,6 +8508,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   it. It covers every mix of `scroll_view`, virtualized lists and grids.
   - `overscroll_behavior: Contain` or `None` on the inner scroller keeps the
     drag from the outer one, as on the web.
+  - A `scroll_view` with a border or padding scrolls to the end of its
+    content, and passes the next drag on from there. The end stayed out of
+    reach by the top (or left) border and padding, and a bordered inner
+    scroller still reported more to scroll, so the page never moved. Padding
+    and border widths are now part of the scrolled content, as on the web.
 
 - **On Android a scroller's border stays on its box** (`backend-android-mobile`
   patch; #4337). It moved with the content of any `scroll_view` or grid.

@@ -4428,7 +4428,8 @@ impl AndroidBackend {
         // `apply_rules`), and the generic `View.measure` measure_fn already
         // includes the view's padding in its measured size.
         // Border widths go with the padding: `apply_rules` insets by both.
-        if is_text_view || is_external_scroller {
+        // A scroll view's go to the inner that holds its content (below).
+        if is_text_view || is_external_scroller || self.scroll_view_inner.contains_key(&key) {
             self.layout.set_author_style(layout_node, &style.without_content_insets());
         } else if let Some(rules) = primitives::overlay::overlay_layout_style(self, node, style) {
             self.live.portal_styles.insert(key, style.clone());

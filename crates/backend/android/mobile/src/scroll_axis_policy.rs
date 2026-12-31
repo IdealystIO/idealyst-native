@@ -110,7 +110,12 @@ pub(crate) fn inner_content_rules(axis: ScrollAxis) -> StyleRules {
 }
 
 /// The scroll view's own rules that arrange its CONTENT, moved onto the
-/// inner — the node that holds the children. On web a scroll view's
+/// inner — the node that holds the children. That includes its padding and
+/// border widths, which the outer must then not take
+/// ([`StyleRules::without_content_insets`]): the stock scrollers move over
+/// the content's SIZE, ignoring where it sits, so an inner offset by the
+/// insets left as much of its far end out of reach (#4336). Inside the inner
+/// they are part of the size, as they are part of `scrollHeight` on web. On web a scroll view's
 /// `align_items` / `justify_content` / `gap` / `flex_wrap` lay out its
 /// children; on Android the author's style lands on the outer, whose only
 /// child is the inner, so without this they arranged the inner instead
@@ -126,6 +131,16 @@ pub(crate) fn inner_forwarded_rules(author: &StyleRules) -> StyleRules {
     rules.gap = Some(author.gap.clone().unwrap_or(Tokenized::Literal(Length::Px(0.0))));
     rules.row_gap = author.row_gap.clone();
     rules.column_gap = author.column_gap.clone();
+    let padding = |p: &Option<Tokenized<Length>>| Some(p.clone().unwrap_or(Tokenized::Literal(Length::Px(0.0))));
+    rules.padding_top = padding(&author.padding_top);
+    rules.padding_right = padding(&author.padding_right);
+    rules.padding_bottom = padding(&author.padding_bottom);
+    rules.padding_left = padding(&author.padding_left);
+    let border = |w: &Option<Tokenized<f32>>| Some(w.clone().unwrap_or(Tokenized::Literal(0.0)));
+    rules.border_top_width = border(&author.border_top_width);
+    rules.border_right_width = border(&author.border_right_width);
+    rules.border_bottom_width = border(&author.border_bottom_width);
+    rules.border_left_width = border(&author.border_left_width);
     rules
 }
 
@@ -322,6 +337,65 @@ mod tests {
         assert!((t.frame_of(inner).width - 1200.0).abs() < 0.5, "inner spans the viewport, got {}", t.frame_of(inner).width);
         assert!((t.frame_of(column).width - 880.0).abs() < 0.5, "column fills to its cap, got {}", t.frame_of(column).width);
         assert!((t.frame_of(column).x - 160.0).abs() < 0.5, "column centred, got x {}", t.frame_of(column).x);
+    }
+
+    /// REGRESSION (#4336): a bordered or padded scroller's insets are inside
+    /// the content it scrolls, not a margin around it. The stock scrollers
+    /// move over the content's size alone, so a margin left the content's far
+    /// end out of reach and `canScrollVertically` true at the end.
+    #[test]
+    fn regression_4336_bordered_scroller_content_carries_its_insets() {
+        for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal, ScrollAxis::Both] {
+            let mut t = LayoutTree::new();
+            let outer = t.new_node();
+            let inner = t.new_node();
+            t.add_child(outer, inner);
+            t.set_overflow_scroll_axis(outer, axis);
+            t.set_style(inner, &inner_content_rules(axis));
+            let mut author = StyleRules::default();
+            author.width = px(200.0);
+            author.height = px(100.0);
+            let one = || Some(Tokenized::Literal(1.0));
+            author.border_top_width = one();
+            author.border_right_width = one();
+            author.border_bottom_width = one();
+            author.border_left_width = one();
+            author.padding_top = px(8.0);
+            author.padding_right = px(8.0);
+            author.padding_bottom = px(8.0);
+            author.padding_left = px(8.0);
+            // As `apply_style` writes a scroll view's style.
+            t.set_author_style(outer, &author.without_content_insets());
+            t.set_author_style(inner, &inner_forwarded_rules(&author));
+            let content = t.new_node();
+            let mut cr = StyleRules::default();
+            cr.width = px(500.0);
+            cr.height = px(300.0);
+            cr.flex_shrink = Some(Tokenized::Literal(0.0));
+            t.set_style(content, &cr);
+            t.add_child(inner, content);
+            t.compute(outer, 393.0, 852.0);
+
+            let (view, inner_frame, child) = (t.frame_of(outer), t.frame_of(inner), t.frame_of(content));
+            assert_eq!((view.width, view.height), (200.0, 100.0), "{axis:?}");
+            assert_eq!((inner_frame.x, inner_frame.y), (0.0, 0.0), "{axis:?}");
+            assert_eq!((child.x, child.y), (9.0, 9.0), "{axis:?}");
+            if axis.scrolls_y() {
+                assert_eq!(inner_frame.height, 318.0, "{axis:?}");
+            }
+            if axis.scrolls_x() {
+                assert_eq!(inner_frame.width, 518.0, "{axis:?}");
+            }
+
+            // Taking the insets away again reaches the inner too.
+            let mut bare = StyleRules::default();
+            bare.width = px(200.0);
+            bare.height = px(100.0);
+            t.set_author_style(outer, &bare);
+            t.set_author_style(inner, &inner_forwarded_rules(&bare));
+            t.compute(outer, 393.0, 852.0);
+            assert_eq!((t.frame_of(content).x, t.frame_of(content).y), (0.0, 0.0), "{axis:?}");
+        }
     }
 
     #[test]
