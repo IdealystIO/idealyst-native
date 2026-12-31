@@ -8663,6 +8663,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Android image fetches and task wakes free their JNI references**
+  (`backend-android-mobile` patch; #4263). An image worker never returns
+  to Java, so no JNI frame pop freed what a fetch made: each remote image
+  kept its URL, connection, stream, encoded bytes and decoded `Bitmap`
+  reachable for the life of the process, so memory grew with every image
+  shown. A task woken off main leaked its runnable the same way. Fetches
+  and wakes now run in a local frame of their own. The `RustAsyncPoll`
+  class is looked up once, on main, where every wake used to load it
+  through a Java class loader. A task woken many times before its poll
+  runs (a stream callback per chunk) posts one poll, where each wake
+  posted its own.
 - **Hydrating a page rendered with an overlay open adopts the right nodes**
   (`backend-web` patch; #4261). The server renders an open portal in place,
   as a `[data-ssr-portal]` root, but the web portal makes its root on

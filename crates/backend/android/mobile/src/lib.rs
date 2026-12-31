@@ -97,6 +97,14 @@ mod layout_policy;
 #[cfg(test)]
 mod selectable_link_source_tests;
 
+#[cfg(test)]
+mod jni_frame_source_tests;
+
+/// One queued poll per async task, however often it is woken. Un-gated so
+/// its tests run on the host; `imp/async_executor.rs` holds the queue.
+#[cfg_attr(not(all(target_os = "android", feature = "async-driver")), allow(dead_code))]
+mod wake_queue;
+
 /// Pure animate-vs-snap decision + interpolator mapping for static
 /// `transform:` changes with `transitions { transform: … }` (the
 /// AppShell drawer slide). Un-gated like `sticky_compute` so the

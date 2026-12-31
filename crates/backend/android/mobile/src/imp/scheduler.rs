@@ -70,10 +70,11 @@ pub fn install_scheduler() {
 /// needs the thread-safe `Handler.post` marshal. Lives here because the
 /// cached `Handler` (`main_handler`) is private to this module; the runnable
 /// construction itself lives next to its consumer in `async_executor`.
+/// Returns whether the looper took the runnable.
 #[cfg(feature = "async-driver")]
-pub(crate) fn post_async_poll_to_main(env: &mut JNIEnv, id: u64) {
+pub(crate) fn post_async_poll_to_main(env: &mut JNIEnv, id: u64) -> bool {
     let mh = main_handler();
-    crate::imp::async_executor::construct_and_post_async_poll(env, mh.handler.as_obj(), id);
+    crate::imp::async_executor::construct_and_post_async_poll(env, mh.handler.as_obj(), id)
 }
 
 struct AndroidScheduler;

@@ -667,33 +667,63 @@ mod fetch {
         }
     }
 
+    /// Room a fetch's local frame reserves up front: the URL, connection,
+    /// stream, read buffer, encoded `byte[]`, bitmap and a header pair or
+    /// two. A hint; ART grows a frame past it.
+    const FETCH_LOCAL_FRAME: i32 = 16;
+
     fn fetch_and_decode(url: &str) -> Fetched {
         // `with_env` attaches this worker to the JVM permanently (detached
         // on thread exit). Only platform classes are touched here, which
         // the system class loader a native thread gets can resolve.
+        //
+        // The worker never returns to Java, so no JNI frame pop frees the
+        // local references a fetch makes: without a frame of its own each
+        // fetch kept its connection, stream, encoded `byte[]` and decoded
+        // `Bitmap` reachable for the life of the process. The frame frees
+        // them on return; the bitmap leaves as a `GlobalRef`. A panic is
+        // caught inside the frame, so it still pops.
         crate::imp::with_env(|env| {
-            let result = (|| -> Result<Fetched, String> {
-                let bytes = http_get(env, url)?;
-                if image_source::looks_like_svg(&bytes) {
-                    return Ok(Fetched::Svg(bytes));
-                }
-                let (bitmap, natural) = decode_bitmap(env, &bytes)
-                    .ok_or_else(|| format!("{url}: bytes are not a decodable image"))?;
-                let bitmap = env.new_global_ref(bitmap).map_err(|e| e.to_string())?;
-                Ok(Fetched::Bitmap { bitmap, natural })
-            })();
-            // Any throwing JNI call leaves its exception PENDING; a worker
-            // that returns to its loop (or exits) with one pending crashes
-            // the process.
-            let pending = take_pending_exception(env);
-            match result {
-                Ok(f) => f,
-                Err(e) => Fetched::Failed(match pending {
-                    Some(ex) => format!("{url}: {ex}"),
-                    None => e,
-                }),
-            }
+            let framed = env.with_local_frame(FETCH_LOCAL_FRAME, |env| -> jni::errors::Result<Fetched> {
+                let fetched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fetch_in_frame(env, url)));
+                Ok(fetched.unwrap_or_else(|_| {
+                    // A JNI call that threw before the panic leaves its
+                    // exception pending, which crashes the worker's loop.
+                    let _ = env.exception_clear();
+                    Fetched::Failed(format!("fetch of {url} panicked"))
+                }))
+            });
+            framed.unwrap_or_else(|err| {
+                // No frame (out of memory, with the error pending).
+                let _ = env.exception_clear();
+                Fetched::Failed(format!("{url}: {err}"))
+            })
         })
+    }
+
+    /// The fetch itself, in the frame [`fetch_and_decode`] opened.
+    fn fetch_in_frame(env: &mut JNIEnv, url: &str) -> Fetched {
+        let result = (|| -> Result<Fetched, String> {
+            let bytes = http_get(env, url)?;
+            if image_source::looks_like_svg(&bytes) {
+                return Ok(Fetched::Svg(bytes));
+            }
+            let (bitmap, natural) = decode_bitmap(env, &bytes)
+                .ok_or_else(|| format!("{url}: bytes are not a decodable image"))?;
+            let bitmap = env.new_global_ref(bitmap).map_err(|e| e.to_string())?;
+            Ok(Fetched::Bitmap { bitmap, natural })
+        })();
+        // Any throwing JNI call leaves its exception PENDING; a worker
+        // that returns to its loop (or exits) with one pending crashes
+        // the process.
+        let pending = take_pending_exception(env);
+        match result {
+            Ok(f) => f,
+            Err(e) => Fetched::Failed(match pending {
+                Some(ex) => format!("{url}: {ex}"),
+                None => e,
+            }),
+        }
     }
 
     /// `HttpURLConnection` GET → body bytes. Errors carry a short reason;

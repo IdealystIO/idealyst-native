@@ -29,16 +29,26 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
 
-use jni::objects::{JObject, JValue};
+use jni::objects::{GlobalRef, JMethodID, JObject, JValue};
 use jni::sys::jlong;
 use jni::JNIEnv;
 use runtime_shared::driver::AsyncExecutor;
 
 use super::with_env;
 use crate::imp::scheduler::post_async_poll_to_main;
+use crate::wake_queue::WakeQueue;
+
+/// The tasks with a poll posted and not yet started: a task's wakes
+/// before its poll runs post one poll between them.
+static QUEUED: WakeQueue = WakeQueue::new();
+
+/// Room the frame a wake posts its poll in reserves up front: the class
+/// lookup on the first wake and the runnable. A hint; ART grows a frame
+/// past it.
+const POLL_LOCAL_FRAME: i32 = 4;
 
 runtime_tls::thread_local! {
     /// Pending futures keyed by id. Lives on the main thread only — `spawn`
@@ -54,6 +64,13 @@ runtime_tls::thread_local! {
 /// (first install wins). Called from [`crate::imp::scheduler::install_scheduler`].
 pub fn install_async_executor() {
     runtime_shared::driver::install_async_executor(Box::new(AndroidAsyncExecutor));
+    // Look `RustAsyncPoll` up now, on main, so no wake pays for it.
+    with_env(|env| {
+        let _ = env.with_local_frame(POLL_LOCAL_FRAME, |env| -> jni::errors::Result<()> {
+            async_poll_class(env);
+            Ok(())
+        });
+    });
 }
 
 struct AndroidAsyncExecutor;
@@ -147,9 +164,28 @@ impl Wake for TaskWaker {
 /// `with_env` attaches the calling (possibly background) thread to the JVM
 /// so we can construct the runnable; `Handler.post` is thread-safe and does
 /// the actual main-thread marshal.
+///
+/// A wake while the task's last poll is still queued posts nothing: that
+/// poll has yet to run and sees what this wake reports (`QUEUED`).
+///
+/// The post runs in a local frame of its own. The waking thread may never
+/// return to Java (an image worker, a Rust-driven loop), and then no JNI
+/// frame pop would free the runnable made here, one per wake.
 fn dispatch_poll(id: u64) {
+    if !QUEUED.claim(id) {
+        return;
+    }
     with_env(|env| {
-        post_async_poll_to_main(env, id);
+        let posted = env.with_local_frame(POLL_LOCAL_FRAME, |env| -> jni::errors::Result<bool> {
+            Ok(post_async_poll_to_main(env, id))
+        });
+        if !matches!(posted, Ok(true)) {
+            // No frame (out of memory), or the looper refused the runnable
+            // (it is quitting): no poll will run to release the claim, so
+            // release it here and let the next wake try.
+            let _ = env.exception_clear();
+            QUEUED.release(id);
+        }
     });
 }
 
@@ -170,6 +206,8 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustAsyncPoll_nativePoll(
     _this: JObject,
     id: jlong,
 ) {
+    // Released before the poll runs, so a wake during it posts the next.
+    QUEUED.release(id as u64);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         poll_task(id as u64)
     }));
@@ -185,29 +223,60 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustAsyncPoll_nativePoll(
 /// Lives here (rather than in `scheduler.rs`) so the runnable-construction
 /// detail sits next to its sole consumer; the scheduler only needs to expose
 /// the cached main `Handler`. Split into a named fn so the JValue marshalling
-/// reads clearly at the one call site in `dispatch_poll`.
+/// reads clearly at the one call site in `dispatch_poll`. Returns whether
+/// the looper took the runnable; a thrown `post` leaves its exception
+/// pending for the caller to clear.
 pub(crate) fn construct_and_post_async_poll(
     env: &mut JNIEnv,
     handler: &JObject,
     id: u64,
-) {
-    // `find_app_class` (not `env.find_class`): this runs on whatever thread
-    // the `TaskWaker` fired on — often a background worker — where a bare
-    // `find_class` resolves against the system classloader and can't see
-    // `io.idealyst.*`, aborting the process with `ClassNotFoundException`.
-    let class = crate::imp::find_app_class(env, "io/idealyst/runtime/RustAsyncPoll")
-        .expect("RustAsyncPoll class missing — bundle the kotlin runtime");
-    let runnable = env
-        .new_object(&class, "(J)V", &[JValue::Long(id as jlong)])
-        .expect("new RustAsyncPoll failed");
+) -> bool {
+    let poll = async_poll_class(env);
+    // SAFETY: `ctor` is `RustAsyncPoll(long)`, looked up on `poll.class`
+    // itself (kept alive by the global reference), and the one argument is
+    // that `long`.
+    let runnable = unsafe {
+        env.new_object_unchecked(&poll.class, poll.ctor, &[JValue::Long(id as jlong).as_jni()])
+    }
+    .expect("new RustAsyncPoll failed");
     // `Handler.post(Runnable)` is thread-safe — callable from any thread,
     // which is exactly why it's the right cross-thread → main marshal here.
     // We hold no extra ref: the looper's message queue retains the runnable
     // until it drains it on the main thread.
-    let _ = env.call_method(
+    env.call_method(
         handler,
         "post",
         "(Ljava/lang/Runnable;)Z",
         &[JValue::Object(&runnable)],
-    );
+    )
+    .and_then(|took| took.z())
+    .unwrap_or(false)
+}
+
+/// `RustAsyncPoll` and its `(long)` constructor, looked up once.
+struct AsyncPollClass {
+    class: GlobalRef,
+    ctor: JMethodID,
+}
+
+static ASYNC_POLL_CLASS: OnceLock<AsyncPollClass> = OnceLock::new();
+
+/// The cached `RustAsyncPoll`, looked up on first use: by
+/// [`install_async_executor`] on main, so a wake (often on a background
+/// thread, where finding an app class is a `ClassLoader.loadClass` call
+/// through Java) never looks it up. `find_app_class`, not
+/// `env.find_class`: off main a bare `find_class` resolves against the
+/// system class loader, can't see `io.idealyst.*`, and aborts the process
+/// with `ClassNotFoundException`. The local references the lookup makes
+/// belong to the caller's frame.
+fn async_poll_class(env: &mut JNIEnv) -> &'static AsyncPollClass {
+    ASYNC_POLL_CLASS.get_or_init(|| {
+        let class = crate::imp::find_app_class(env, "io/idealyst/runtime/RustAsyncPoll")
+            .expect("RustAsyncPoll class missing — bundle the kotlin runtime");
+        let ctor = env
+            .get_method_id(&class, "<init>", "(J)V")
+            .expect("RustAsyncPoll(long) constructor missing");
+        let class = env.new_global_ref(&class).expect("new_global_ref(RustAsyncPoll)");
+        AsyncPollClass { class, ctor }
+    })
 }
