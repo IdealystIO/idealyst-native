@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Review (waiting for Nicho: Q-1 to Q-5 and approval) |
-| Version | 0.1.0 |
+| Status | Approved (D-10), ready to build |
+| Version | 0.2.0 |
 | Author | Test panel spec worker (Opus 5.6), 2026-12-31 |
 | LumiTask | [#4383](https://lumitask.app/lumi/idealyst/t/4383) |
 | Design | Section 5, drawn as text grids |
@@ -65,7 +65,8 @@ Words used below:
 ### 2.1 Business rules
 
 - **BR-1** With no panel and no `--events-file`, stdout and stderr MUST be the
-  bytes they are today, with the children's stdio inherited as today.
+  bytes they are today, with the children's stdio inherited as today. A run
+  stopped with Ctrl-C is the one exception (D-15).
 - **BR-2** The panel MUST NOT change what runs. The tests, their order, the
   processes they share and the workers they land on are the plain run's.
 - **BR-3** Every planned test MUST have a box from the time the plan is known,
@@ -280,9 +281,9 @@ None.
 
   | Flag or variable | Does |
   |---|---|
-  | `--interactive` | asks for the panel (Q-1) |
+  | `--interactive` | asks for the panel (D-11) |
   | `IDEALYST_TEST_UI=panel` or `plain` | overrides the flag either way |
-  | `--events-file <path>` | writes every event as a JSON line (Q-4) |
+  | `--events-file <path>` | writes every event as a JSON line (D-14) |
   | `NO_COLOR`, set and not empty | the panel draws no color |
 
   - The panel needs stdin and stdout to be terminals and `TERM` not to be
@@ -332,7 +333,9 @@ None.
 
   - `request` sets the flag and sends SIGTERM to the process group of each
     watched child: cargo, hooks other than `--after`, and test processes.
-    Those children lead their own groups when the panel is open.
+    Those children lead their own groups when the panel is open. In a plain
+    run they stay in the runner's group, where Ctrl-C reaches them, and
+    `request` signals each by its pid.
   - `check` is called on each pass of every wait: `wait_for_registration`,
     `wait_for_session_web_server`, `wait_for_web_server`,
     `wait_for_initial_build`, `wait_until_ready`, `WorkerTemplate::read` and
@@ -346,13 +349,13 @@ None.
     JUnit file name it.
   - On Windows there are no process groups to signal: the tests in progress
     finish first.
-  - Serves: UC-5, BR-8, BR-9.
+  - Serves: UC-5, BR-8, BR-9, D-15.
 
 - **API-8 Rounds.** `test::run` splits into preparing (arguments, plan, keys,
   ports), which happens once, and `run_round(&Prepared, Option<&[Pick]>)`.
 
   - A round builds the suite, runs `--before`, runs the jobs and runs
-    `--after`. A rerun is the same function with picks (Q-2).
+    `--after`. A rerun is the same function with picks (D-12).
   - Picks drop the columns, launches and jobs with nothing in them.
     `planned_tests` keeps only the picked names, and `select_tests` then always
     names its tests with `--exact`.
@@ -644,7 +647,7 @@ WP-1, so a second worker MAY take it once those types have landed. Model:
 Sonnet (`routine`). A strong model reviews, and runs T-15 and T-16.
 
 - **WP-1 Events from the runner**
-  - Implements: API-1, API-2, API-3, API-4, `--events-file` from API-5 (Q-4);
+  - Implements: API-1, API-2, API-3, API-4, `--events-file` from API-5 (D-14);
     BR-1, BR-2, BR-3, BR-5; UC-7.
   - Owns: `crates/dev/events/` (new `src/test_run.rs`),
     `crates/dev/robot-test/src/harness.rs` and its re-export,
@@ -702,7 +705,7 @@ Sonnet (`routine`). A strong model reviews, and runs T-15 and T-16.
     - Update the crate's description in `Cargo.toml`, but not its version.
 - **WP-3 Joining them: `--interactive`, stopping and reruns**
   - Implements: the rest of API-5, API-7, API-8; UC-1 to UC-6; BR-8, BR-9,
-    BR-11; Q-5.
+    BR-11; D-15.
   - Owns: `crates/tools/cli/src/cmd/test.rs`, `cmd/test/`, new
     `cmd/test/stop.rs`, `crates/tools/cli/src/dev_log.rs`. May touch
     `cmd/dev.rs` for `resolve_ui`'s call and `StderrToLog`'s visibility. The
@@ -758,42 +761,31 @@ Sonnet (`routine`). A strong model reviews, and runs T-15 and T-16.
 - **D-9** Section 5 was filled by the spec's author. Why: the manager's brief
   asked for the layout and a mockup in the spec. By: manager.
 
-Each question has a pick, so approving the spec with "your picks" settles all
-five.
+- **D-10** The spec is approved with the author's pick for each question. By:
+  Nicho, 2026-12-31, in the manager's session: "Approve with its picks
+  (Recommended)". The option he chose read: "Q-1: only with --interactive. Q-2:
+  code on disk. Q-3: exit 0 and named. Q-4: yes, --events-file. Q-5: yes, clean
+  up. Then the spec is approved, ready to build."
+- **D-11** (Q-1) The panel opens only with `--interactive` or
+  `IDEALYST_TEST_UI=panel`, as `idealyst dev`'s does. Why: it stays open at the
+  end, so a script or git hook run from a terminal would hang if it opened by
+  itself. By: Nicho (D-10).
+- **D-12** (Q-2) A rerun tests the code on disk now. It builds the suite and
+  the app again, then runs the failed tests. Why: you can fix a test and press
+  `r`. By: Nicho (D-10).
+- **D-13** (Q-3) If every failed test passes on a rerun, the run exits 0 and
+  the summary names those tests. Why: it fits D-12, and CI has no panel, so a
+  flaky test can't get through there this way. By: Nicho (D-10).
+- **D-14** (Q-4) `--events-file` is part of this work. Why: `idealyst dev` has
+  the same flag, and it lets a real run be checked without a terminal (T-15).
+  By: Nicho (D-10).
+- **D-15** (Q-5) Ctrl-C in a plain run uses API-7's stop too: teardown, the
+  `--after` hooks, then exit 130. Why: today there is no handler, and `idealyst
+  dev` runs in its own process group. From reading the code, the session is
+  left running and holds the `test` key against the next run. That hasn't been
+  confirmed by running it, so WP-3 checks it first. By: Nicho (D-10).
 
-- **Q-1 When does the panel open?** Owner: Nicho. Blocks: WP-3.
-  - A) Only with `--interactive` or `IDEALYST_TEST_UI=panel`, as `idealyst dev`
-    does. **Pick.** The panel stays open at the end, so a script or git hook
-    run from a terminal would hang if it opened by itself.
-  - B) Always on a terminal, with `--plain` to turn it off. You never have to
-    ask for it, but `idealyst test && …` waits for `q`.
-  - Switching from A to B later is a one-line change.
-- **Q-2 What does a rerun test?** Owner: Nicho. Blocks: WP-3.
-  - A) The code on disk now: it builds the suite and app again, then runs the
-    failed tests. **Pick.** You can fix a test and press `r`. With nothing
-    changed the builds have little to do, but the app does start again.
-  - B) The same build as the first round. Results are from one version of the
-    code, but a fix needs a new run, and the app must stay up or skip building.
-- **Q-3 If a failed test passes on a rerun, does the run pass?** Owner: Nicho.
-  Blocks: WP-3.
-  - A) Yes, exit 0, and the summary names the tests that needed a rerun.
-    **Pick.** It fits Q-2 A, where you fix and rerun. CI has no panel, so no
-    flaky test gets through there this way.
-  - B) No. Any failure in the first round makes the exit code non-zero.
-- **Q-4 Add `--events-file` as well?** Owner: Nicho. Blocks: WP-1.
-  - A) Yes. **Pick.** You didn't ask for it. `idealyst dev` has the same flag,
-    the sink exists, and it lets a real run be checked without a terminal
-    (T-15).
-  - B) No. The events feed only the panel, and T-15 needs a test-only hook.
-- **Q-5 Should Ctrl-C in a plain run clean up too?** Owner: Nicho. Blocks:
-  WP-3.
-  - Today `idealyst test` has no Ctrl-C handler, and it starts `idealyst dev`
-    in its own process group. From reading the code, Ctrl-C ends the runner and
-    leaves that session running, which would hold the `test` key against the
-    next run, and `--after` hooks don't run. I haven't run it to confirm.
-  - A) Yes, use API-7's stop there as well. **Pick.** It is the same handler.
-    It changes plain mode only on Ctrl-C: teardown, then exit 130.
-  - B) No, leave it, and file it separately.
+No open questions. Q-1 to Q-5 are settled by D-11 to D-15.
 
 ## 10 Alternatives considered
 
@@ -815,3 +807,4 @@ five.
 ## Changelog
 
 - 0.1.0 2026-12-31: first draft.
+- 0.2.0 2026-12-31: approved by Nicho; Q-1 to Q-5 became D-11 to D-15.
