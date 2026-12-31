@@ -328,17 +328,36 @@ fn follow_value(preview: Rc<Preview>, i: usize, value: Ex, state: State, first: 
     });
 }
 
-/// Build a native component, with the host told whose it is ([`Host::on_native`]).
+/// Build a native component, with the host told whose it is ([`Host::on_native`]):
+/// while its body runs, and again while what it returned is mounted, which is
+/// when a reactive text or an effect first runs.
 ///
 /// [`Host::on_native`]: super::Host::on_native
-fn telling(cx: &Cx, path: &str, build: impl FnOnce() -> Element) -> Element {
-    let Some(tell) = &cx.on_native else { return build() };
-    let around = cx.building.replace(Some(path.to_string()));
-    tell(Some(path));
+fn telling(cx: &Rc<Cx>, path: &str, build: impl FnOnce() -> Element) -> Element {
+    if cx.on_native.is_none() {
+        return build();
+    }
+    let around = tell(cx, Some(path.to_string()));
     let built = build();
-    tell(around.as_deref());
-    cx.building.replace(around);
-    built
+    tell(cx, around);
+    let (cx, path) = (cx.clone(), path.to_string());
+    let mounting: runtime_scene::RealizeHook = Rc::new(move || {
+        let around = tell(&cx, Some(path.clone()));
+        let cx = cx.clone();
+        Box::new(move || {
+            tell(&cx, around);
+        })
+    });
+    runtime_scene::with_realize_hook(built, mounting)
+}
+
+/// Tell the host that `now` is the native node being built, and give the one
+/// that was.
+fn tell(cx: &Cx, now: Option<String>) -> Option<String> {
+    if let Some(tell) = &cx.on_native {
+        tell(now.as_deref());
+    }
+    cx.building.replace(now)
 }
 
 /// The box's greys: fixed, so they read on a light page and a dark one

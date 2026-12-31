@@ -424,8 +424,8 @@ impl Frame {
     }
 
     /// The frame's drawing. `on_native` hears which native node's component
-    /// is being built ([`Host::on_native`]). A `navigate` in an app's screen asks for that
-    /// route (`back` for the one before); a slot function or a navigate
+    /// is being built or mounted ([`Host::on_native`]). A `navigate` in an
+    /// app's screen asks for that route (`back` for the one before); a slot function or a navigate
     /// outside an app is noted by the interpreter.
     pub fn view(self: &Rc<Self>, on_native: Rc<dyn Fn(Option<&str>)>) -> Element {
         let report = |key: &'static str| -> Rc<dyn Fn(&str, &[V])> {

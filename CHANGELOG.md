@@ -60,9 +60,11 @@ releases.
   - A build that fails keeps the last one and lists the compiler's errors. A
     missing `idealyst` command or web target is said with the command that
     installs it.
-  - A component that panics is boxed with its message and the rest draws. A
-    renderer that speaks another protocol than the page gives way to the stock
-    one, and the page says which side to update.
+  - A component that panics, as it is built or as it mounts, is boxed with its
+    message and the rest draws. A panic no component can be named for (in a
+    press handler, say) shows its message, and the next save loads new
+    frames. A renderer that speaks another protocol than the page gives way to
+    the stock one, and the page says which side to update.
   - It needs the `idealyst` CLI on the server's `PATH` and the
     `wasm32-unknown-unknown` target, and a framework release that has
     `design-preview`.
@@ -76,14 +78,15 @@ releases.
   names the native node that caused it.
 
 - **A host knows which native component stopped a drawing** (`design-live`
-  minor; spec 3868 WP-X13, #4370). `v3::Host::on_native` is told a native
-  node's path before its component is built and what is around it after, so a
-  panic can be put down to it and the path given to `Host::boxed`. A `Host`
-  written field by field without `..Host::default()` needs the new field.
+  major; spec 3868 WP-X13, #4370). `v3::Host::on_native` is told a native
+  node's path before its component is built, and again before it mounts, and
+  what is around it after each, so a panic can be put down to it and the path
+  given to `Host::boxed`. A `Host` written field by field without
+  `..Host::default()` needs the new field.
 
 - **The preview host rebuilds only when hand-written Rust changed**
-  (`design-mcp` major, `design-source`, `catalog-scan` and
-  `runtime-macros-parse` minor; spec 3868 WP-X13, #4370, #4364).
+  (`design-mcp` and `catalog-scan` major, `runtime-macros-parse` minor,
+  `design-source`; spec 3868 WP-X13, #4370, #4364).
   `design_preview --project-host` rebuilt after any edit under the project's
   `src/`, a declarative component's included, and missed an edit in another
   crate of the workspace or a `Cargo.toml`. It now compares the project's

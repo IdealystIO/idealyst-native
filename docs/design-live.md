@@ -149,10 +149,12 @@ accessible name. The drawing also notes why, which `design_preview
 - `boxed` maps a path to an error message and draws the box for it although
   it is linked: "This node is native and stopped with an error: {message}".
 
-`on_native` is told a native node's path just before its component is built,
-and what is being built around it (`None` for nothing) after. If building
-panics, the last path it was told is the component that did it. A host that
-can't unwind, as on the web, puts that path in `boxed` and draws again.
+`on_native` is told a native node's path just before its component is built
+and again before it is mounted, and what is around it (`None` for nothing)
+after each. A reactive text or an effect first runs as it is mounted. If the
+drawing panics, the last path it was told is the component that did it. A host
+that can't unwind, as on the web, puts that path in `boxed` and draws again.
+It isn't told of later work, such as a press handler's.
 
 ```rust
 let host = Host {

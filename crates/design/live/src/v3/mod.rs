@@ -142,11 +142,12 @@ pub struct Host {
     /// Native paths, as placements spell them, to draw as the box although
     /// this host links them, each with the error it stopped with.
     pub boxed: BTreeMap<String, String>,
-    /// Told a native node's path just before its component is built, and
-    /// what was being built around it (`None` outside every native node)
-    /// after. When a build panics, the last path told is the component that
-    /// did it: a host that can't unwind (wasm) puts it in [`boxed`] and draws
-    /// again.
+    /// Told a native node's path just before its component is built and again
+    /// before what it returned is mounted, and what was around it (`None`
+    /// outside every native node) after each. When a drawing panics, the last
+    /// path told is the component that did it: a host that can't unwind (wasm)
+    /// puts it in [`boxed`] and draws again. Later work (an event handler, an
+    /// effect running again) tells nothing.
     ///
     /// [`boxed`]: Self::boxed
     pub on_native: Option<Rc<dyn Fn(Option<&str>)>>,
@@ -361,7 +362,7 @@ pub(crate) struct Cx {
     pub native_box: Option<Rc<dyn Fn(&NativeBox) -> String>>,
     pub boxed: BTreeMap<String, String>,
     pub on_native: Option<Rc<dyn Fn(Option<&str>)>>,
-    /// The native node being built.
+    /// The native node being built or mounted.
     pub building: RefCell<Option<String>>,
     /// Live drawings: bumped once a new revision is in place.
     pub revision: Option<runtime_core::Signal<u64>>,

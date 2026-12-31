@@ -530,7 +530,8 @@ fn a_boxed_native_node_draws_its_error_and_the_rest_draws() {
     });
     let drawn = mount(request(upload.clone(), BTreeMap::new()));
     assert!(drawn.shows("Sales") && drawn.shows("new") && !drawn.shows("stopped with an error"));
-    assert_eq!(*drawn.native.borrow(), [Some(badge.to_string()), None]);
+    let once = [Some(badge.to_string()), None];
+    assert_eq!(*drawn.native.borrow(), [once.clone(), once].concat(), "built, then mounted");
 
     // As the page sends it.
     let boxed: Request = serde_json::from_value(json!({"source": upload.to_string(), "boxed": {badge: "no store in context"}})).unwrap();

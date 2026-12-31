@@ -37,6 +37,17 @@ pub fn FussyChart(#[prop(static)] fail: bool) -> Element {
     ui! { text { "drawn" } }
 }
 
+/// One that fails when its text is first read, as it is mounted.
+#[component]
+pub fn LateChart(#[prop(static)] fail: bool) -> Element {
+    ui! {
+        text { move || {
+            assert!(!fail, "no rows");
+            "drawn".to_string()
+        } }
+    }
+}
+
 /// One with room for others.
 #[component]
 pub fn ChartFrame(children: Vec<Element>) -> Element {
@@ -141,30 +152,48 @@ fn a_boxed_path_draws_the_box_although_it_is_linked() {
     assert_eq!(notes.len(), 1, "{notes:?}");
 }
 
+/// A screen drawn with `chart` in a [`ChartFrame`], by a host that notes what
+/// it is told.
+fn draw_in_frame(chart: &str, fail: bool) -> (String, String, Vec<String>) {
+    let frame = linked("ChartFrame");
+    TOLD.take();
+    SEEN.take();
+    let nested = json!([{"id": "in", "c": chart, "native": true, "props": {"fail": {"bool": fail}}}]);
+    let def = json!({"format": 3, "kind": "screen", "name": "Sales", "body": [{"id": "f", "c": frame, "native": true, "children": nested}]});
+    let mut rev = Revision::single("design/sales.screen.json", Definition::load(&def.to_string()).unwrap(), None);
+    rev.natives.insert(frame, Vec::new());
+    rev.natives.insert(chart.to_string(), vec!["fail".into()]);
+    let host = Host { on_native: Some(Rc::new(|path| TOLD.with_borrow_mut(|t| t.push(path.map(str::to_string))))), ..Host::default() };
+    still(rev, host)
+}
+
 /// The path a host is told while a component's body runs is that component's,
 /// inside another native node too, so a panic can be put down to it.
 #[test]
 fn a_host_is_told_which_native_node_is_being_built() {
-    let (frame, chart) = (linked("ChartFrame"), linked("FussyChart"));
-    let draw = |fail: bool| {
-        TOLD.take();
-        SEEN.take();
-        let nested = json!([{"id": "in", "c": chart, "native": true, "props": {"fail": {"bool": fail}}}]);
-        let def = json!({"format": 3, "kind": "screen", "name": "Sales", "body": [{"id": "f", "c": frame, "native": true, "children": nested}]});
-        let mut rev = Revision::single("design/sales.screen.json", Definition::load(&def.to_string()).unwrap(), None);
-        rev.natives.insert(frame.clone(), Vec::new());
-        rev.natives.insert(chart.clone(), vec!["fail".into()]);
-        let host = Host { on_native: Some(Rc::new(|path| TOLD.with_borrow_mut(|t| t.push(path.map(str::to_string))))), ..Host::default() };
-        still(rev, host)
-    };
-    let (_, html, _) = draw(false);
+    let chart = linked("FussyChart");
+    let (_, html, _) = draw_in_frame(&chart, false);
     assert!(html.contains("drawn"), "{html}");
     assert_eq!(SEEN.take(), [Some(chart.clone())]);
     assert_eq!(TOLD.with_borrow(|t| t.last().cloned()), Some(None), "nothing is being built once the page is drawn");
 
-    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(true)));
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw_in_frame(&chart, true)));
     assert!(panicked.is_err());
     assert_eq!(TOLD.with_borrow(|t| t.last().cloned()), Some(Some(chart.clone())));
+}
+
+/// UC-8: only a component's body was told of, so one that failed as it was
+/// mounted had no name, and the studio's frames went blank for good.
+#[test]
+fn regression_a_native_node_that_fails_as_it_mounts_is_named() {
+    let chart = linked("LateChart");
+    let (_, html, _) = draw_in_frame(&chart, false);
+    assert!(html.contains("drawn"), "{html}");
+    assert_eq!(TOLD.with_borrow(|t| t.last().cloned()), Some(None), "nothing is being mounted once the page is drawn");
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw_in_frame(&chart, true)));
+    assert!(panicked.is_err());
+    assert_eq!(TOLD.with_borrow(|t| t.last().cloned()), Some(Some(chart)));
 }
 
 #[test]
