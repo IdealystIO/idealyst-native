@@ -283,11 +283,14 @@ where
             swap_to(Box::new(move || build()));
         }
 
-        // Load outcome mailbox + tick. The continuation only writes
-        // these (module docs: no nodes, no ambient API); the swap
-        // effect below consumes them under the flush.
-        type Outcome = Result<crate::prims::lazy::LazyBodyThunk, String>;
-        let pending: Rc<RefCell<Option<Outcome>>> = Rc::new(RefCell::new(None));
+        // Mailbox + tick. The load's continuation and the retry handle
+        // only write these (module docs: no nodes, no ambient API); the
+        // swap effect below consumes them under the flush.
+        enum Step {
+            Loaded(Result<crate::prims::lazy::LazyBodyThunk, String>),
+            Retry,
+        }
+        let pending: Rc<RefCell<Option<Step>>> = Rc::new(RefCell::new(None));
         let tick = signal(0u64);
 
         // Flipped when the enclosing subtree tears down: `tick` was
@@ -327,62 +330,58 @@ where
                     if cancelled.get() {
                         return; // subtree gone — abandon the load
                     }
-                    *pending.borrow_mut() = Some(outcome);
+                    *pending.borrow_mut() = Some(Step::Loaded(outcome));
                     tick.update(|n| n + 1);
                 });
             })
         };
 
-        // Retry plumbing — a weak holder: the error UI's retry handle reaches `retry_holder` weakly, so
-        // the cycle `swap effect → retry → show_loading/run_load` can't
-        // leak; after teardown a lingering retry upgrades to nothing.
-        let retry_holder: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-        let retry_weak: Rc<dyn Fn()> = {
-            let holder = Rc::downgrade(&retry_holder);
+        // The error UI's retry handle. It is called from an event handler,
+        // which has no owner for what the loading UI creates, so it posts to
+        // the mailbox like a finished load does and the swap effect builds.
+        // After teardown it does nothing.
+        let retry: Rc<dyn Fn()> = {
+            let pending = pending.clone();
+            let cancelled = cancelled.clone();
             Rc::new(move || {
-                if let Some(h) = holder.upgrade() {
-                    let f = h.borrow().clone();
-                    if let Some(f) = f {
-                        f();
-                    }
+                if cancelled.get() {
+                    return;
                 }
+                *pending.borrow_mut() = Some(Step::Retry);
+                tick.update(|n| n + 1);
             })
         };
-        {
-            let show_loading = show_loading.clone();
-            let run_load = run_load.clone();
-            *retry_holder.borrow_mut() = Some(Rc::new(move || {
-                show_loading();
-                run_load();
-            }));
-        }
 
         // The swap effect: consumes the mailbox when the tick commits.
         // Construction runs inside `component_scope` (in `swap_to`) so
         // state the chunk creates eagerly (an External extension
         // allocating signals in its constructor) is owned by the chunk
-        // subtree (prims/lazy.rs module docs). Owns `mounted` + `retry_holder`
-        // for teardown.
+        // subtree (prims/lazy.rs module docs). Owns `mounted` for teardown.
+        let reload = run_load.clone();
         let _swap = effect(move || {
             let _ = tick.get();
-            let _keep = (&retry_holder, &mounted);
-            let Some(outcome) = pending.borrow_mut().take() else {
+            let _keep = &mounted;
+            let Some(step) = pending.borrow_mut().take() else {
                 return;
             };
-            untrack(|| match outcome {
-                Ok(thunk) => {
+            untrack(|| match step {
+                Step::Retry => {
+                    show_loading();
+                    reload();
+                }
+                Step::Loaded(Ok(thunk)) => {
                     swap_to(thunk);
                     if let Some(cb) = on_state.as_ref() {
                         cb(LazyState::Rendered);
                     }
                 }
-                Err(message) => {
+                Step::Loaded(Err(message)) => {
                     if let Some(cb) = on_state.as_ref() {
                         cb(LazyState::Error(message.clone()));
                     }
                     match error.as_ref() {
                         Some(build_err) => {
-                            let err = LazyError::__new(message, retry_weak.clone());
+                            let err = LazyError::__new(message, retry.clone());
                             let build_err = build_err.clone();
                             swap_to(Box::new(move || build_err(&err)));
                         }

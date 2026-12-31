@@ -279,7 +279,7 @@ fn regression_teardown_mid_load_abandons_chunk() {
 
 /// Load failure paints the error UI (with a live retry handle);
 /// retrying re-mounts the loading UI and re-runs the loader; a
-/// successful second attempt mounts the body (the weak retry holder).
+/// successful second attempt mounts the body.
 #[test]
 fn error_ui_mounts_and_retry_reloads() {
     let h = harness(true);
@@ -345,6 +345,60 @@ fn error_ui_mounts_and_retry_reloads() {
         states.borrow()
     );
     drop(realized);
+}
+
+/// Regression: Retry is pressed from an event handler, which runs outside any
+/// build. The loading UI used to be built right there, so one that makes a
+/// signal (any component with a prop does) panicked with
+/// `idealyst[created-outside-build]` and the load never ran again.
+#[test]
+fn regression_retry_from_a_handler_builds_a_loading_ui_with_state() {
+    let h = harness(true);
+    let ready = Rc::new(Cell::new(false));
+    let attempts = Rc::new(Cell::new(0u32));
+    let retry_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+
+    let el = {
+        let attempts = attempts.clone();
+        let retry_slot = retry_slot.clone();
+        lazy_split(gated_loader(ready.clone(), move || {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() == 1 {
+                Err("fetch failed".to_string())
+            } else {
+                Ok(Box::new(|| text_el("chunk-body")) as LazyBodyThunk)
+            }
+        }))
+        .placeholder(|| {
+            let _state = runtime_world::signal(0u32);
+            text_el("loading")
+        })
+        .on_error(move |e| {
+            *retry_slot.borrow_mut() = Some(e.retry());
+            text_el("error-ui")
+        })
+        .into_element()
+    };
+    let realized = h.mount(el);
+    ready.set(true);
+    pump_tasks();
+    h.world.flush();
+    let retry = retry_slot.borrow().clone().expect("error UI received a retry handle");
+    h.clear_ops();
+
+    retry(); // No `world.enter`: a click handler has none.
+    h.world.flush();
+    assert!(h.ops().iter().any(|o| o.contains("text \"loading\"")), "{:?}", h.ops());
+    pump_tasks();
+    h.world.flush();
+    assert!(h.ops().iter().any(|o| o.contains("text \"chunk-body\"")), "{:?}", h.ops());
+
+    // One kept past the boundary does nothing.
+    drop(realized);
+    retry();
+    h.world.flush();
+    pump_tasks();
+    assert_eq!(attempts.get(), 2);
 }
 
 /// Regression: reactive state the chunk creates eagerly during

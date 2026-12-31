@@ -8708,6 +8708,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Retry on a lazy component that failed to load** (`runtime-vocabulary`).
+  `LazyError::retry()` called from a button panicked with
+  `idealyst[created-outside-build]` when the loading UI held a signal or a
+  component with props. It now loads again.
 - **A layout with a CSS-parity pass stays clean between changes**
   (`runtime-layout` patch; #4257). Two cases get a second layout pass for
   browser parity: a `width: %` column under a px `max_width`, and a
