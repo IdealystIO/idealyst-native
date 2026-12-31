@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (approved, D-8 and D-11) |
-| Version | 0.2.1 |
+| Version | 0.3.0 |
 | Author | "Idealyst docs system" session, Opus 5.6 |
 | LumiTask | #4358 https://lumitask.app/lumi/idealyst/p/4358 |
 | Design | Section 5, UI-1 to UI-7. [Mockups](https://claude.ai/artifact/3YcNejqKsTnSdV8yyndDhg), private to Nicho |
@@ -184,8 +184,9 @@ None.
   `pages: &'static [Page]`. `Page` has `route: Route<()>`, `title`, `summary`,
   `headings: &'static [(id, title)]`, `search: &'static str`,
   `sources: &'static [(file, text)]`, `api: &'static [ApiItem]`,
-  `platforms: Option<&'static [Platform]>` (the ones the page's `Platforms`
-  sets; `None` when it has no `Platforms`, which means all) and
+  `links` (the pages its text links to), `sdk` (the crate it documents),
+  `platforms: Option<&'static [&'static str]>` (the props the page's
+  `Platforms` sets; `None` when it has no `Platforms`, which means all) and
   `body: fn() -> Element`. The site provides the open `Page` to the
   components in it. Serves: UC-1, UC-2, UC-4, UC-6.
 - **API-5 `docs_kit::site(crates: Vec<DocsCrate>, hero: Option<Hero>) ->
@@ -323,7 +324,7 @@ for nothing else except the logo's tile.
   18 px, muted; the page's children; previous and next.
 - Text is 16 px with a line height of 1.65, and at most 640 px wide. Examples,
   code, figures and tables use the full 720.
-- `Section`: a 24 px heading with 48 px above it. 20 px separates blocks, 12 px
+- `Section`: a 24 px heading with 48 px above it. 24 px separates blocks, 12 px
   separates paragraphs.
 - Links in text keep the text's colour and are underlined. Yellow is not used
   for them, because it can't be seen as an underline.
@@ -407,8 +408,8 @@ for nothing else except the logo's tile.
 - `Api`: per item, a rule, the signature in code colours, and its doc comment.
   Methods, fields or variants follow, indented beside a rule. An item with
   more than eight shows the first eight and "Show all 14".
-- `Note`: `Alert`, soft, with its stock icon. `info` and `warning` use idea's
-  own tones, in the same text size as the page.
+- `Note`: a soft box with an icon, in the page's own text size. `info` and
+  `warning` use idea's own tones.
 - States: these are static text. `Api` on an item with no doc comment shows the
   signature alone.
 
@@ -603,6 +604,19 @@ runs the integration and e2e tests.
   way. By: author, while designing UI-4.
 - **D-11** The design in section 5 is approved. By: Nicho, choosing "Build it"
   after seeing the mockup, 2026-12-31.
+- **D-12** `Example` and `Figure` are thin declarative wrappers around native
+  boxes, and `Note` is native. Why: a declarative component can't put a prop's
+  value inside another prop ("Copy saved_count.rs") or use one twice, and
+  `Alert` sets its own text size. Pages are written the same way. By: author,
+  while building WP-1.
+- **D-13** Sizes are the theme's own steps: 24 px between blocks instead of 20,
+  and 14 px where the design drew 15. Why: a declarative component's sheet can
+  only read theme tokens, and `lint_project` flags bare sizes. By: author,
+  while building WP-1.
+- **D-14** The site carries a copy of the kit's fonts in `websites/docs-site/fonts`.
+  Why: on web only an app's own `fonts/` is served, not those of the crates it
+  depends on. A docs crate running alone uses the system font. By: author,
+  while building WP-1.
 - **Q-2** Should each page have a "Copy as markdown" button, for pasting into
   an agent? The export already makes that text for pages with a guide. It
   would need the text in the site for every page, which adds to Q-1's size.
@@ -631,3 +645,5 @@ runs the integration and e2e tests.
 - 0.2.0 2026-12-31: design filled by Opus 5.6. API-11, API-12, D-9, D-10, T-12,
   T-13 and Q-2 added; API-4, API-5 and `Figure` changed.
 - 0.2.1 2026-12-31: design approved (D-11); Q-2 waits for WP-3.
+- 0.3.0 2026-12-31: changes from building WP-1 (D-12, D-13, D-14); API-4 gains
+  `links` and `sdk`, and `platforms` holds prop names.
