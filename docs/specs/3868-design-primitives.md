@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.17.0 |
+| Version | 0.18.0 (8.7 and 12.2e are in review; the rest is approved) |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
-| Design | Section 5.15, UI-1 to UI-14, approved (D-58); built by WP-ST1 to WP-ST5 and WP-X9 (12.2c). [Mockups](https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt) |
+| Design | Section 5.15, UI-1 to UI-14, approved (D-58); built by WP-ST1 to WP-ST5 and WP-X9 (12.2c). UI-15 is pending design. [Mockups](https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt) |
 
 This is an architecture spec. It leads with the model and the spike
 evidence; the work breakdown (section 12) uses the tech-spec layout.
@@ -32,6 +32,11 @@ modules, as a direction with no work package yet (D-54, Q-19).
 
 On 2026-12-29 Nicho approved the studio design (5.15, D-58) and settled
 its questions (D-59 to D-62). Section 12.2c holds its work packages.
+
+On 2026-12-31 Nicho asked for the studio to draw a project's hand-written
+components, compiled in, wherever a declarative component places one.
+Section 8.7 describes it and 12.2e holds its work packages (D-89 to D-94,
+LumiTask #4364).
 
 ## 1 Summary
 
@@ -939,7 +944,7 @@ mean two components is an error that names both.
 | `{"eq": [a, b]}`, `{"ne": [a, b]}` | equality of two values of one type |
 | `{"is_set": e}`, `{"is_empty": e}` | optional set, list or text empty |
 | `{"select": [cond, then, else]}` | a value chosen by a condition: the data form of an `if` expression, mostly from a `let` binding (9.2) |
-| `{"call": "app::format::money", "args": [expr…]}` | the result of a marked function that returns a value, such as a formatter (D-55, 8.6; WP-X6) |
+| `{"call": "app::format::money", "args": [expr…]}` | the result of a marked function that returns a value, such as a formatter (D-55, 8.6; WP-X6b) |
 
 `select`'s condition is a bool expression; `then` and `else` have one
 type, which is the result's. It is reactive like every expression: it
@@ -1843,12 +1848,13 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
     file name and "Can't read".
   - **No compiler runs.** A save shows as fast as a JSON one, and an error
     that only `cargo` would find isn't shown here.
-  - **Hand-written Rust** a design places draws as UI-8's dashed box with
-    its path, `app::SalesChart`, at its own size props if it has any, else
-    70 high. It carries "Rust" under **Placed here**, its row there does
-    nothing, and one line follows: "SalesChart is Rust, so it draws as a
-    labelled box here. Your app and design_preview --project-host draw
-    it." Once WP-X6 links a real one in, the box, tag and line go.
+  - **Hand-written Rust** a design places draws as itself when the frame's
+    renderer has it in its native node catalog (8.7), and otherwise as the
+    native node box: UI-8's dashed box, at its own size props if it has
+    any, else 70 high, with its path, `app::SalesChart`, over "This node is
+    native and not in the native node catalog." (D-91, WP-X12). It carries
+    "Rust" under **Placed here**, and its row there does nothing. What the
+    studio offers beside the box is UI-15's.
   - **Token sets and themes** are still JSON until WP-X8c (9.7), so UI-10
     and UI-11 are unchanged. A `#[derive(Tokens)]` struct isn't listed.
   - **A JSON definition left behind** is listed, drawn, and tagged "JSON".
@@ -1892,6 +1898,29 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
   - Off: nothing moves; dots mark what changed.
 - **Two people or tabs** are independent. Nothing here is shared.
 
+#### UI-15 The project's own components
+
+- **Serves:** UC-1, UC-3 to UC-6, UC-8; 8.7; D-89 to D-91. Built by
+  WP-X14.
+- **Pending design.** WP-X14 doesn't start until this item is filled. The
+  design has to cover:
+  - *No build yet:* a design that needs the project renderer shows its
+    native node boxes, and the studio offers **Build** once, away from the
+    boxes, saying that the first build takes minutes and disk space.
+  - *Building,* the first time and later: the drawing on screen stays and
+    works. A later build is quieter than the first.
+  - *Behind:* hand-written Rust changed and the new build isn't ready.
+  - *Failed:* up to three compiler errors with their places, **Copy for
+    your agent** (UI-14) and **Try again**, over a drawing that still works.
+  - *Can't be built here:* the reason and what would fix it.
+  - *A component that stopped with an error,* boxed, with **Try again**.
+  - *An older copy inside:* "SalesChart still shows the old Badge", with
+    **Rebuild** (BR-12).
+  - *The native node catalog,* readable before anything is placed: which
+    hand-written components draw as themselves and which as a box, the
+    project's own included. UI-2 lists a dependency's Rust components, and
+    UI-13 leaves the project's own out of the list.
+
 #### What the studio needs from the server and renderer
 
 | ID | Data | Used by | Without it |
@@ -1905,9 +1934,11 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
 | S-7 | interpreter notes sent to the page as events are | UI-9 "not run here" | only events are logged |
 | S-8 | the root component's seat (24 px) in the renderer, off for `design_preview` | UI-3 | components sit at the edge |
 | S-9 | the dependency crates: the name a placement uses, package, version, and each public component's path, name, whether it is declarative, `file:line` and `errors`; and an upload for `idea_ui::Divider` as for a file | UI-2's crate groups | no crate groups |
+| S-10 | the native node catalog of each renderer the studio can use, by the path a placement uses, and which renderer a design draws with | UI-15; UI-2's and **Placed here**'s "Rust" tags | the box alone says it, after the fact |
+| S-11 | the project renderer's state (API-5) and a way to ask for a build | UI-15 | no **Build**; boxes only |
 
 WP-ST1 builds these (D-61; the slot half of S-5 is WP-ST5), except S-9,
-which is WP-X8a's. Every
+which is WP-X8a's, S-10, which is WP-X12's, and S-11, which is WP-X13's. Every
 "without it" column is a complete studio, which is what a UI item shows
 when the data is absent.
 
@@ -2155,8 +2186,8 @@ Replace: the component path and the primitive path.
 - **Native components** (SDK set, project Rust components, and idea-ui
   components that stay Rust): through the existing previews registry and
   `render_filled`, unchanged (D-16). This is also the seam for
-  capabilities (11.4). A host without the component's crate linked
-  shows a labelled placeholder with its path.
+  capabilities (11.4). A host whose native node catalog lacks the
+  component draws the native node box (8.7).
 - **Expressions** compile once per definition revision into closures
   over the scope's signals (`Fn() -> Value`), so a read is a signal
   read, not a tree walk.
@@ -2209,6 +2240,7 @@ hash).
 |---|---|---|
 | Stock preview (web) | the wasm stock renderer, one iframe per frame, as today; its format-3 path is `crates/design/preview/src/v3.rs` (WP-F, D-34) | definitions are data, so no registration is needed on wasm |
 | Live studio | the same renderer, revisions pushed over the live server | keeps state where the model still declares the same prop values |
+| Live studio, for a design that places the project's hand-written components | the project renderer: the same renderer compiled with the project linked (8.7, WP-X13) | the same upload and revisions; a wrapper edit compiles nothing |
 | Static publish (SSR) | still mode over `backend_ssr::render_document`: `design_live::v3::Pages` is the format-3 `PageSource`, and design-host's `export_site_v3` runs it through the same loop as `export_site` (D-33) | breakpoints and modes are CSS (`@media`, `prefers-color-scheme`), so pages need no script |
 | Project preview (native) | a project host linking the interpreter plus the app's native components; design-host's `render` op takes a format-3 upload with route, mode, theme and props (`design_host::v3::render`, #3910, D-34) | `--project-host` as today |
 | Server-driven UI (later) | an app links the interpreter and fetches definitions | see below |
@@ -2240,8 +2272,8 @@ that code is already compiled in, and the interpreter reaches it by path.
 `PreviewFn` under `(module_path, name)`
 (`crates/runtime/vocabulary/src/previews.rs`), libraries included: an
 `inventory` entry natively, an exported function named in the app's table
-on wasm. That is the registry; there is no second one. WP-X6 closes what
-it lacks for hot reload:
+on wasm. That is the registry; there is no second one. WP-X6a and WP-X6b
+close what it lacks (the first two points are WP-X6a's, D-92):
 - a native component's event passes its payload to the definition's
   actions (today a preview handler takes no arguments and the
   interpreter notes it, `crates/design/live/src/v3/native.rs`);
@@ -2268,7 +2300,7 @@ pub fn show(message: String) { … }
   arguments are types the format has. It returns nothing (an **action**,
   called by a handler) or one value of a type the format has (a **value
   function**, called by an expression, D-55). Anything else is a compile
-  error on the marker. WP-X4 builds the action shape and WP-X6 adds the
+  error on the marker. WP-X4 builds the action shape and WP-X6b adds the
   value shape.
 - A value function has no side effects: it runs again whenever an
   argument changes. The marker can't check that; its doc says so.
@@ -2286,8 +2318,8 @@ pub fn show(message: String) { … }
 **What a host without the code does.** A missing action does nothing and
 a missing value function's result is unset, each with a note. Outside a
 build a tool knows a Rust
-component from the catalog and draws a labelled placeholder, or uses the
-project preview, which builds the project (8.5). A library whose own
+component from the catalog and draws the native node box, or uses a
+renderer built with the project (8.5, 8.7). A library whose own
 components are declarative is drawn in full: its source is found through
 cargo metadata and read like the project's (9.6).
 
@@ -2300,6 +2332,265 @@ binary doesn't have falls back to today's tiers (docs/hot-reload.md), and
 so does one that changes a component's parameters. After that rebuild the
 new name is in the registry. WP-X10 builds this tier; production builds
 have neither the registry nor the interpreter.
+
+### 8.7 The project's own components in the studio
+
+**The question** (Nicho, 2026-12-31): "is it possible to compile a preview
+that gives access to 'system' non-declarative components? E.g if I wrap a
+non declarative component with a declarative implementation, can we render
+it properly as it stands (understanding we couldn't run it without a
+recompiled preview version)".
+
+**The answer.** Yes: compile the studio's renderer with the project linked.
+The wrapper stays data, so editing it compiles nothing. Only hand-written
+Rust compiles, when it changes.
+
+**Words.** A **native node** is a placement with `"native": true`: a
+component written in ordinary Rust, not a declarative one. It has nothing
+to do with iOS or macOS. A **wrapper** is a declarative component that
+places one. The **stock renderer** is the web app the studio's frames show
+today, shipped with design-mcp and built once for everybody. The **project
+renderer** is that same app compiled with one project's crate linked. The
+studio's own page (file list, settings) is not rebuilt: it draws none of
+these components.
+
+**The native node catalog** is the set of components a renderer can build
+from data: every `PreviewFn` compiled into it, which is what
+`runtime_core::previews::preview_fns()` lists (8.6). It belongs to one
+binary, so each surface has its own:
+
+| Surface | Its catalog | Handlers |
+|---|---|---|
+| Studio, stock renderer | idea-ui, idea-ui-layout, idea-ui-nav (`preview/src/web.rs`) | run |
+| Studio, project renderer | those, the project's crate, and every crate the project's Rust uses | run |
+| `design_preview` | the stock renderer's | run, though nothing presses them |
+| `design_preview --project-host` | as the project renderer's, compiled natively | none: a still picture |
+| An app that links design-live | what the app links | run |
+
+Not in any catalog: a generic component (no single type to build, so
+`#[component]` registers nothing), and a crate that no Rust in the project
+names, since rustc doesn't link it.
+
+**What happens today** (read from the code, 2026-12-31):
+- `native::build` (`live/src/v3/native.rs`) looks the path up in the
+  catalog. If it is missing it draws the text `⟨app::SalesChart⟩` and adds
+  a note with the reason. The studio never shows that note: `web.rs` sends
+  it an empty `notes` list. Only `--project-host` prints it.
+- The studio always uses the stock renderer (`DesignService::stock`), so
+  every hand-written project component is that text.
+- `--project-host` rebuilds when any `.rs` file under the project's `src/`
+  has a newer modification time (`host.rs`, `newest_source`). A wrapper
+  edit therefore rebuilds it for nothing, and an edit in another crate of
+  the workspace, or in `Cargo.toml`, doesn't rebuild it at all. It also
+  copies the project's `Cargo.lock` only once, so it keeps old versions
+  after the project updates.
+- Two things are lost between a native node and its wrapper: an event's
+  payload, and the component's state when a bound value changes. WP-X6a
+  fixes both (8.6).
+
+**Business rules.** (Numbered from BR-8: 11.1's BR-7 and DB-6 are
+website-builder's.)
+
+- **BR-8** On every surface above, a native node that the renderer's
+  catalog has MUST draw as itself. On a live surface its own handlers,
+  signals, timers and animations MUST run. What crosses to the wrapper (an
+  event's payload, a bound value that changes) works from WP-X6a.
+- **BR-9** A native node that the catalog lacks MUST draw the **native node
+  box**: a dashed box holding its path and, under it, "This node is native
+  and not in the native node catalog." It MUST NOT draw nothing, and MUST
+  NOT stop the rest of the design from drawing. There is one box, in
+  design-live, for every surface. An app that links design-live MUST be able
+  to replace the sentence.
+- **BR-10** Every surface MUST be able to list its catalog. The list MUST
+  come from what the binary links, never from what the source says it could.
+- **BR-11** A change to declarative items alone MUST NOT start a compiler on
+  any preview surface, `--project-host` included.
+- **BR-12** The studio MUST NOT pass an old drawing off as current. When
+  hand-written Rust has changed since the project renderer was built, it says
+  so until the new one is up. When a hand-written component compiled in an
+  older copy of a declarative one, it says which.
+- **BR-13** The first build for a project MUST wait for a click (D-90).
+  Later builds start by themselves, and only while an open studio page shows
+  a design that needs the project renderer. One build runs at a time, at low
+  priority. "First" means no finished build is on disk, so deleting `target`
+  asks again.
+- **BR-14** A project that doesn't compile, can't compile for the web, or
+  has a component that panics MUST leave the studio working. The last good
+  project renderer stays, else the stock one with boxes.
+- **BR-15** The project renderer's page MUST have the stock renderer's
+  content policy: nothing is fetched from outside the page's own origin
+  except images over https.
+
+**Use cases.**
+
+- **UC-1 See a hand-written component inside a wrapper.** `app::SalesPanel`
+  is declarative and places `app::SalesChart`, which is Rust. A person opens
+  SalesPanel. The panel draws, with a box where the chart goes, and the
+  studio offers **Build**. They press it. The drawing stays usable while
+  cargo runs. The frames then reload with the chart in place, with the same
+  props, route, theme and mode, and hovering or pressing the chart works.
+  - *Clicked twice, or in two tabs:* one build; both tabs follow it.
+  - *`idealyst` isn't on PATH, or the web target isn't installed:* UI-15's
+    "can't be built here", with the command that fixes it.
+- **UC-2 Edit the wrapper.** An agent changes SalesPanel's padding, its
+  sheet, its text, the props it gives the chart, or adds a second chart. The
+  studio redraws within about half a second, as it does today, and no
+  compiler runs. The chart keeps its state unless its own props changed (and
+  then too, from WP-X6a).
+- **UC-3 Edit the hand-written component.** An agent changes SalesChart's
+  body. The old drawing stays, marked behind, while the build runs. Then
+  the frames reload: props, route, theme and mode are kept, and state inside
+  components starts over. A save during the build starts one more when it
+  ends.
+- **UC-4 The Rust doesn't compile.** The studio shows the errors with their
+  places. The last good renderer keeps drawing, and wrapper edits still show.
+  The next save that changes hand-written Rust tries again.
+- **UC-5 A node that isn't in the catalog.** A design places a generic
+  component, or one from a crate no Rust in the project uses. It draws as the
+  box, before and after a build. No build starts over and over for it.
+- **UC-6 Know in advance.** A person, or an agent through `vocabulary`, sees
+  which hand-written components draw as themselves and which as a box, before
+  placing one.
+- **UC-7 Preview with the project host.** An agent edits a wrapper and calls
+  `design_preview --project-host`. The running host draws it at once. After
+  an edit to hand-written Rust, in any crate of the workspace, it rebuilds
+  first and says so.
+- **UC-8 A hand-written component panics,** for example because it reads a
+  context that only the running app provides. Its frame reloads once with
+  that component boxed and the panic's message in the box. The rest draws.
+  **Try again** unboxes it.
+
+**What compiles, and when.**
+
+| The save changes | Studio | `--project-host` |
+|---|---|---|
+| a `design/*.json` file | redraw | redraw |
+| a wrapper: its body, props, sheets, `#[theme]` values | redraw | redraw |
+| a new declarative `.rs` file, and its `mod` line | redraw | redraw |
+| comments, formatting, docs | nothing | nothing |
+| a hand-written component, function or type | build, then reload | build |
+| the same, in a workspace or path crate the project uses | build, then reload | build |
+| `Cargo.toml` or `Cargo.lock` | build, then reload | build |
+| a choice enum, record or sheet that hand-written Rust also names | build, then reload | build |
+| a declarative component that hand-written Rust places | redraw; the copy inside that Rust is old until the next build, and the studio says so | the same |
+| a file Rust includes by macro (`include_str!`), or a build script's input | nothing: **Rebuild** | nothing |
+
+**The rule behind the table** (D-93). A project's *compiled text* is what a
+build would see, without what the interpreter draws from data. Two saves with
+the same compiled text need no build between them. For the project's crate
+and each workspace or path crate it uses, it is the tokens of every `.rs`
+file reached by `mod` lines, minus:
+1. `#[component(declarative)]` and `#[theme]` fns, whole;
+2. a `component_styles!`, a `stylesheet!`, or a type deriving `PropControl`,
+   `IdealystSchema` or `Tokens`, when no remaining item in any of these
+   crates mentions its name or a name its expansion declares;
+3. comments and doc attributes;
+4. a `mod x;` line with no attributes (the module's own text counts
+   instead), and the `use` lines of a file with no remaining items.
+
+A mention is an identifier match, inside macros too. It never resolves
+names, so a mistake costs a build that wasn't needed and never a drawing
+that is quietly old. A file that doesn't parse keeps its last text: nothing
+builds until it parses. The digest is that text's hash together with those
+of the crates' `Cargo.toml` files and the `Cargo.lock`.
+
+This also explains the known gap in the table. A hand-written component that
+places a declarative one calls its compiled copy. Rebuilding on each edit of
+that declarative component would break BR-11 for exactly the shared
+components people edit most, so the studio names the old copy instead (it
+knows which declarative items changed since the build, and which of them the
+compiled text mentions). WP-X10 closes the gap.
+
+**The project renderer.** design-mcp writes a crate and builds it with the
+project's own CLI:
+- *Crate:* `<target>/idealyst/<package>/design/studio/`, package
+  `<package>-design-studio`, its own workspace. It depends on the project,
+  design-preview and `idealyst`, resolved as the preview host's are
+  (`Project::dep`). Its `lib.rs` names the project's crate so it links, runs
+  the project's theme install and then gives design-preview's app. The
+  design's theme installs over that one, as in the host. Its `main.rs` is
+  `idealyst::entry!`. When the project's own `main.rs` uses `entry!`, its
+  `register_scene_extensions` is passed on, so its custom primitives draw.
+- *Build:* `idealyst build --web`, a debug build without splitting or debug
+  info, at `nice -n 19`. That command writes the table that puts each
+  component into the wasm catalog, so nothing new registers components.
+- *Serving:* a finished build is staged under an id made from its digest,
+  then switched to in one rename. The last two are kept.
+- *Which designs use it:* one that reaches a native node the stock catalog
+  lacks. All others keep the stock renderer, which is smaller and already
+  built.
+- *Protocol:* the renderer comes from the project's framework version and the
+  studio from design-mcp's, so the two can differ. The renderer says which
+  protocol it speaks. On a mismatch the studio says which side to update and
+  keeps the stock renderer.
+
+**What it costs.** Not measured for this renderer. WP-X13 measures it first
+and reports the numbers. What is known:
+- A first build compiles the framework for the web with the preview builders
+  on. No other build of the project shares those features, so it can't reuse
+  one. One web target directory of this checkout holds 2.3 GB (2026-12-31).
+- A later build compiles the changed crates and links. As a guide, an app's
+  own web rebuild and reload took about 6 s on the small lab app and 23 s on
+  CrewForge (`docs/hot-reload.md`).
+- Each frame loads the whole module. CrewForge's unsplit debug module is
+  79 MB, and **Both** with **Light + dark** shows four frames.
+
+**API.**
+
+- **API-1** `runtime_macros_parse::compiled_text(files, manifests) ->
+  CompiledText` (new, pure: text in, text out).
+  `CompiledText { digest, data: BTreeMap<String, String>, mentions:
+  BTreeSet<String> }`: the digest above, each left-out item's name with its
+  own hash, and the identifiers the compiled text mentions. Serves BR-11,
+  BR-12; UC-2, UC-3, UC-7.
+- **API-2** `design_source::Snapshot::compiled: CompiledText` (new field).
+  The reader already follows every local crate's `mod` lines and stamps the
+  files, so it feeds API-1. `Host::ensure` compares this in place of
+  `newest_source`, which goes. Serves BR-11; UC-7.
+- **API-3** design-live (additive): `v3::native_nodes() -> Vec<String>`
+  lists the catalog. `Host::native_box: Option<Rc<dyn Fn(&NativeBox) ->
+  String>>` replaces the sentence, where `NativeBox { path, why }` and `why`
+  is `NotInCatalog` or `Failed(String)`. `Host::boxed: BTreeMap<String,
+  String>` forces a path to the box with a failure message. The default
+  sentence for `Failed` is "This node is native and stopped with an error:
+  {message}". Serves BR-9, BR-10; UC-5, UC-6, UC-8.
+- **API-4** The renderer: `design_preview::app_with(install: fn())` (new) is
+  what a project renderer calls. A frame's request gains `"boxed"`, and its
+  `design_ready` metadata gains `"protocol"` (a number in
+  `design_model::stock`) and `"natives"`. Before it builds a native node it
+  tells `frame.js` the path, so an error report can carry `"native"`. Serves
+  BR-8, BR-14; UC-1, UC-8.
+- **API-5** The live server:
+  - `/live/project` gains a `renderer` event: `{"state": "none" | "building"
+    | "ready" | "behind" | "failed" | "unavailable", "id", "first", "error",
+    "problems", "old_inside": [{"component", "holds"}], "natives": {"stock":
+    […], "project": […]}}`. `problems` are records as S-4's.
+  - `POST /renderer/build` starts a build, or answers with the one running.
+    It takes the upload token and the `Origin` check that `POST /assets`
+    has (403 otherwise).
+  - `GET /renderer/<id>/…` serves a build's files. An unknown id is 404.
+  - A `revision` event's data gains `"renderer": "stock" | "project"`.
+  Serves BR-10, BR-12 to BR-15; UC-1, UC-3, UC-4, UC-6.
+- **API-6** `vocabulary` with kind `component` marks each native component
+  "draws" or "box" for the preview in use. Serves UC-6.
+
+**Reused as they are:** the upload (`source3`), `revise` and `control`, the
+`PreviewFn` registry and its wasm table, `design-source`'s file watching.
+**Left alone:** design-host's protocol, the studio's page build, and
+`design_preview` without `--project-host`.
+
+**Security and privacy.** The project's code runs in the person's browser on
+a page from 127.0.0.1. It could read the studio's upload token, since the
+frame shares the page's origin. That gives it nothing new: the build already
+runs the project's build scripts and macros on the same machine. BR-15 keeps
+it from calling servers, so a component that fetches shows its loading or
+error state. From WP-X6b, a marked function the renderer links really runs
+when a design calls it, inside those limits.
+
+**Rollout.** design-preview is not published today. A project on the registry
+needs it there, so the release that carries WP-X13 publishes it for the first
+time. Nothing changes for a project that never presses **Build**, except the
+box's text and fewer host rebuilds.
 
 ## 9 Macro export and round trip
 
@@ -2338,7 +2629,7 @@ type per new kind of data, never a field on `ComponentEntry`, as
   `component_styles!`/`stylesheet!` sheets whose rules are all data.
 - Inline-prop defaults and `required` inside the definition's `props`.
 - `DeclarativeFnEntry { module_path, name, action, doc, args }`, to which
-  WP-X6 adds `returns` (none for an action, D-55): a
+  WP-X6b adds `returns` (none for an action, D-55): a
   `#[declarative_fn]` (8.6, WP-X4).
 - `DeclarativeCallsEntry { module_path, name, calls }` (WP-X4): the
   functions and actions a component's handlers call, as the source spells
@@ -2412,11 +2703,11 @@ The rules, each a refusal reason when broken:
 - nodes are manifest primitives with tags and declarative components;
 - prop values are literals, prop handles, item reads, combinators,
   calls to marked value functions, f-string templates or sheet chains;
-- a value function (D-55, WP-X6) is applied to one handle with
+- a value function (D-55, WP-X6b) is applied to one handle with
   `price.map(money)`, and to `#[prop(static)]` values and literals with a
   plain call, `money(price)`; both lower to `{"call": …}`. `.map` takes a
   marked function's path, never a closure. The spelling for several
-  handle arguments is WP-X6's first deliverable, reviewed by the manager;
+  handle arguments is WP-X6b's first deliverable, reviewed by the manager;
 - an event is bound to a handler that is data (5.13): the component's
   own event, a call form, or a list of them. Event parameters are
   `Event<T>`, or an existing `Rc<dyn Fn(…)>` callback, which lowers the
@@ -2427,7 +2718,7 @@ The rules, each a refusal reason when broken:
   forms (5.14); a body places one by its bare name, or with
   `row.build(args)` when it receives data;
 - no `.get()`, operator or other method on a prop handle except the
-  combinators and, from WP-X6, `.map(marked_fn)` (`reactive_read`, D-39,
+  combinators and, from WP-X6b, `.map(marked_fn)` (`reactive_read`, D-39,
   D-55);
 - a prop handle passed to a set-once primitive setter is refused
   (`set_once_reactive`, D-38): mark that prop `#[prop(static)]`;
@@ -2758,7 +3049,7 @@ and `remove: Event<()>`:
 | `open_url(u)` | `{"open_url": …}` |
 | `action::toast::show(m)` | `{"action": "toast.show", …}` |
 | `save_profile(id)`, a `#[declarative_fn]` | `{"call": "app::actions::save_profile", …}`; the macro writes the name as spelled and the catalog resolves its path |
-| `price.map(money)` or `money(price)` in an expression, a value `#[declarative_fn]` (D-55, WP-X6) | `{"call": "app::format::money", "args": [{"prop": "price"}]}` |
+| `price.map(money)` or `money(price)` in an expression, a value `#[declarative_fn]` (D-55, WP-X6b) | `{"call": "app::format::money", "args": [{"prop": "price"}]}` |
 | `[save_profile(id), remove]` | a list |
 | the same forms as a one-call closure (`move \|\| on_change(expr)`) | the same JSON; accepted for older code |
 
@@ -3279,7 +3570,7 @@ this spec. Each needs a WP or a D item before it is closed.
 | G-11 | codegen refuses a number prop's `min`/`max`: `#[prop]` has no range | | WP-H |
 | G-12 | **Closed** by WP-X4 (#4080; c448152c6: the `generated-v3` gate is gone and every fixture definition compiles). the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile. Q-11 is decided (D-45, D-46): WP-X4 does the ones with events | `design_generate check=true`, WP-K's "generated crate compiles", and write-back to source (9.6) | WP-H; WP-V3 closed it for event-free definitions (`generated_definition_modules_compile` runs, `design_generate check=true` passes on the four event-free ones; 81cdafa7c); WP-X4 closes the remainder |
 | G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stayed JSON or ordinary Rust. Closed by WP-X8c (D-85, 9.7) | 0.6.0 |
-| G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Decided by D-55, built by WP-X6; until then the caller passes formatted text | 0.6.0 |
+| G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Decided by D-55, built by WP-X6b; until then the caller passes formatted text | 0.6.0 |
 | G-15 | the static site export has no host op or tool for format 3: `export_site_v3` exists as a library function (`host/src/site.rs`), but the `export_site` protocol op took format 2 only and goes with it (WP-Z) | exporting a format-3 app's pages from the tools | WP-Z survey |
 | G-16 | the stock renderer registers no icon choices (`previews::set_icon_choices`), so an icon given to a native component's icon prop matches none and isn't drawn, with no note. Format 3 never had them: only the format-2 path registered any | `{"icon": …}` on a native component such as `idea_ui::Button`, in the stock preview; the `icon` primitive isn't affected | WP-Z review |
 
@@ -3440,7 +3731,8 @@ runs the existing tests of the crates it touches.
 | WP-R5 (#4126) | done (added in 0.6.3): a required event a bundle doesn't send fails the component; only the framework's `handler!` is read as one | 7d6106a04 |
 | WP-R6 (#4120, #4121, #4122) | done (added in 0.6.3). Deviations: a choice or record list passed to a child is refused (`shared-type`), not shared, in two cases: two sheets each pick an arm with it (a `component_styles!` axis type can't convert to another), and the two sides' keys differ or are reordered; matching it and passing literals is the way round both | 4a9fbaf35, 4a02d20ae |
 | WP-X3 (#4079) | done: `Slot<T>`, `Children`, `slot name(arg) { … }` fills; T-21 passes; a declarative body lowers only fills with no data | 5eb9dfa75 |
-| WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started | |
+| WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started. WP-X6 (#4082) is split into WP-X6a and WP-X6b (D-92) | |
+| WP-X12 to WP-X14 | added in 0.18.0 (12.2e); not started | |
 | WP-X8a (#4084, #4317) | done 2026-12-30 | e27bf4973, ccb262120, c6833e31a, e18104c0b, 79fb5aa5b |
 | WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
 | WP-X8c (#4320) | done 2026-12-30; closes G-13. Beyond 9.7's list, `.tone(…)` on another theme's group is data too. Generating a theme that extends a Rust one writes its values out, and a design whose only theme is Rust, with no theme file, gets no token module. Past Owns: `design/{preview,host,fixture}` and `runtime/core`'s exports. Release together: runtime-shared, runtime-macros-declarative, runtime-macros-expand, runtime-macros, runtime-vocabulary, runtime-core, mcp-catalog, catalog-scan, design-model, design-source, design-codegen, design-mcp, design-preview, design-host, idea-theme, idea-ui-layout | a6e9db2d3 |
@@ -3613,8 +3905,8 @@ Sonnet) working from this spec, except WP-X10.
 - **Notes:** WP-K waits for this. An unmarked function is refused by a
   constant in the marker's module, as `DeclarativeChoice` refuses an enum
   (D-31), since a macro can't see the function's attributes. Functions run
-  in the interpreter only from WP-X6; here a `call` is noted. Value
-  functions and the `call` expression are WP-X6's (D-55). Reserve the
+  in the interpreter only from WP-X6b; here a `call` is noted. Value
+  functions and the `call` expression are WP-X6b's (D-55). Reserve the
   state actions' spellings (`open.toggle()`, `query.set(payload)`,
   `{"toggle"}`, `{"set"}`): the lowering, `handler!` and the check refuse
   them with "needs declarative signals (pass 2)", never as an unknown
@@ -3631,10 +3923,39 @@ Sonnet) working from this spec, except WP-X10.
   (`{"item"}`); reuse that scope instead of adding one. G-1's
   `flat_list` template is a separate task that follows this shape.
 
-#### WP-X6: the runtime registry
+WP-X6 (#4082) is two packages since 0.18.0 (D-92). Native nodes don't need
+slots with data, so their half doesn't wait for WP-X5.
 
-- **Implements:** D-49, D-55, T-24; 8.6, the `call` expression of 5.6,
-  9.2 and 9.4; closes G-14
+#### WP-X6a: native nodes work inside a wrapper
+
+- **Implements:** the first two points of 8.6's **Components** list; BR-8's
+  second half, T-36
+- **Owns:** `crates/runtime/vocabulary/src/previews.rs`, the preview emit in
+  `crates/runtime/macros-expand/`, `crates/design/live/src/v3/native.rs`,
+  `docs/design-live.md`
+- **Depends on:** WP-X12 (same file). Not WP-X5
+- **Size:** M
+- **Done when:** T-36, natively and on wasm
+- **Notes:**
+  - *Payloads.* `HandlerResolver` gives an `Rc<dyn Fn()>`, and the handler
+    impls in `previews.rs` are generic over arguments that are only
+    `'static`, so they can't turn one into a value. The macro's preview emit
+    knows each field's type: probe there for the payload's `PropControl`, as
+    `__probe` does for props, and pass `&[ControlValue]` to the resolver. A
+    payload type with no control passes nothing and is noted, as today.
+    Changing `HandlerResolver` breaks its public type.
+  - *Bound values.* `Fill::Bound` exists, but `Preview::new_state` returns
+    `None` for a `Reactive` prop ("only follows"). It needs a state it can
+    follow that is written from a `ControlValue`. Bound `Reactive` props then
+    go in as fills, outside `native::build`'s `dyn_keyed`, and only
+    `#[prop(static)]` ones still rebuild.
+  - Drop the "passes no arguments here" note and the README's "The drawing
+    passes none either way" with it.
+
+#### WP-X6b: the runtime registry
+
+- **Implements:** D-49, D-55, T-24; the rest of 8.6, the `call` expression of
+  5.6, 9.2 and 9.4; closes G-14
 - **Owns:** `crates/runtime/vocabulary/src/{previews.rs,remote/table.rs}`,
   the preview emit in `crates/runtime/macros-expand/`,
   `crates/design/live/src/v3/native.rs`, `docs/design-live.md`; for value
@@ -3642,15 +3963,16 @@ Sonnet) working from this spec, except WP-X10.
   `crates/runtime/macros-declarative/`, the expression parts of
   `crates/design/{model,live,codegen}/src/v3/`, `crates/design/fixture/`,
   `DeclarativeFnEntry` in `crates/mcp/catalog/` and `catalog-scan/`
-- **Depends on:** WP-X4, WP-X5
-- **Size:** L
+- **Depends on:** WP-X4, WP-X5, WP-X6a
+- **Size:** M
 - **Done when:** T-24, natively and on wasm
 - **Notes:** extend `PreviewFn`'s table; don't add a second registry. A
   crate that nothing in the app names isn't linked, so its entries are
   missing: that is the "falls back to a rebuild" case, never a crash.
   `Reactive::map` already exists; the lowering accepts it only with a
   marked function's path (9.2). Settle the several-argument spelling
-  before building it.
+  before building it. A slot that receives data reaches a native component
+  here, not in WP-X6a.
 
 #### WP-X7: the contract in the catalog, MCP and lint
 
@@ -3767,25 +4089,24 @@ Split from WP-X8 by D-80 and built ahead of WP-X5.
 - **Implements:** D-47 and D-53 in design-mcp, UI-13 (D-61), T-28
 - **Owns:** `crates/design/mcp/src/` (project loading, get, edit, check,
   generate, the studio's file watcher), the design guide; for UI-13, the
-  Rust rows in `crates/design/studio/src/`, the hand-written-Rust box in
-  `crates/design/preview/src/v3.rs`
+  Rust rows in `crates/design/studio/src/`
 - **Depends on:** WP-X8b; WP-ST2 and WP-ST3 for UI-13
 - **Size:** L
 - **Done when:** T-28; and UI-13, each by a test: one row per declarative
   component with a `path.rs::Name` identity, two of one name shown with
   their module; places as `path:line[:col]` with the lowering's refusal
   word for word; a file that stops parsing keeps its rows and last good
-  drawing; hand-written Rust draws as the labelled box with its line under
-  **Placed here**; a JSON definition left behind is listed, drawn and
-  tagged "JSON", and the Rust one wins by name
+  drawing; hand-written Rust carries its tag under **Placed here**; a JSON
+  definition left behind is listed, drawn and tagged "JSON", and the Rust
+  one wins by name
 - **Notes:** in a project with Rust, the `.rs` file is the source: get,
   edit, check and preview work on it, and no JSON definition is written
   beside it (D-53). JSON definitions stay only for projects with no Rust,
   where `design_generate` turns one into a `.rs` file once. Don't add new
   uses of the JSON source format (D-54); retiring it is not in this WP.
-  No compiler runs on a save (UI-13). `design-live` already draws an
-  unlinked native placement as a placeholder
-  (`live/src/v3/native.rs`); restyle that, don't add a second one.
+  No compiler runs on a save (UI-13). The native node box is WP-X12's: keep
+  its text and look. WP-X13 also edits `crates/design/mcp/src/`, so the two
+  don't run at once; WP-X13 goes first, since this one waits for WP-X8b.
 
 #### WP-X10: definition patches in hot reload
 
@@ -3793,10 +4114,15 @@ Split from WP-X8 by D-80 and built ahead of WP-X5.
 - **Owns:** `crates/dev/overlay/src/decide.rs`, the dev server's and
   client's new message, the override point in the component expansion,
   `docs/hot-reload.md`
-- **Depends on:** WP-X6, WP-X8a
+- **Depends on:** WP-X6a, WP-X6b, WP-X8a, WP-X13 (its rule for what a save
+  changes, 8.7)
 - **Size:** L
 - **Done when:** T-27
-- **Notes:** the only WP here that needs a strong model. Its first
+- **Notes:** decide "only declarative items changed" with API-1, not with a
+  second rule. Once a mounted component can swap its compiled body for the
+  interpreter's, give the project renderer the same patches: a declarative
+  component that hand-written Rust places then updates too, which closes
+  8.7's one known gap (BR-12). The only WP here that needs a strong model. Its first
   deliverable is a one-page design of the override point (how a mounted
   instance swaps its compiled body for the interpreter's, and what
   happens to its handles), reviewed by the manager before the rest. It
@@ -3845,9 +4171,10 @@ them. It can be cut, and each cut leaves something whole:
    WP-K can finish.
 2. **Then X3, X5, X7** (6 to 9 days). The full contract, seen in the
    catalog and steered by lint.
-3. **Then X6, X8b, X9, X10**, with X8a done first (D-80) (13 to 17 days).
-   Tools edit `.rs` files, and saves reload without a compiler. X6 and X8b
-   can run side by side.
+3. **Then X6b, X8b, X9, X10**, with X8a done first (D-80) (13 to 17 days,
+   X6a included). Tools edit `.rs` files, and saves reload without a
+   compiler. X6b and X8b can run side by side. X6a waits for none of this
+   and runs with 12.2e (D-92).
 
 ### 12.2c The studio (5.15)
 
@@ -3905,7 +4232,7 @@ today's props harness in the new pane.
   text; send those for S-4 and keep the text. Theme values resolve with
   `design_model::v3::resolve`, not a second implementation. Controls go
   through `Frame::control`/`apply`. Interpreter `note()` drops repeats, so
-  S-7 needs its own callback on `Host`, beside `on_emit`. WP-X6 also
+  S-7 needs its own callback on `Host`, beside `on_emit`. WP-X6b also
   edits `live/src/v3/`: don't run the two at once.
 
 #### WP-ST2: studio frame, file list, stage, footer and Follow edits
@@ -4226,6 +4553,122 @@ It must land before the next design-mcp release.
   including a check that a native `idea_ui_layout` component draws its text
   and no placeholder.
 
+### 12.2e The project's own components in the studio (8.7)
+
+Added in 0.18.0 for D-89 to D-94 (#4364).
+
+**Order.** WP-X12 comes first and stands alone. After it, WP-X13 and WP-X6a
+(12.2b) can run side by side, since they own different files. WP-X14 waits
+for WP-X13 and for UI-15's design. None of them waits for WP-X5, WP-X6b,
+WP-X9 or WP-X10. One worker can take WP-X12 and WP-X13 in one session and
+keep the warm build.
+
+| | Needs | Gives |
+|---|---|---|
+| WP-X5 | nothing here | nothing here |
+| WP-X6a | WP-X12 | events with values, and state kept, in both renderers |
+| WP-X6b | WP-X5, WP-X6a | marked functions run in the project renderer, which links them; UI-9's "not run here" goes for those |
+| WP-X9 | WP-X8b, and WP-X13 merged (same crate) | wrappers edited as `.rs` files; still no compile, by BR-11 |
+| WP-X10 | WP-X6a, WP-X6b, WP-X13 | uses API-1 to decide a save; closes the old-copy gap |
+
+**Total:** one S, one L and one M, plus review, and WP-X6a's M, which was
+part of WP-X6's L. It can't be much smaller: the build, its triggers and the
+page's states only make sense together. It can be cut after WP-X12 (the box
+and the list) and after WP-X13 (everything works, with plain states).
+
+#### WP-X12: the native node box and catalog
+
+- **Implements:** BR-9, BR-10, API-3, API-6, S-10, D-91, T-31; UC-5, UC-6
+  (through `vocabulary`), UI-13's box
+- **Owns:** `crates/design/live/src/v3/{native.rs,mod.rs}` (`Host`'s new
+  fields), `by_namespace` in `crates/design/mcp/src/rust.rs` and its caller
+  in `service.rs`, the `/live/project` event in `mcp/src/live.rs`,
+  `docs/design-live.md`, `crates/design/README.md`; the tests in
+  `preview/src/v3/tests.rs` and `crates/design/host/`
+- **Depends on:** none
+- **Size:** S. Small enough to land and release before the rest
+- **Done when:** T-31
+- **Notes:**
+  - The box is one function in `native.rs`, replacing the `ui! { view { text
+    { label } } }` there. Its look is UI-13's: dashed, 1 px, radius 6, in
+    fixed greys that read on light and dark, the path in mono over the
+    sentence. It is at least 70 high, or the node's own width and height
+    props. The text wraps, and its accessible name is both lines.
+  - Keep the note, for `--project-host`'s output.
+  - The check refuses an ambiguous path and the project's own crate name
+    before anything draws, so the box needs no wording for them.
+  - The stock catalog is `vocabulary.json`'s components. `stage.py` already
+    fails a release whose renderer lacks one. A host's is its `vocabulary`
+    op's. Give the paths as a placement spells them (D-63).
+  - `live.rs`'s test for idea-ui-layout looks for `⟨`: look for the new
+    sentence instead.
+
+#### WP-X13: the project renderer
+
+- **Implements:** BR-8 (in the studio), BR-11 to BR-15, API-1, API-2, API-4,
+  API-5, S-11, D-89, D-90, D-93, D-94, T-32 to T-35; UC-1 to UC-4, UC-7, UC-8
+- **Owns:** new `crates/runtime/macros-parse/src/compiled_text.rs`;
+  `crates/design/source/src/`; new `crates/design/mcp/src/renderer.rs`;
+  `mcp/src/{project.rs,host.rs,live.rs,service.rs}`;
+  `crates/design/preview/` (`web.rs`, `lib.rs`, `frame.js`, `stage.py`,
+  `Cargo.toml`); the protocol number in `crates/design/model/src/stock.rs`;
+  `crates/design/README.md`. May touch `crates/design/studio/src/{logic.rs,
+  bridge.rs}` to load frames from the address the server gives, with plain
+  text for the states and one plain button, until WP-X14
+- **Depends on:** WP-X12
+- **Size:** L
+- **Done when:** T-32, T-33 and T-34. T-35 is the reviewer's
+- **Notes:**
+  - *First,* before the rest: build one project renderer by hand for a small
+    project and record the first build's time and disk, a rebuild after a
+    one-line change, and the module's size, in this section. Tell the manager
+    if the first build passes 10 minutes or the directory 5 GB.
+  - *Then* API-1 and the host's trigger. They stand alone and can be one
+    commit. Reuse `shape.rs`'s and `additive.rs`'s token helpers. A
+    `component_styles!`'s generated names come from the expansion
+    `catalog_scan::read` already runs.
+  - In `--project-host` mode the catalog comes from the compiled host, which
+    a wrapper edit no longer refreshes. `Catalogued::with_source` already
+    lays the source over it: test that a prop added to a wrapper checks.
+  - Don't stop a running build when a newer save lands. Let it end, then
+    build again if the digest moved, as the dev loop does: killing cargo can
+    leave rustc running.
+  - Compute the digest before the build and store it with the result. For a
+    node the catalog lacks although the source has it, ask for one build per
+    digest, never more (UC-5).
+  - "While an open studio page shows a design that needs it" is an open
+    `/live/events` stream whose last upload says `"renderer": "project"`.
+  - The generated crate sits in the project's target directory, so cargo
+    finds a `.cargo/config.toml` only above that. Copy the project's own
+    when it isn't, or a registry framework doesn't resolve
+    (`cargo_in`'s doc, `project.rs`). Copy `Cargo.lock` whenever the
+    project's is newer, for the host too.
+  - `render.html`'s policy and error hooks are written by `stage.py`. Put
+    that text in one file both it and `renderer.rs` insert, so the two pages
+    can't drift (BR-15). Read the catalog from the module's exports, as
+    `stage.py`'s `exports` does.
+  - Drop `publish = false` from design-preview and check that it packages.
+    The release itself is Nicho's.
+  - A project with no web target in `[package.metadata.idealyst.app]` still
+    builds if its code compiles for wasm. Try it, and show the compiler's
+    errors if not.
+  - Builds of the framework in tests are too slow: test the lifecycle with a
+    stand-in for the `idealyst` command.
+
+#### WP-X14: the project's components in the studio's page
+
+- **Implements:** UI-15; UC-1, UC-3, UC-4, UC-6 and UC-8 on screen
+- **Owns:** `crates/design/studio/src/`; `crates/design/README.md`'s live
+  preview section
+- **Depends on:** WP-X13; UI-15 designed and approved
+- **Size:** M
+- **Done when:** a host test for each state UI-15 lists, and
+  `cargo check -p design-studio --target wasm32-unknown-unknown`
+- **Notes:** keep the old frames until the new ones report ready, then swap
+  them, sending the same props, route, theme and mode. All words are fields
+  of `DesignLabels`. WP-ST5 and WP-X9 edit the same crate: don't run them at
+  once.
+
 ### 12.3 Pass 2: declarative signals (separate, after phase 1)
 
 | WP | What | Size |
@@ -4356,17 +4799,15 @@ is a pass 3, not sized here.
   runs in the interpreter with its payload; the closure forms lower to the
   same JSON; `slot_fn` loads as `call`; an unmarked function fails with
   `function_not_declarative`; a marked function that returns a value fails
-  on the marker (until WP-X6, T-24); the reserved set and toggle spellings
+  on the marker (until WP-X6b, T-24); the reserved set and toggle spellings
   are refused as pass 2. Integration + trybuild.
 - **T-23** Declarative slots with data (WP-X5): 5.14's ContactList
   round-trips, compiles, and draws the same from the interpreter and from
   its generated Rust; a fill with the wrong number of arguments is
   refused. Integration + SSR snapshot.
-- **T-24** Runtime registry (WP-X6): the interpreter runs a marked
-  function with arguments, passes a native component's event payload to an
-  action, and changes a native component's reactive prop without
-  rebuilding it (its state survives); an unlinked name is a placeholder
-  with a note; a release build without `design-live` has no registry
+- **T-24** Runtime registry (WP-X6b; its native half is T-36): the
+  interpreter runs a marked function with arguments; an unlinked one is
+  noted; a release build without `design-live` has no registry
   entry. A value function (D-55) round-trips as `call` from `.map` and
   from a plain call, compiles, and re-runs when its argument changes; an
   unmarked one is refused, as is a value function in a handler.
@@ -4415,7 +4856,7 @@ is a pass 3, not sized here.
      `Cargo.toml` gives it, with its declarative and Rust components and no
      private ones; `idea_ui::Divider` opened from its row has its props and
      draws from its definition; a Rust component's upload draws with its
-     props set, and as a labelled box where the renderer lacks it.
+     props set, and as the native node box where the renderer lacks it.
   Unit and integration.
 - **T-30** Declarative themes (WP-X8c):
   1. idea-theme's `idea` theme read from source equals the shipped
@@ -4435,6 +4876,48 @@ is a pass 3, not sized here.
   7. an unmarked theme still installs as before, and a definition naming its
      tokens gets `unread-token`.
   Unit and integration.
+- **T-31** The native node box (WP-X12): an unlinked native node shows its
+  path and "This node is native and not in the native node catalog.", and
+  the nodes beside it draw, in design-live, in a studio frame and in
+  design-host's still page
+  (`regression_4364_an_unlinked_native_node_says_why`). `Host::native_box`
+  replaces the sentence. A path in `Host::boxed` draws the box with its
+  message although it is linked. `native_nodes()` equals `preview_fns()`.
+  `vocabulary` marks a kit component "draws" and a project one "box" with
+  the stock renderer. Proves BR-9, BR-10. Unit and integration.
+- **T-32** Compiled text (WP-X13), one case per row of 8.7's table: the
+  digest stays for a wrapper's body, props, sheet and theme value, for a new
+  declarative file with its `mod` line, and for comments; it moves for a
+  hand-written body, a type both sides name, a name used only inside a
+  macro, a path crate's file and a `Cargo.toml`. A file that doesn't parse
+  keeps the digest. `data` and `mentions` name the declarative component that
+  a hand-written one places. Proves BR-11, BR-12. Unit.
+- **T-33** The preview host's trigger (WP-X13), with the build replaced by a
+  counter: `regression_4364_a_wrapper_edit_does_not_rebuild_the_host`; an
+  edit in a workspace crate does rebuild it; a prop added to a wrapper checks
+  and draws without a rebuild; a newer `Cargo.lock` is copied. Proves BR-11,
+  UC-7. Integration.
+- **T-34** The build's life (WP-X13), with a stand-in `idealyst` command:
+  no build before the first request, though a design needs one; two requests
+  give one build; a change to hand-written Rust starts one only while a
+  stream needs it; a save during a build gives exactly one more; a failure
+  keeps the last id served and lists its errors; a missing command is
+  `unavailable`; a node no build can add asks for one build, not a loop;
+  `POST /renderer/build` without the token is 403; the page served has the
+  stock policy. Proves BR-12 to BR-15. Integration.
+- **T-35** The whole path (WP-X13), in Chromium on a fixture project whose
+  declarative panel places a hand-written counter: the box first; after a
+  build the counter draws and counts when pressed; a wrapper edit shows with
+  the count kept and no build; an edit to the counter's Rust shows after one
+  build, with the panel's props kept; a component that panics is boxed with
+  its message and the rest draws. Proves BR-8, BR-14, UC-1 to UC-3, UC-8.
+  End to end.
+- **T-36** Native nodes in a wrapper (WP-X6a): a hand-written component's
+  event gives its value (text, number, choice, two values) to `emit` and to
+  an action's arguments; a bound `Reactive` prop changes and the component's
+  own count survives; a `#[prop(static)]` one rebuilds; a payload type with
+  no control passes nothing and is noted. Proves BR-8. Integration, native
+  and headless wasm.
 
 ## 13 Decisions and questions
 
@@ -5150,6 +5633,45 @@ manager to confirm.
     from one left out. `declarative_definition` is unchanged, since a design
     file generated to Rust must read back equal (9.3). By WP-X8a's worker.
 
+### Decisions on the project's own components (#4364)
+
+- **D-89** The studio draws a project's hand-written components by compiling
+  its renderer with the project linked (8.7). The declarative side stays
+  data, so only hand-written Rust compiles.
+  - By: Nicho, 2026-12-31. He asked whether we can "compile a preview that
+    gives access to 'system' non-declarative components", chose the project
+    renderer over streaming from a native host, and described it as "compile
+    the studio with those native components handy".
+- **D-90** The first build waits for a click. After that it rebuilds by
+  itself when hand-written Rust changes, while an open design uses it.
+  - By: Nicho, 2026-12-31, over building from the start and over a click each
+    time.
+- **D-91** A native node draws for real wherever the renderer has it, and
+  otherwise as a box that says why. Nicho: "I'd like declarative components
+  that use a native node to render the native node (and ideally
+  functionality) IF it's supported. However if the native node doesn't exist
+  in the catalog of 'native elements we can render', we should show a
+  placeholder box basically saying 'this node is native and not in the
+  native node catalog'". The box's text is the path, then "This node is
+  native and not in the native node catalog."
+  - By: Nicho, 2026-12-31, the rule relayed by the manager, the wording
+    chosen in this session.
+- **D-92** WP-X6 is split. WP-X6a makes a native node's events and bound
+  props work and doesn't wait for WP-X5. WP-X6b is the rest. Earlier
+  decisions that name WP-X6 mean WP-X6b where they speak of functions.
+  - By: Nicho, 2026-12-31.
+- **D-93** What needs a build is decided by comparing the project's compiled
+  text (8.7), not file times, for the project renderer and the preview host
+  alike. When in doubt it builds. The one exception is a declarative
+  component that hand-written Rust places: the studio names the old copy
+  instead of building.
+  - By: this spec's author, 2026-12-31.
+- **D-94** design-mcp builds the project renderer by running `idealyst build
+  --web`, not by linking the web build. The project is already built with
+  that command, it writes the component table a wasm module needs, and a
+  separate process can run at low priority.
+  - By: this spec's author, 2026-12-31.
+
 ## 14 Alternatives considered
 
 - **Keep idea-ui as the base and add primitives beside it**
@@ -5207,6 +5729,25 @@ manager to confirm.
 - **Formulas as plain functions in the constructor** (`mix(&border, …)`),
   for D-85. The shade would be fixed when the base theme was built, so a
   theme that recolours the base would keep the old one.
+
+- **Streaming the drawing from a native project host** to the studio's page,
+  for D-89. Its rebuilds are native, and a project that doesn't compile for
+  the web would work. But the protocol draws charts and canvas blank and
+  virtualized lists empty, centres anchored menus and ignores a mode switch
+  (`docs/hot-reload.md`, "Parity with local mode"), and code runs its native
+  branch, not its web one. Those are the components people write by hand.
+- **Redrawing the project host's still pages on each change,** for D-89. No
+  handlers, no state, and one server render per keystroke in the settings.
+- **Loading the project's crate into the stock renderer as a wasm side
+  module,** for D-89. A side module links only against the exact build it was
+  compiled with, and the stock renderer is a release build made elsewhere.
+- **Drawing the studio's frames from a running `idealyst dev`,** for D-89.
+  The studio would need a dev session, and a dev build doesn't link the
+  interpreter until WP-X10. Worth another look then: one build could serve
+  both.
+- **Hot-patching hand-written Rust in the project renderer.** `idealyst dev`
+  does it for apps. Left out: it needs the unstripped base build and a
+  session that owns it. A later package can add it without changing 8.7.
 
 ## Changelog
 
@@ -5402,3 +5943,15 @@ manager to confirm.
   point 1 and 12.0 to match.
 - 0.17.0 (2026-12-30): WP-X8c is done and G-13 closed; 12.0 records its
   deviations and the crates that release together.
+- 0.18.0 (2026-12-31): the studio draws a project's hand-written components
+  (#4364). In review: Nicho has settled D-89 to D-92 and has not yet approved
+  the text.
+  - Added: 8.7 (the native node catalog and box, the project renderer, what
+    compiles when; BR-8 to BR-15, UC-1 to UC-8, API-1 to API-6); UI-15,
+    pending design; S-10 and S-11; WP-X12 to WP-X14 (12.2e); T-31 to T-36;
+    D-89 to D-94; five rejected alternatives (14).
+  - Changed: WP-X6 is split into WP-X6a and WP-X6b, and T-24 with it; WP-X9
+    leaves the hand-written-Rust box to WP-X12; WP-X10 reuses WP-X13's rule
+    for a save; UI-13's box text; 8.2, 8.5 and 8.6 name the box and the
+    project renderer. The preview host stops rebuilding for wrapper edits
+    (WP-X13).
