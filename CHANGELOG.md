@@ -30,6 +30,12 @@ releases.
   - `#[component]`'s expansion needs the new `runtime-vocabulary` in a
     `design-live` build.
 
+- **A host knows which native component stopped a drawing** (`design-live`
+  minor; spec 3868 WP-X13, #4370). `v3::Host::on_native` is told a native
+  node's path before its component is built and what is around it after, so a
+  panic can be put down to it and the path given to `Host::boxed`. A `Host`
+  written field by field without `..Host::default()` needs the new field.
+
 - **The preview host rebuilds only when hand-written Rust changed**
   (`design-mcp` major, `design-source`, `catalog-scan` and
   `runtime-macros-parse` minor; spec 3868 WP-X13, #4370, #4364).

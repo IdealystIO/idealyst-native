@@ -23,13 +23,38 @@ pub fn LinkedChart() -> Element {
     ui! { text { "drawn by the chart itself" } }
 }
 
+thread_local! {
+    /// What `on_native` was last told, and what [`FussyChart`]'s body saw.
+    static TOLD: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
+    static SEEN: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// One that needs what only the running app provides.
+#[component]
+pub fn FussyChart(#[prop(static)] fail: bool) -> Element {
+    SEEN.with_borrow_mut(|s| s.push(TOLD.with_borrow(|t| t.last().cloned().flatten())));
+    assert!(!fail, "no store in context");
+    ui! { text { "drawn" } }
+}
+
+/// One with room for others.
+#[component]
+pub fn ChartFrame(children: Vec<Element>) -> Element {
+    ui! { view { children } }
+}
+
 fn manifest() -> &'static Manifest {
     static M: OnceLock<Manifest> = OnceLock::new();
     M.get_or_init(design_manifest::generate)
 }
 
 fn linked_path() -> String {
-    live::native_nodes().into_iter().find(|p| p.ends_with("::LinkedChart")).expect("the test's component is in the catalog")
+    linked("LinkedChart")
+}
+
+fn linked(name: &str) -> String {
+    let name = format!("::{name}");
+    live::native_nodes().into_iter().find(|p| p.ends_with(&name)).expect("the test's component is in the catalog")
 }
 
 /// A screen placing `path` between two texts, with the node's `props`.
@@ -114,6 +139,32 @@ fn a_boxed_path_draws_the_box_although_it_is_linked() {
     assert!(text.contains("This node is native and stopped with an error: no theme in context"), "{text:?}");
     assert!(!text.contains("drawn by the chart itself") && text.contains("below the chart"), "{text:?}");
     assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+/// The path a host is told while a component's body runs is that component's,
+/// inside another native node too, so a panic can be put down to it.
+#[test]
+fn a_host_is_told_which_native_node_is_being_built() {
+    let (frame, chart) = (linked("ChartFrame"), linked("FussyChart"));
+    let draw = |fail: bool| {
+        TOLD.take();
+        SEEN.take();
+        let nested = json!([{"id": "in", "c": chart, "native": true, "props": {"fail": {"bool": fail}}}]);
+        let def = json!({"format": 3, "kind": "screen", "name": "Sales", "body": [{"id": "f", "c": frame, "native": true, "children": nested}]});
+        let mut rev = Revision::single("design/sales.screen.json", Definition::load(&def.to_string()).unwrap(), None);
+        rev.natives.insert(frame.clone(), Vec::new());
+        rev.natives.insert(chart.clone(), vec!["fail".into()]);
+        let host = Host { on_native: Some(Rc::new(|path| TOLD.with_borrow_mut(|t| t.push(path.map(str::to_string))))), ..Host::default() };
+        still(rev, host)
+    };
+    let (_, html, _) = draw(false);
+    assert!(html.contains("drawn"), "{html}");
+    assert_eq!(SEEN.take(), [Some(chart.clone())]);
+    assert_eq!(TOLD.with_borrow(|t| t.last().cloned()), Some(None), "nothing is being built once the page is drawn");
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(true)));
+    assert!(panicked.is_err());
+    assert_eq!(TOLD.with_borrow(|t| t.last().cloned()), Some(Some(chart.clone())));
 }
 
 #[test]

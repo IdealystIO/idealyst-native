@@ -142,6 +142,14 @@ pub struct Host {
     /// Native paths, as placements spell them, to draw as the box although
     /// this host links them, each with the error it stopped with.
     pub boxed: BTreeMap<String, String>,
+    /// Told a native node's path just before its component is built, and
+    /// what was being built around it (`None` outside every native node)
+    /// after. When a build panics, the last path told is the component that
+    /// did it: a host that can't unwind (wasm) puts it in [`boxed`] and draws
+    /// again.
+    ///
+    /// [`boxed`]: Self::boxed
+    pub on_native: Option<Rc<dyn Fn(Option<&str>)>>,
 }
 
 impl PartialEq for Host {
@@ -158,6 +166,11 @@ impl PartialEq for Host {
             && same(&self.on_call, &other.on_call)
             && self.events.is_some() == other.events.is_some()
             && self.boxed == other.boxed
+            && match (&self.on_native, &other.on_native) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
             && match (&self.native_box, &other.native_box) {
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
                 (None, None) => true,
@@ -347,6 +360,9 @@ pub(crate) struct Cx {
     pub on_call: Option<Rc<dyn Fn(&str, &[V])>>,
     pub native_box: Option<Rc<dyn Fn(&NativeBox) -> String>>,
     pub boxed: BTreeMap<String, String>,
+    pub on_native: Option<Rc<dyn Fn(Option<&str>)>>,
+    /// The native node being built.
+    pub building: RefCell<Option<String>>,
     /// Live drawings: bumped once a new revision is in place.
     pub revision: Option<runtime_core::Signal<u64>>,
     /// Instances built, by definition path: what tests count rebuilds
@@ -366,6 +382,8 @@ impl Cx {
             on_call: host.on_call.clone(),
             native_box: host.native_box.clone(),
             boxed: host.boxed.clone(),
+            on_native: host.on_native.clone(),
+            building: RefCell::default(),
             revision: live.then(|| runtime_core::signal(0u64)),
             builds: RefCell::default(),
         })

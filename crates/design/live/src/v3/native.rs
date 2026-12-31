@@ -243,6 +243,7 @@ pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element
             h(&args)
         }) as HandlerFn)
     });
+    let (told, own) = (cx.clone(), path.to_string());
     let constant = values.iter().all(|(_, e)| e.constant);
     // How each value reaches the built component: a constant one as a
     // value, like a `#[prop(static)]` one.
@@ -273,7 +274,7 @@ pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element
             bound.push((*i, Fill::Bound(state.clone())));
             follow_value(preview.clone(), *i, e.clone(), state, vals[*i].clone());
         }
-        runtime_core::previews::with_handlers(resolver.clone(), || preview.render_filled(&vals, &bound))
+        telling(&told, &own, || runtime_core::previews::with_handlers(resolver.clone(), || preview.render_filled(&vals, &bound)))
     };
     if !rebuilds {
         return render();
@@ -325,6 +326,19 @@ fn follow_value(preview: Rc<Preview>, i: usize, value: Ex, state: State, first: 
             }
         });
     });
+}
+
+/// Build a native component, with the host told whose it is ([`Host::on_native`]).
+///
+/// [`Host::on_native`]: super::Host::on_native
+fn telling(cx: &Cx, path: &str, build: impl FnOnce() -> Element) -> Element {
+    let Some(tell) = &cx.on_native else { return build() };
+    let around = cx.building.replace(Some(path.to_string()));
+    tell(Some(path));
+    let built = build();
+    tell(around.as_deref());
+    cx.building.replace(around);
+    built
 }
 
 /// The box's greys: fixed, so they read on a light page and a dark one
