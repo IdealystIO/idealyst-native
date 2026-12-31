@@ -38,7 +38,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use block2::StackBlock;
+use block2::{Block, RcBlock, StackBlock};
 use runtime_shared::scheduling::{install_scheduler as install, ScheduleHandle, Scheduler};
 use objc2::{msg_send, msg_send_id};
 use objc2::rc::Retained;
@@ -561,22 +561,39 @@ impl ScheduleHandle for NsTimerHandle {
 // system independent of NSRunLoop mode and is the canonical way to
 // say "do this on the main thread on the next iteration".
 //
-// `block2::StackBlock` already builds a libdispatch-compatible block;
-// libdispatch retains it for execution.
+// `dispatch_async` copies the block it is given (`_Block_copy`) and
+// releases that copy once the block has run, so the caller drops its own
+// `RcBlock` as usual when the call returns (`dispatch_to_main`).
 
 #[link(name = "System", kind = "dylib")]
 extern "C" {
-    // `pub(crate)` so the cooperative async executor (`async_executor.rs`)
-    // reuses the exact same main-queue dispatch primitive.
-    pub(crate) fn dispatch_async(queue: *const std::ffi::c_void, block: *const std::ffi::c_void);
-    pub(crate) static _dispatch_main_q: std::ffi::c_void;
+    // Private: the rest of the crate queues work through `dispatch_to_main`.
+    fn dispatch_async(queue: *const std::ffi::c_void, block: *const std::ffi::c_void);
+    static _dispatch_main_q: std::ffi::c_void;
+}
+
+/// Queue `block` on the main queue. libdispatch keeps its own reference
+/// until the block has run, so the caller's `RcBlock` drops when this
+/// returns. Keeping that reference too (a `mem::forget`) would leak the
+/// block and everything it captures on every call, and this runs at least
+/// once a frame while anything animates.
+pub(crate) fn dispatch_to_main(block: &RcBlock<dyn Fn() + 'static>) {
+    let block: &Block<dyn Fn() + 'static> = block;
+    // SAFETY: the main queue lives as long as the process, and `block` is a
+    // live heap block that `dispatch_async` copies before it returns.
+    unsafe {
+        dispatch_async(
+            std::ptr::addr_of!(_dispatch_main_q),
+            block as *const _ as *const std::ffi::c_void,
+        );
+    }
 }
 
 fn dispatch_main_async(f: Box<dyn FnOnce() + 'static>) {
-    let cell: Rc<RefCell<Option<Box<dyn FnOnce() + 'static>>>> =
-        Rc::new(RefCell::new(Some(f)));
-    let cell_for_block = cell.clone();
-    let block = StackBlock::new(move || {
+    // The block owns the closure. It runs at most once, so it is taken out
+    // of the cell when it does.
+    let cell: RefCell<Option<Box<dyn FnOnce() + 'static>>> = RefCell::new(Some(f));
+    let block = RcBlock::new(move || {
         // Block is invoked through libdispatch's main-queue drain
         // (extern "C"). A Rust panic propagating out aborts the
         // process via `panic_cannot_unwind` with no readable message.
@@ -587,29 +604,13 @@ fn dispatch_main_async(f: Box<dyn FnOnce() + 'static>) {
             // Bind the take() out so the `RefMut` temporary dies before
             // `g()` runs — same reentrancy fix as the after_ms_inner
             // branches above.
-            let taken = cell_for_block.borrow_mut().take();
+            let taken = cell.borrow_mut().take();
             if let Some(g) = taken {
                 g();
             }
         });
     });
-    // libdispatch needs a heap-allocated block (StackBlock lives on
-    // the stack; .copy() promotes to heap and refcounts via _Block_copy).
-    let block = block.copy();
-    let block_ptr: *const std::ffi::c_void = &*block as *const _ as *const std::ffi::c_void;
-    unsafe {
-        dispatch_async(
-            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-            block_ptr,
-        );
-    }
-    // The block holds an Rc<RefCell<Option<Box<FnOnce>>>>; that Rc
-    // is captured into the block's heap copy. libdispatch keeps the
-    // block alive until it fires + dispatches, then releases. We
-    // also leak our local `block` Retained so the heap block isn't
-    // double-released before libdispatch is done with it.
-    std::mem::forget(block);
-    std::mem::forget(cell);
+    dispatch_to_main(&block);
 }
 
 // ===========================================================================

@@ -295,14 +295,7 @@ pub unsafe fn run_on_main(f: impl FnOnce() + 'static) {
             }
         });
     });
-    // `dispatch_async` copies (retains) the block itself, so our `RcBlock`
-    // drops normally once the call returns.
-    unsafe {
-        crate::scheduler::dispatch_async(
-            &crate::scheduler::_dispatch_main_q as *const _ as *const std::ffi::c_void,
-            &*block as *const _ as *const std::ffi::c_void,
-        );
-    }
+    crate::scheduler::dispatch_to_main(&block);
 }
 
 /// `NSBundle.mainBundle.resourcePath`: `<App>.app` on iOS,

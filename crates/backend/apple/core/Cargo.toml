@@ -55,6 +55,14 @@ harness = false
 name = "layer_paint_order_calayer"
 harness = false
 
+# Main-queue block release (`dispatch_main_async`, the async executor's wake):
+# counts live malloc blocks across thousands of dispatches. `harness = false`
+# so the main run loop, which drains the main queue, runs on this thread.
+# The executor half needs `--features async-driver`.
+[[test]]
+name = "main_queue_blocks"
+harness = false
+
 [dev-dependencies]
 # `robot`: `panic_hook_nslog` checks the hook also records the report for
 # the Robot's `get_logs`.

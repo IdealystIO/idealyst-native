@@ -27,10 +27,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 
-use block2::StackBlock;
+use block2::RcBlock;
 use runtime_shared::driver::AsyncExecutor;
 
-use crate::scheduler::{dispatch_async, _dispatch_main_q};
+use crate::scheduler::dispatch_to_main;
 
 thread_local! {
     /// Pending futures keyed by id. Lives on the main thread only — `spawn`
@@ -117,25 +117,13 @@ impl Wake for TaskWaker {
 /// thread boundary (unlike the scheduler's `dispatch_main_async`, which is
 /// main-thread-only). Crash-loud on panic, matching the scheduler's blocks.
 fn dispatch_poll(id: u64) {
-    let block = StackBlock::new(move || {
+    let block = RcBlock::new(move || {
         // The block runs through libdispatch's `extern "C"` drain; a Rust
         // panic unwinding past it would abort with no message. Name the site
         // and abort ourselves — crash-loud is the project policy.
         crate::crash::abort_on_panic("async-executor task poll", || poll_task(id));
     });
-    // libdispatch needs a heap block: `.copy()` promotes the stack block and
-    // refcounts it via `_Block_copy`.
-    let block = block.copy();
-    let block_ptr: *const std::ffi::c_void = &*block as *const _ as *const std::ffi::c_void;
-    // SAFETY: `dispatch_async` to the main queue with a heap-copied block is
-    // callable from any thread; libdispatch retains the block until it drains.
-    unsafe {
-        dispatch_async(
-            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-            block_ptr,
-        );
-    }
-    // libdispatch owns the heap block until it fires; forget our handle so it
-    // isn't released early (same ownership handoff as `dispatch_main_async`).
-    std::mem::forget(block);
+    // Callable from any thread: `dispatch_async` and the block's release
+    // are thread-safe, and the block captures only the `u64`.
+    dispatch_to_main(&block);
 }

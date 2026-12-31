@@ -8474,6 +8474,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Main-queue work no longer leaks memory on iOS and macOS**
+  (`backend-apple-core`; #4262). Every microtask and every async-executor
+  wake kept an extra reference to the block it queued, so the block and what
+  it captured were never freed. That path runs at least once a frame while
+  anything animates, and on hover, scroll and layout. Each block is now freed
+  once it has run.
 - **An app that depends only on `idealyst` can use the derives, `#[host_fn]`,
   `#[robot_fn]` and the catalog macros** (`runtime-macros-expand`; #4260).
   `#[derive(Tokens)]`, `Key`, `Remote` and `IdealystSchema`, `#[host_fn]`,
