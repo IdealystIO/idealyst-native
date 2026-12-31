@@ -8753,6 +8753,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`design-host` compiles from the registry** (`design-host` patch). It took a
+  module from the docs app's directory, which its package left out, so a
+  build of it outside this repository failed: `design_preview
+  --project-host`, and `design-preview` on any target but the web.
 - **Android frees a view's callbacks with the view** (`backend-android-mobile`
   patch; #4264). Each Kotlin listener (click, text change, toggle, slider,
   touch, link, focus, key, paste, style states, a list's adapter, an

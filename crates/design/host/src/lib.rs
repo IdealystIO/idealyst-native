@@ -28,6 +28,9 @@ use idea_ui_layout as _;
 
 mod css;
 pub mod exports;
+// Shared with the docs app, which uses the rest of it.
+#[allow(dead_code)]
+mod source_extract;
 pub mod protocol;
 pub mod render;
 pub mod site;

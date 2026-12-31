@@ -742,4 +742,37 @@ prepackage = ["cargo", "build", "-p", "cli"]
         let err = raw.registry_meta().unwrap_err();
         assert!(format!("{err:#}").contains("pre-package"), "{err:#}");
     }
+
+    /// Regression: design-host took a module by `#[path]` from another
+    /// crate's directory. A package holds only its own directory, so the
+    /// crate built in this workspace and for nobody who depended on it.
+    #[test]
+    fn regression_no_published_crate_takes_a_module_from_outside_its_package() {
+        fn visit(dir: &Path, root: &Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let file = entry.unwrap().path();
+                if file.is_dir() {
+                    visit(&file, root, out);
+                } else if file.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&file).unwrap();
+                    for line in text.lines().map(str::trim).filter(|l| l.starts_with("#[path")) {
+                        let Some(target) = line.split('"').nth(1) else { continue };
+                        let Ok(target) = dir.join(target).canonicalize() else { continue };
+                        if !target.starts_with(root) {
+                            out.push(format!("{}: {line}", file.display()));
+                        }
+                    }
+                }
+            }
+        }
+        let ws = Workspace::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut outside = Vec::new();
+        for p in ws.packages.values().filter(|p| p.publish) {
+            let root = p.manifest_path.parent().unwrap().canonicalize().unwrap();
+            if root.join("src").is_dir() {
+                visit(&root.join("src"), &root, &mut outside);
+            }
+        }
+        assert!(outside.is_empty(), "modules a package would leave out:\n{}", outside.join("\n"));
+    }
 }
