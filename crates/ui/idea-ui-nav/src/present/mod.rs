@@ -326,6 +326,8 @@ fn SurfaceHeader(
             return fragment(Vec::new());
         }
         let deep = presented.depth.get() > 1;
+        // Closing would only bring the default detail back, or leave.
+        let keeps_open = presented.keeps_open.get();
         let (look, words) = (look.clone(), words.clone());
         let can_dismiss = presented.can_dismiss;
         let (back, dismiss) = (presented.back.clone(), presented.dismiss.clone());
@@ -353,14 +355,16 @@ fn SurfaceHeader(
                     Typography(content = title, kind = typography_kind::H3, lines = Some(1))
                 }
                 { right }
-                IconButton(
-                    icon = Some(icons_lucide::X),
-                    label = Some(close_label),
-                    variant = variant::Ghost,
-                    size = IconButtonSize::Md,
-                    disabled = rx!(!can_dismiss.get()),
-                    on_click = dismiss,
-                )
+                if !keeps_open {
+                    IconButton(
+                        icon = Some(icons_lucide::X),
+                        label = Some(close_label.clone()),
+                        variant = variant::Ghost,
+                        size = IconButtonSize::Md,
+                        disabled = rx!(!can_dismiss.get()),
+                        on_click = dismiss.clone(),
+                    )
+                }
             }
         }
     })

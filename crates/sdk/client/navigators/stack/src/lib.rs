@@ -168,7 +168,7 @@ use runtime_vocabulary::glue::primitives::navigator::ScreenState;
 pub use runtime_vocabulary::glue::primitives::navigator::{
     HeaderButton, Route, RouteParams, StackHeaderState,
 };
-pub use runtime_vocabulary::prims::{Presentation, Presented, Presenter, Screen, StackRetention};
+pub use runtime_vocabulary::prims::{DefaultDetail, Presentation, Presented, Presenter, Screen, StackRetention};
 /// The outlet, for a layout that styles it: `navigator_outlet().style(s)`
 /// where `{nav.outlet}` would go.
 pub use runtime_vocabulary::builders::navigator_outlet;
@@ -205,6 +205,10 @@ pub struct StackContext {
     pub active_route: Signal<&'static str>,
     /// The active screen's full path.
     pub active_path: Signal<String>,
+    /// The full path of the screen in front: the default detail's while it
+    /// shows ([`StackBuilder::default_detail`]), else `active_path`. A list
+    /// marks its open row with it.
+    pub front_path: Signal<String>,
     /// Stack depth (1 at the root).
     pub depth: Signal<usize>,
     /// Whether `pop` has somewhere to go — gate the back affordance on
@@ -524,6 +528,15 @@ pub trait StackBuilder: Sized {
     /// [`Presenter`], by the window's width. See [`Presentation`]. The route
     /// also needs its `.screen(..)`.
     fn present<P: RouteParams + 'static>(self, route: Route<P>, presentation: Presentation) -> Self;
+    /// Show `default` beside its list while nothing else is open there, on a
+    /// window wide enough for a non-modal presenter, with no width check in
+    /// the app. See [`DefaultDetail`], which also has the three options. A
+    /// second call replaces the first.
+    ///
+    /// The route needs its `.screen(..)` and a `.present(..)` with a
+    /// presenter that isn't modal at some width; without them this panics in
+    /// debug builds and is ignored in release ones.
+    fn default_detail(self, default: DefaultDetail) -> Self;
     /// Set the author layout — wraps `{nav.outlet}` with chrome.
     fn layout<F>(self, f: F) -> Self
     where
@@ -560,6 +573,11 @@ impl StackBuilder for StackNavigator {
         self
     }
 
+    fn default_detail(mut self, default: DefaultDetail) -> Self {
+        self.b = self.b.default_detail(default);
+        self
+    }
+
     fn layout<F>(mut self, f: F) -> Self
     where
         F: Fn(StackContext) -> Element + 'static,
@@ -571,6 +589,7 @@ impl StackBuilder for StackNavigator {
                 outlet: navigator_outlet().build(),
                 active_route: nav.active_route,
                 active_path: nav.active_path,
+                front_path: nav.front_path,
                 depth: nav.depth,
                 can_go_back: nav.can_go_back,
                 pop: nav.pop,
@@ -629,7 +648,7 @@ impl ChildList for StackNavigator {
 /// `Screen`, `StackContext`), so an app imports everything from here.
 pub mod prelude {
     pub use super::{
-        header_state, navigator_outlet, HeaderButton, Presentation, Presented, Presenter, Route, Screen,
+        header_state, navigator_outlet, DefaultDetail, HeaderButton, Presentation, Presented, Presenter, Route, Screen,
         StackBuilder, StackContext, StackHandle, StackHeaderState, StackNavigator, StackPresentation,
         StackRetention, StackScreenExt, StackScreenOptions,
     };

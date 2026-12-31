@@ -36,6 +36,7 @@ pub use graphics::GraphicsPrim;
 pub use lazy::LazyPrim;
 pub use media::{IconPrim, ImagePrim, LinkPrim, RouteLink};
 pub use navigator::{
+    DefaultDetail,
     LinkActivator, MountPolicy, NavConfig, NavHandle, NavScreenEntry, NavigatorOutletPrim,
     ParamsFromSegments, Presentation, Presented, Presenter, Screen, ScreenBehavior, ScreenChrome, SelectArgs, StackNav, StackNavigatorPrim,
     StackRetention, SwapNav, SwapNavigatorPrim, NavHandleType, ParamsFromUrl,

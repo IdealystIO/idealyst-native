@@ -103,7 +103,17 @@ stack route with a **presentation**:
 - Crossing the width keeps the open detail mounted, typed text included.
 - The app writes no width check and draws no close or back button.
 
-`get_design_recipe("list_detail")` is the complete wiring. A pane that is
+`get_design_recipe("list_detail")` is the complete wiring.
+
+**A list that should open on one of its details** (settings categories, a
+preferences window) adds `.default_detail(DefaultDetail::new(GENERAL, ()))`.
+Wide, the default shows beside the list with no entry of its own in the URL
+or history; narrow, the list is bare. Mark the open row from `front_path`.
+`get_design_recipe("settings_categories")` is the complete wiring. Don't
+`show` the first item from an effect to fake it: that adds an entry and
+pushes on a phone.
+
+A pane that is
 **always there**, with a "select an item" state before anything is chosen,
 is a split pane instead: `get_design_recipe("list_detail_adaptive")`.
 

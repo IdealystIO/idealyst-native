@@ -39,7 +39,9 @@ stack route with a presentation
 ([Presented screens](primitives.md)) renders its screen as
 a page, with no surface and nothing beneath it. The browser hydrates that
 same node and, from its first animation frame, moves it into the surface on
-a wide window. The screen is built once.
+a wide window. The screen is built once. A stack's default detail
+(`default_detail`) isn't rendered on the server: the list is bare there, and
+the default is there from the client's first animation frame.
 
 ## `src/bin/ssr.rs`
 

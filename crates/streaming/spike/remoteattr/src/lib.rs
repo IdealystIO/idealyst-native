@@ -372,22 +372,36 @@ struct Sheet {
 /// back`; the layout has the surface slot and buttons driving the stack
 /// through its handle; the list has a route link.
 pub fn presented_app_view() -> Element {
+    presented_stack(false)
+}
+
+/// [`presented_app_view`]; with `with_default`, the region isn't modal, item
+/// 1 is the stack's default detail, and both sides say what they were told:
+/// the layout the front path, the surface `keeps_open`.
+fn presented_stack(with_default: bool) -> Element {
     use runtime_shared::primitives::navigator::{Route, StackHeaderState};
     use runtime_vocabulary::builders::{button, link, navigator_outlet, overlay, stack_navigator, text, view};
-    use runtime_vocabulary::prims::{NavHandle, Presentation, Presented, Presenter, Screen, ScreenBehavior, StackNav};
+    use runtime_vocabulary::prims::{
+        DefaultDetail, NavHandle, Presentation, Presented, Presenter, Screen, ScreenBehavior, StackNav,
+    };
     const LIST: Route = Route::new("list", "/");
     let handle = runtime_core::Ref::<NavHandle>::new();
-    let presenter = Presenter::new(|p: Presented| {
+    let presenter = Presenter::new(move |p: Presented| {
         let (titled, dismiss, back) = (p.clone(), p.dismiss.clone(), p.back.clone());
-        view()
+        let keeps_open = p.keeps_open;
+        let said = with_default.then(|| text().content(move || format!("keeps {}", keeps_open.get())));
+        let mut surface = view()
             .child(text().content("surface"))
             .child(text().content(move || format!("title {}", titled.header().title)))
             .child(overlay().on_back(|| {}).on_dismiss(|| {}))
             .child(button().label("dismiss").on_press(move || dismiss()))
-            .child(button().label("surface back").on_press(move || back()))
-            .child(p.outlet())
-            .build()
+            .child(button().label("surface back").on_press(move || back()));
+        if let Some(said) = said {
+            surface = surface.child(said);
+        }
+        surface.child(p.outlet()).build()
     });
+    let presenter = if with_default { presenter.modal(false) } else { presenter };
     let act = move |label: &'static str, f: fn(&NavHandle)| {
         button().label(label).on_press(move || {
             if let Some(h) = handle.get() {
@@ -395,7 +409,7 @@ pub fn presented_app_view() -> Element {
             }
         })
     };
-    stack_navigator(&LIST)
+    let mut stack = stack_navigator(&LIST)
         .screen(LIST, |()| {
             view().child(text().content("list")).child(link().route(&DETAIL, ItemId(2)).child(text().content("row 2"))).build()
         })
@@ -418,10 +432,14 @@ pub fn presented_app_view() -> Element {
         .layout(move || {
             let nav = runtime_world::inject::<StackNav>().expect("StackNav in the layout");
             let presented = (nav.presented)();
-            let depth = nav.depth;
-            view()
+            let (depth, front) = (nav.depth, nav.front_path);
+            let mut page = view()
                 .child(text().content("bar"))
-                .child(text().content(move || format!("depth {}", depth.get())))
+                .child(text().content(move || format!("depth {}", depth.get())));
+            if with_default {
+                page = page.child(text().content(move || format!("front {}", front.get())));
+            }
+            page
                 .child(act("push 1", |h| h.push(&DETAIL, ItemId(1))))
                 .child(act("push note", |h| h.push(&NOTE, ItemId(1))))
                 .child(act("push 9", |h| h.push(&DETAIL, ItemId(9))))
@@ -431,8 +449,23 @@ pub fn presented_app_view() -> Element {
                 .child(presented)
                 .build()
         })
-        .on_handle(move |h| handle.fill(h))
-        .build()
+        .on_handle(move |h| handle.fill(h));
+    if with_default {
+        stack = stack.default_detail(DefaultDetail::new(DETAIL, ItemId(1)));
+    }
+    stack.build()
+}
+
+/// [`presented_stack`] with its default, from the bundle.
+#[component(remote)]
+pub fn RemoteDefaultApp() -> Element {
+    presented_stack(true)
+}
+
+/// [`presented_stack`] with its default, compiled into the app.
+#[component]
+pub fn NativeDefaultApp() -> Element {
+    presented_stack(true)
 }
 
 /// [`presented_app_view`], from the bundle.

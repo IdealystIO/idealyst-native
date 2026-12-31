@@ -18,7 +18,7 @@ use runtime_shared::primitives::navigator::{Route, RouteParams, StackHeaderState
 use runtime_scene::{item, Element};
 
 use crate::prims::{
-    MountPolicy, NavConfig, NavHandle, NavScreenEntry, NavigatorOutletPrim, Presentation, PrimCell, Screen,
+    DefaultDetail, MountPolicy, NavConfig, NavHandle, NavScreenEntry, NavigatorOutletPrim, Presentation, PrimCell, Screen,
     ScreenBehavior, StackNavigatorPrim, StackRetention, SwapNavigatorPrim,
 };
 use crate::style_attach::IntoStyleProp;
@@ -152,6 +152,7 @@ pub fn stack_navigator(initial: &Route<()>) -> StackNavigatorBuilder {
             screen_behavior: None,
             presentations: HashMap::new(),
             screen_header: None,
+            default_detail: None,
             style: None,
             a11y: AccessibilityProps::default(),
             on_handle: None,
@@ -213,6 +214,20 @@ impl StackNavigatorBuilder {
         self
     }
 
+    /// Show `default` beside its list while nothing else is open there, on a
+    /// window wide enough for a non-modal presenter. See [`DefaultDetail`].
+    /// A second call replaces the first.
+    ///
+    /// The route needs its [`screen`](Self::screen) and a
+    /// [`present`](Self::present) with a presenter that isn't modal at some
+    /// width: a modal default would open by itself and couldn't be closed.
+    /// Without them this panics in debug builds and is ignored in release
+    /// ones.
+    pub fn default_detail(mut self, default: DefaultDetail) -> Self {
+        self.prim.default_detail = Some(default);
+        self
+    }
+
     /// How to read a header (title, buttons) out of a screen's SDK-defined
     /// options, for [`Presented::header`](crate::prims::Presented::header).
     pub fn screen_header(mut self, f: impl Fn(&dyn Any) -> StackHeaderState + 'static) -> Self {
@@ -251,7 +266,23 @@ impl StackNavigatorBuilder {
         self
     }
 
-    pub fn build(self) -> Element {
+    pub fn build(mut self) -> Element {
+        if let Some(default) = &self.prim.default_detail {
+            let route = default.route;
+            let problem = if !self.prim.config.screens.contains_key(route) {
+                Some("has no `.screen(..)`")
+            } else {
+                match self.prim.presentations.get(route) {
+                    None => Some("has no `.present(..)`"),
+                    Some(p) if !has_non_modal_presenter(p) => Some("has no presenter that isn't modal at any width"),
+                    Some(_) => None,
+                }
+            };
+            if let Some(problem) = problem {
+                debug_assert!(false, "stack_navigator: `.default_detail(..)` names the route `{route}`, which {problem}");
+                self.prim.default_detail = None;
+            }
+        }
         #[cfg(debug_assertions)]
         for route in self.prim.presentations.keys() {
             assert!(
@@ -261,6 +292,13 @@ impl StackNavigatorBuilder {
         }
         item(PrimCell::new(self.prim), Vec::new())
     }
+}
+
+/// Whether `presentation` draws with a presenter that isn't modal at any
+/// width.
+fn has_non_modal_presenter(presentation: &Presentation) -> bool {
+    use runtime_shared::Breakpoint::{Lg, Md, Sm, Xl, Xs};
+    [Xs, Sm, Md, Lg, Xl].into_iter().any(|bp| presentation.presenter_at(Some(bp)).is_some_and(|p| !p.is_modal()))
 }
 
 /// Start a `navigator_outlet` — the placeholder an author layout splats

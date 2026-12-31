@@ -158,7 +158,10 @@ pub mod wasm;
 ///   [`Node::Portal`] carries `on_back`, [`Node::App`] is new, and a
 ///   navigator handle takes `NavShow`.
 /// - 36: [`Node::View`] carries `keeps_keyboard`.
-pub const CODEC_VERSION: u32 = 36;
+/// - 37: [`Node::StackNavigator`] carries `default_detail`, its
+///   `WireStackNav` carries `front_path` and `WirePresented` carries
+///   `keeps_open`.
+pub const CODEC_VERSION: u32 = 37;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -482,6 +485,7 @@ pub enum Node {
         /// share it: that identity is what stacks them in one surface.
         presenters: Vec<WirePresenter>,
         presentations: Vec<WirePresentation>,
+        default_detail: Option<WireDefaultDetail>,
         /// Takes a screen's options id (`Option<Cb>`); replies
         /// `Option<(back_enabled, fullscreen)>`.
         screen_behavior: Option<Cb>,
@@ -3071,12 +3075,23 @@ pub struct WireStackNav {
     pub active_route: SignalHandle,
     pub active_path: SignalHandle,
     pub query: SignalHandle,
+    pub front_path: SignalHandle,
     pub depth: SignalHandle,
     pub can_go_back: SignalHandle,
     pub screen_chrome: SignalHandle,
     pub pop: u32,
     /// The surfaces' slot, a `Held::Element`.
     pub presented: u32,
+}
+
+/// A stack's `DefaultDetail`: its route, path and options.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct WireDefaultDetail {
+    pub route: String,
+    pub url: String,
+    pub push_when_narrowed: bool,
+    pub back_leaves: bool,
+    pub fold_own_link: bool,
 }
 
 /// A stack's `Presenter`; `build` takes a [`WirePresented`] and replies a
@@ -3107,6 +3122,7 @@ pub struct WirePresented {
     pub open: SignalHandle,
     pub can_dismiss: SignalHandle,
     pub depth: SignalHandle,
+    pub keeps_open: SignalHandle,
     pub chrome: SignalHandle,
     pub dismiss: u32,
     pub back: u32,

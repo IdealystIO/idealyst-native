@@ -786,6 +786,13 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             scroll_restoration: p.scroll_restoration,
             presenters,
             presentations,
+            default_detail: p.default_detail.map(|d| WireDefaultDetail {
+                route: d.route.to_owned(),
+                url: d.url,
+                push_when_narrowed: d.push_when_narrowed,
+                back_leaves: d.back_leaves,
+                fold_own_link: d.fold_own_link,
+            }),
             screen_behavior,
         };
     }
@@ -1280,6 +1287,7 @@ fn import_presented(w: &WirePresented, header_of: Option<HeaderOf>) -> Presented
         import_signal(w.open, signal_codec::<bool>()).read_only(),
         import_signal(w.can_dismiss, signal_codec::<bool>()).read_only(),
         import_signal(w.depth, signal_codec::<usize>()).read_only(),
+        import_signal(w.keeps_open, signal_codec::<bool>()).read_only(),
         w.enter,
         Rc::new(move || {
             dismiss(&[]);
@@ -1334,6 +1342,7 @@ fn import_stack_nav(w: &WireStackNav) -> crate::prims::StackNav {
         active_route: import_signal(w.active_route, nav_codecs::route()),
         active_path: import_signal(w.active_path, signal_codec::<String>()),
         query: import_signal(w.query, nav_codecs::query()),
+        front_path: import_signal(w.front_path, signal_codec::<String>()),
         depth: import_signal(w.depth, signal_codec::<usize>()),
         can_go_back: import_signal(w.can_go_back, signal_codec::<bool>()),
         pop: Rc::new(move || {

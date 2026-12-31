@@ -27,7 +27,7 @@ use runtime_vocabulary::handlers::nav_url_sync::{
     clear_url_sync_service, install_url_sync_service, CommittedKind, NavSyncRegistration, UrlSyncService,
 };
 use runtime_vocabulary::prims::{
-    NavHandle, Presentation, Presented, Presenter, Screen, ScreenBehavior, StackNav, StackRetention,
+    DefaultDetail, NavHandle, Presentation, Presented, Presenter, Screen, ScreenBehavior, StackNav, StackRetention,
 };
 use runtime_vocabulary::viewport::viewport_ctx;
 use runtime_world::{inject, on_scope_drop, signal, Signal};
@@ -1569,4 +1569,487 @@ fn the_robot_sees_every_screen_on_show_and_pops_the_front() {
     fx.nav.push(&SETTINGS, ());
     fx.h.flush();
     assert_eq!(all_navigators()[0].visible, ["/settings"]);
+}
+
+// ===========================================================================
+// The default detail (#4340, BR-25 to BR-34)
+// ===========================================================================
+
+/// URL sync that records what it is told, with the URL.
+#[derive(Default)]
+struct Urls(RefCell<Vec<String>>);
+
+struct UrlProbe(Rc<Urls>);
+
+impl UrlSyncService for UrlProbe {
+    fn register(&self, _reg: NavSyncRegistration) -> Option<u64> {
+        Some(1)
+    }
+    fn before_command(&self, _id: u64, cmd: &NavCommand) -> bool {
+        self.0 .0.borrow_mut().push(match cmd {
+            NavCommand::Push { url, .. } => format!("push {url}"),
+            NavCommand::Replace { url, .. } => format!("replace {url}"),
+            NavCommand::Pop => "pop".into(),
+            _ => "other".into(),
+        });
+        false
+    }
+    fn after_commit(&self, _id: u64, _kind: CommittedKind) {}
+    fn deregister(&self, _id: u64) {}
+}
+
+impl Urls {
+    fn install() -> Rc<Self> {
+        let urls: Rc<Self> = Rc::default();
+        install_url_sync_service(Rc::new(UrlProbe(urls.clone())));
+        urls
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.borrow_mut())
+    }
+}
+
+/// `ITEM` and `NOTE` in one non-modal region, `ITEM` 1 by default.
+fn default_app(app: &App, retention: StackRetention, default: DefaultDetail) -> StackNavigatorBuilder {
+    let region = app.presenter("region").modal(false);
+    app.stack()
+        .retention(retention)
+        .present(ITEM, Presentation::adaptive(region.clone()))
+        .present(NOTE, Presentation::adaptive(region))
+        .default_detail(default)
+        .layout(app.layout())
+}
+
+fn item_one() -> DefaultDetail {
+    DefaultDetail::new(ITEM, Id(1))
+}
+
+fn with_default(width: f32, retention: StackRetention, default: DefaultDetail) -> Fx {
+    let app = App::default();
+    mount(&app, width, default_app(&app, retention, default))
+}
+
+impl Fx {
+    fn front(&self) -> String {
+        self.stack_nav().front_path.peek()
+    }
+
+    fn builds(&self, events: &[String], name: &str) -> usize {
+        events.iter().filter(|e| **e == format!("build {name}")).count()
+    }
+
+    fn show(&self, id: u32) {
+        self.nav.show(&ITEM, Id(id));
+        self.h.flush();
+    }
+}
+
+/// T-21.
+#[test]
+fn a_wide_stack_opens_with_its_list_and_the_default() {
+    for retention in [StackRetention::Retain, StackRetention::Rebuild] {
+        for native in [false, true] {
+            let urls = Urls::install();
+            let probe = native.then(Native::install);
+            let fx = with_default(WIDE, retention, item_one());
+            if !native {
+                assert_eq!(fx.place("list").as_deref(), Some("bar"));
+            }
+            assert_eq!(fx.place("item 1").as_deref(), Some("region"), "{retention:?} native {native}");
+            assert_eq!((fx.depth(), fx.path().as_str(), fx.front().as_str()), (1, "/", "/items/1"));
+            assert!(!fx.app.surface().enter, "it mounts at rest");
+            assert!(fx.app.surface().keeps_open.peek());
+            assert!(!fx.h.take_log().iter().any(|l| l.starts_with("restore_focus")), "focus stays");
+            assert_eq!(urls.take(), Vec::<String>::new());
+            if let Some(probe) = probe {
+                let moves: Vec<_> = probe.take().into_iter().filter(|m| !m.starts_with("back")).collect();
+                assert_eq!(moves.len(), 1, "the container holds the list alone: {moves:?}");
+                clear_stack_presenter();
+            }
+            clear_url_sync_service();
+        }
+    }
+}
+
+/// T-22.
+#[test]
+fn a_compact_stack_with_a_default_performs_the_operations_of_one_without() {
+    let run = |default: bool, native: bool| {
+        let probe = native.then(Native::install);
+        let app = App::default();
+        let region = app.presenter("region").modal(false);
+        let mut stack = app
+            .stack()
+            .retention(StackRetention::Rebuild)
+            .present(ITEM, Presentation::adaptive(region.clone()))
+            .present(NOTE, Presentation::adaptive(region));
+        if default {
+            stack = stack.default_detail(item_one().push_when_narrowed(true).back_leaves(true).fold_own_link(true));
+        }
+        let fx = mount(&app, COMPACT, stack.layout(app.layout()));
+        fx.nav.push(&ITEM, Id(1));
+        fx.h.flush();
+        fx.back();
+        fx.show(2);
+        fx.nav.replace(&ITEM, Id(1));
+        fx.h.flush();
+        fx.back();
+        fx.click("row 1");
+        fx.back();
+        clear_stack_presenter();
+        (fx.h.take_log(), probe.map(|p| p.take()))
+    };
+    for native in [false, true] {
+        assert_eq!(run(true, native), run(false, native), "native: {native}");
+    }
+}
+
+/// T-23.
+#[test]
+fn a_default_keeps_its_screen_through_crossings_and_its_own_path() {
+    for retention in [StackRetention::Retain, StackRetention::Rebuild] {
+        let urls = Urls::install();
+        let fx = with_default(WIDE, retention, item_one());
+        let node = fx.text("item 1");
+        fx.app.counts.borrow()[&1].set(7);
+        fx.h.flush();
+
+        fx.resize(COMPACT);
+        assert!(!fx.is_live("item 1"), "the bare list");
+        assert_eq!((fx.depth(), fx.front().as_str()), (1, "/"));
+        fx.resize(WIDE);
+        assert_eq!((fx.text("item 1"), fx.place("item 1").as_deref()), (node, Some("region")));
+        assert_eq!(urls.take(), Vec::<String>::new(), "a crossing is no navigation");
+
+        fx.resize(COMPACT);
+        fx.click("row 1");
+        assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"));
+        assert_eq!((fx.text("item 1"), fx.place("item 1").as_deref()), (node, Some("bar")), "the same screen, pushed");
+        fx.back();
+        assert!(!fx.is_live("item 1"));
+        fx.resize(WIDE);
+        assert_eq!((fx.text("item 1"), fx.place("item 1").as_deref()), (node, Some("region")));
+
+        fx.nav.push(&ITEM, Id(1));
+        fx.h.flush();
+        assert_eq!(fx.depth(), 2, "a push of its path is an entry");
+        fx.back();
+        assert_eq!((fx.depth(), fx.front().as_str()), (1, "/items/1"), "popped, it is the default again");
+        assert_eq!(fx.text("item 1"), node);
+
+        assert_eq!(fx.app.counts.borrow()[&1].peek(), 7);
+        let events = fx.app.take_events();
+        assert_eq!(fx.builds(&events, "item 1"), 1, "{retention:?}: {events:?}");
+        assert!(!events.contains(&"drop item 1".to_string()), "{events:?}");
+        clear_url_sync_service();
+    }
+}
+
+/// T-23's last half, BR-29: a hidden default goes with its list, once.
+#[test]
+fn a_hidden_default_is_disposed_with_its_list() {
+    const PANEL: Route<()> = Route::new("panel", "/settings/panel");
+    for retention in [StackRetention::Retain, StackRetention::Rebuild] {
+        let app = App::default();
+        let region = app.presenter("region").modal(false);
+        let panel = app.clone();
+        let stack = app
+            .stack()
+            .screen(PANEL, move |_| {
+                panel.built("panel");
+                view().child(text().content("panel")).build()
+            })
+            .retention(retention)
+            .present(PANEL, Presentation::adaptive(region))
+            .default_detail(DefaultDetail::new(PANEL, ()))
+            .layout(app.layout());
+        let fx = mount(&app, WIDE, stack);
+        assert!(!app.take_events().contains(&"build panel".to_string()), "its list isn't on the stack");
+        fx.nav.push(&SETTINGS, ());
+        fx.h.flush();
+        assert_eq!(fx.place("panel").as_deref(), Some("region"));
+        fx.resize(COMPACT);
+        assert!(!app.take_events().contains(&"drop panel".to_string()), "hidden, not disposed");
+        fx.back();
+        let events = app.take_events();
+        assert_eq!(events.iter().filter(|e| *e == "drop panel").count(), 1, "{retention:?}: {events:?}");
+    }
+}
+
+/// BR-29: covered by another detail on a wide window, the default follows
+/// the retention like any covered entry.
+#[test]
+fn a_covered_default_follows_the_retention() {
+    for retention in [StackRetention::Retain, StackRetention::Rebuild] {
+        let fx = with_default(WIDE, retention, item_one());
+        fx.app.take_events();
+        fx.show(2);
+        let dropped = fx.app.take_events().contains(&"drop item 1".to_string());
+        assert_eq!(dropped, retention == StackRetention::Rebuild, "{retention:?}");
+        fx.back();
+        assert_eq!(fx.place("item 1").as_deref(), Some("region"));
+    }
+}
+
+/// T-24.
+#[test]
+fn another_row_opens_over_the_default_and_back_returns_to_it() {
+    let fx = with_default(WIDE, StackRetention::Retain, item_one());
+    let node = fx.text("item 1");
+    for open in [|fx: &Fx| fx.show(2), |fx: &Fx| fx.click("row 2")] {
+        open(&fx);
+        assert_eq!((fx.depth(), fx.front().as_str()), (2, "/items/2"));
+        assert_eq!(fx.place("item 2").as_deref(), Some("region"));
+        fx.show(3);
+        assert_eq!((fx.depth(), fx.front().as_str()), (2, "/items/3"), "replaced");
+        fx.back();
+        assert_eq!((fx.depth(), fx.path().as_str(), fx.front().as_str()), (1, "/", "/items/1"));
+        assert_eq!((fx.text("item 1"), fx.place("item 1").as_deref()), (node, Some("region")));
+    }
+    assert_eq!(fx.app.surfaces.borrow().len(), 1, "one surface throughout");
+
+    fx.show(1);
+    fx.click("row 1");
+    assert_eq!(fx.depth(), 1, "the default's own row does nothing");
+    assert_eq!(escape(), KeyOutcome::Default, "there is nothing to close");
+    release_escape();
+}
+
+/// T-24's locked half (BR-27, D-26): a default that locks Back can't be
+/// replaced, and neither Escape nor system Back gets past it.
+#[test]
+fn a_locked_default_keeps_its_place_and_ignores_escape_and_back() {
+    let app = App::default();
+    app.locked.set(true);
+    let fx = mount(&app, WIDE, default_app(&app, StackRetention::Retain, item_one()));
+    fx.show(2);
+    fx.click("row 2");
+    assert_eq!((fx.depth(), fx.front().as_str()), (1, "/items/1"));
+    let _ = escape();
+    fx.h.flush();
+    release_escape();
+    assert!(system_back(&fx), "consumed");
+    assert_eq!((fx.depth(), fx.front().as_str()), (1, "/items/1"));
+    assert!(fx.is_live("item 1"));
+}
+
+const CATS: Route<()> = Route::new("cats", "");
+const GENERAL: Route<()> = Route::new("general", "/general");
+const SECURITY: Route<()> = Route::new("security", "/security");
+const EXTRA: Route<()> = Route::new("extra", "/security/extra");
+
+/// A stack of settings categories, `GENERAL` by default, inside a modal
+/// surface of the outer stack (UC-10). General holds a stack of its own.
+struct Settings {
+    fx: Fx,
+    nav: NavHandle,
+    stack: Rc<RefCell<Option<StackNav>>>,
+    steps: Rc<RefCell<Option<NavHandle>>>,
+}
+
+fn settings(default: DefaultDetail, locked: bool) -> Settings {
+    let app = App::default();
+    let nav: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+    let steps: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+    let stack_nav: Rc<RefCell<Option<StackNav>>> = Rc::default();
+    let region = app.presenter("region").modal(false);
+    let (fill, step_fill, slot) = (nav.clone(), steps.clone(), stack_nav.clone());
+    let outer = wide_app(&app, StackRetention::Retain)
+        .screen(HOST, move |_| {
+            let (fill, step_fill, slot, region, default) =
+                (fill.clone(), step_fill.clone(), slot.clone(), region.clone(), default.clone());
+            stack_navigator(&CATS)
+                .screen(CATS, |_| view().child(text().content("cats")).build())
+                .screen(GENERAL, move |_| {
+                    let step_fill = step_fill.clone();
+                    let steps = stack_navigator(&INNER)
+                        .screen(INNER, |_| text().content("step one").build())
+                        .screen(DEEP, |_| text().content("step two").build())
+                        .screen_behavior(|_| ScreenBehavior::default())
+                        .on_handle(move |n| *step_fill.borrow_mut() = Some(n))
+                        .build();
+                    Screen::new(view().child(text().content("general")).child(steps).build())
+                        .with(Opts { locked, ..Opts::default() })
+                })
+                .screen(SECURITY, |_| view().child(text().content("security")).build())
+                .screen(EXTRA, |_| view().child(text().content("extra")).build())
+                .screen_behavior(|o| {
+                    let locked = o.downcast_ref::<Opts>().is_some_and(|o| o.locked);
+                    ScreenBehavior { back_enabled: !locked, ..ScreenBehavior::default() }
+                })
+                .present(GENERAL, Presentation::adaptive(region.clone()))
+                .present(SECURITY, Presentation::adaptive(region.clone()))
+                .present(EXTRA, Presentation::adaptive(region))
+                .default_detail(default)
+                .layout(move || {
+                    let nav = inject::<StackNav>().expect("provided around the layout");
+                    let presented = (nav.presented)();
+                    *slot.borrow_mut() = Some(nav);
+                    view().child(text().content("head")).child(navigator_outlet()).child(presented).build()
+                })
+                .on_handle(move |n| *fill.borrow_mut() = Some(n))
+                .build()
+        })
+        .present(HOST, Presentation::over(app.presenter("modal")));
+    let fx = mount(&app, WIDE, outer);
+    fx.nav.push(&HOST, ());
+    fx.h.flush();
+    fx.h.flush();
+    let nav = nav.borrow().clone().expect("mounted");
+    Settings { fx, nav, stack: stack_nav, steps }
+}
+
+impl Settings {
+    fn inner(&self) -> StackNav {
+        self.stack.borrow().clone().expect("the layout ran")
+    }
+
+    fn open(&self, route: &Route<()>) {
+        self.nav.show(route, ());
+        self.fx.h.flush();
+    }
+
+    /// The outer stack's depth: 2 while the modal is open.
+    fn outer(&self) -> usize {
+        self.fx.depth()
+    }
+
+    fn press_escape(&self) {
+        let _ = escape();
+        self.fx.h.flush();
+        release_escape();
+    }
+}
+
+/// T-25.
+#[test]
+fn escape_and_back_on_a_default_go_to_the_modal_around_it() {
+    let s = settings(DefaultDetail::new(GENERAL, ()), false);
+    assert_eq!(s.fx.place("general").as_deref(), Some("region"));
+    s.press_escape();
+    assert_eq!(s.outer(), 1, "Escape closes the modal");
+
+    let s = settings(DefaultDetail::new(GENERAL, ()), false);
+    s.steps.borrow().as_ref().expect("mounted").push(&DEEP, ());
+    s.fx.h.flush();
+    assert!(system_back(&s.fx));
+    assert_eq!(s.outer(), 2, "the default's own step pops first");
+    assert!(system_back(&s.fx));
+    assert_eq!(s.outer(), 1);
+}
+
+/// T-25's locked half, and D-26.
+#[test]
+fn a_locked_default_holds_the_modal_around_it() {
+    let s = settings(DefaultDetail::new(GENERAL, ()), true);
+    assert!(system_back(&s.fx), "consumed");
+    assert_eq!(s.outer(), 2);
+    s.press_escape();
+    assert_eq!(s.outer(), 2);
+}
+
+/// T-30.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "names the route `item`, which has no `.screen(..)`")]
+fn a_default_needs_its_screen() {
+    let _ = stack_navigator(&LIST).default_detail(item_one()).build();
+}
+
+/// T-30.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "names the route `item`, which has no `.present(..)`")]
+fn a_default_needs_a_presentation() {
+    let app = App::default();
+    let _ = app.stack().default_detail(item_one()).build();
+}
+
+/// T-30.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "names the route `item`, which has no presenter that isn't modal at any width")]
+fn a_default_needs_a_presenter_that_is_not_modal() {
+    let app = App::default();
+    let presenter = app.presenter("surface");
+    let _ = app.stack().present(ITEM, Presentation::adaptive(presenter)).default_detail(item_one()).build();
+}
+
+/// T-33.
+#[test]
+fn push_when_narrowed_turns_the_showing_default_into_an_entry() {
+    for native in [false, true] {
+        let urls = Urls::install();
+        let probe = native.then(Native::install);
+        let fx = with_default(WIDE, StackRetention::Retain, item_one().push_when_narrowed(true));
+        let node = fx.text("item 1");
+        if let Some(probe) = &probe {
+            probe.take();
+        }
+        fx.resize(COMPACT);
+        assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"), "native {native}");
+        assert_eq!(fx.text("item 1"), node);
+        assert_eq!(urls.take(), ["push /items/1"]);
+        if let Some(probe) = &probe {
+            let moves: Vec<_> = probe.take().into_iter().filter(|m| !m.starts_with("back")).collect();
+            assert!(moves.len() == 1 && moves[0].starts_with("restack"), "unanimated: {moves:?}");
+        } else {
+            assert_eq!(fx.place("item 1").as_deref(), Some("bar"));
+        }
+        fx.resize(WIDE);
+        assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"), "widening leaves the entry");
+        assert_eq!(fx.place("item 1").as_deref(), Some("region"));
+        fx.resize(COMPACT);
+        fx.back();
+        assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"), "Back goes to the list");
+
+        fx.resize(WIDE);
+        fx.show(2);
+        urls.take();
+        fx.resize(COMPACT);
+        assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/2"), "a covered default stays out");
+        assert_eq!(urls.take(), Vec::<String>::new());
+        clear_stack_presenter();
+        clear_url_sync_service();
+    }
+}
+
+/// T-34.
+#[test]
+fn back_leaves_gives_a_picked_detail_the_lists_place() {
+    let default = || DefaultDetail::new(GENERAL, ()).back_leaves(true);
+
+    let urls = Urls::install();
+    let s = settings(default(), false);
+    urls.take();
+    s.open(&SECURITY);
+    assert_eq!(urls.take(), ["replace /host/security"]);
+    assert_eq!(s.inner().depth.peek(), 2);
+    s.press_escape();
+    assert_eq!(s.outer(), 1, "Escape closes the modal around the stack");
+
+    let s = settings(default(), false);
+    s.open(&SECURITY);
+    assert!(system_back(&s.fx));
+    assert_eq!(s.outer(), 1, "so does system Back");
+
+    let s = settings(default(), false);
+    s.open(&SECURITY);
+    s.nav.push(&EXTRA, ());
+    s.fx.h.flush();
+    assert!(system_back(&s.fx));
+    assert_eq!((s.outer(), s.inner().depth.peek()), (2, 2), "an entry above pops first");
+    s.nav.push(&EXTRA, ());
+    s.fx.h.flush();
+    s.press_escape();
+    assert_eq!((s.outer(), s.inner().depth.peek()), (2, 2), "Escape keeps the picked detail");
+
+    s.fx.resize(COMPACT);
+    urls.take();
+    (s.inner().pop)();
+    s.fx.h.flush();
+    assert_eq!(s.inner().depth.peek(), 1, "after narrowing, the bar's arrow gives the list");
+    assert_eq!(urls.take(), ["replace /host"], "and writes its address over the detail's");
+    clear_url_sync_service();
 }

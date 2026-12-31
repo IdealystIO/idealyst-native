@@ -117,6 +117,8 @@ Wide starts at `Breakpoint::Lg`; `.wide_from(breakpoint)` moves it.
 
 **An author's own surface** is `Presenter::new(|p: Presented| ..)`, placing `p.outlet()` once; `.modal(false)` for one the page stays live beside, `.exit_ms(n)` for an exit animation. `docs/primitives.md`, "Presented screens", is the full contract. The `list_detail` design recipe is the complete wiring.
 
+**A default detail.** `.default_detail(DefaultDetail::new(GENERAL, ()))` (from `stack_navigator`) shows a presented route on a wide window while nothing else is over the stack's first screen, as a settings window opens on its first category. It adds nothing to `depth`, `active_path`, the URL or the history: mark the list's open row with `front_path`. Narrowing shows the bare list and keeps the screen mounted. Escape and Back on it go to whatever is outside the stack, and its surface draws no close button (`Presented::keeps_open`). The route needs a presentation whose presenter is `.modal(false)`, such as `present::inline`. `push_when_narrowed`, `back_leaves` and `fold_own_link` change what the history holds. The `settings_categories` design recipe is the complete wiring.
+
 ## Passing state to a screen
 
 Route params answer *which* screen (`/items/5`). **Screen state** answers *how it is configured* — which tab is open, what the list is filtered to, what the user searched for. State is carried as **query params**, so it survives a reload, a shared link, and the Back button.

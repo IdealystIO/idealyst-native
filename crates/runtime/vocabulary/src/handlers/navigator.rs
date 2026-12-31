@@ -1522,6 +1522,9 @@ struct Arrival {
     more: bool,
     /// Stack: the first pop of a step the native container already made.
     popped_natively: bool,
+    /// Stack: a push that takes the list's place in the history
+    /// (`back_leaves`).
+    took_list: bool,
 }
 
 /// The handler-safe dispatch half: commands queue here (plain interior
@@ -2636,6 +2639,18 @@ struct StackEntry<N> {
     /// What had keyboard focus before this entry opened a surface
     /// (`PortalOps::save_focus`).
     return_focus: Option<Box<dyn Any>>,
+    /// The default detail, showing: the last entry of the stack, which
+    /// nothing that counts, lists or publishes the stack includes.
+    default: bool,
+    /// This screen has been the default detail, so it stays mounted while
+    /// its list is on the stack.
+    from_default: bool,
+    /// Opened over the default with `back_leaves`: it has the list's place
+    /// in the browser history.
+    took_list: bool,
+    /// The platform's history has an entry below this one, so URL sync can
+    /// take it off with a pop.
+    history_below: bool,
 }
 
 impl<N> StackEntry<N> {
@@ -2668,7 +2683,7 @@ impl<H: NavCaps + 'static> StackBackFallback<H> {
     fn sync(&self, back_enabled: bool) {
         use runtime_shared::system_back::{add_navigator_handler, BackOutcome};
         self.locked.set(!back_enabled);
-        let depth = self.shared.upgrade().map(|s| s.stack.borrow().len()).unwrap_or(0);
+        let depth = self.shared.upgrade().map(|s| s.back_depth()).unwrap_or(0);
         let needed = !back_enabled || depth > 1;
         if !needed {
             drop(self.guard.borrow_mut().take());
@@ -2691,7 +2706,7 @@ impl<H: NavCaps + 'static> StackBackFallback<H> {
             if locked.get() {
                 return BackOutcome::Consume;
             }
-            if shared.stack.borrow().len() > 1 {
+            if shared.back_depth() > 1 {
                 dispatch(NavCommand::Pop);
                 return BackOutcome::Consume;
             }
@@ -2737,6 +2752,10 @@ struct StackShared<H: NavCaps + 'static> {
     active_route: Signal<&'static str>,
     active_path: Signal<String>,
     active_query: Signal<QueryParams>,
+    /// The front screen's path and query: the default detail's while it
+    /// shows. The `active_*` signals themselves on a stack without one.
+    front_path: Signal<String>,
+    front_query: Signal<QueryParams>,
     /// The screen this navigator is mounted in, if any. See
     /// [`enclosing_screen`].
     enclosing: Option<crate::prims::ScreenNav>,
@@ -2869,6 +2888,10 @@ impl<H: NavCaps + 'static> StackShared<H> {
             params,
             seat: self.presenting.as_ref().map(Presenting::new_seat),
             return_focus: None,
+            default: false,
+            from_default: false,
+            took_list: false,
+            history_below: true,
         }
     }
 
@@ -3040,7 +3063,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
         let have = {
             let stack = self.stack.borrow();
             let mut there: Vec<String> = Vec::new();
-            for entry in stack.iter().rev() {
+            for entry in stack.iter().rev().filter(|e| !e.default) {
                 there.push(url_key(&entry.path));
                 if !self.presented_routes.contains(entry.route) {
                     break;
@@ -3062,8 +3085,13 @@ impl<H: NavCaps + 'static> StackShared<H> {
             .collect()
     }
 
+    /// The stack's entries: the default detail isn't one.
+    fn entry_count(&self) -> usize {
+        self.stack.borrow().iter().filter(|e| !e.default).count()
+    }
+
     fn publish_depth(&self) {
-        self.depth.set(self.stack.borrow().len());
+        self.depth.set(self.entry_count());
         self.can_go_back.set(self.base_index() > 0);
     }
 
@@ -3120,7 +3148,13 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// The screens below get their own query, never the link's: the link's
     /// state describes the screen it addressed, and leaking it down would
     /// make Back land on an index filtered by the detail's parameters.
-    fn seat_initial(&self, entry: StackEntry<H::Node>, from_url: bool) {
+    ///
+    /// `seeded_history`: the platform's history gets an entry for each of
+    /// them (a cold start of the root stack).
+    ///
+    /// Returns the path, with query, of an entry the default detail took over
+    /// at once (`fold_own_link`), for the URL sync registration.
+    fn seat_initial(&self, entry: StackEntry<H::Node>, from_url: bool, seeded_history: bool) -> Option<String> {
         let below = self.entries_below(entry.route, &entry.path, from_url);
         let count = below.len();
         for (route, path, query) in below {
@@ -3128,11 +3162,15 @@ impl<H: NavCaps + 'static> StackShared<H> {
             self.stack.borrow_mut().push(under);
         }
         self.stack.borrow_mut().push(entry);
+        if !seeded_history {
+            self.stack.borrow_mut().iter_mut().for_each(|e| e.history_below = false);
+        }
         if self.retention.get() != StackRetention::Rebuild {
             (0..count).for_each(|at| self.materialize(at));
         }
+        let folded = self.seat_default();
         if self.seat_presented() {
-            return;
+            return folded;
         }
         // A link synthesized screens BELOW the linked one. With a presenter
         // the native back-stack has to be given all of them, or the
@@ -3158,6 +3196,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
         }
         self.publish_depth();
         self.sync_chrome();
+        folded
     }
 
     /// `walk`: the platform's walk direction when this push replays its
@@ -3279,8 +3318,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
         }
         let entry = self.mounted_entry(name, url, query, params);
         let old = self.stack.borrow_mut().pop();
+        let history_below = old.as_ref().is_some_and(|e| e.history_below);
         release_and_drop(&self.backend, old.and_then(|e| e.live));
-        self.stack.borrow_mut().push(entry);
+        self.stack.borrow_mut().push(StackEntry { history_below, ..entry });
         self.reveal(Reveal::Replace);
         self.scroll_to((0.0, 0.0));
         self.publish_depth();
@@ -3294,7 +3334,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
             release_and_drop(&self.backend, entry.live);
         }
         let entry = self.mounted_entry(name, url, query, params);
-        self.stack.borrow_mut().push(entry);
+        self.stack.borrow_mut().push(StackEntry { history_below: false, ..entry });
         self.reveal(Reveal::Reset);
         self.scroll_to((0.0, 0.0));
         self.publish_depth();
@@ -3355,6 +3395,15 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     let active_route = signal(initial_route);
     let active_path = signal(initial_path.clone());
     let active_query = signal(initial_query.clone());
+    let configured_initial = join_path(&base, cfg_initial_path);
+    let default_spec = prim.default_detail.as_ref().map(|d| {
+        present::DefaultSpec::new(d, &prim.config.screens, &prim.presentations, &base, &configured_initial)
+    });
+    // Apart from the active entry's only with a default detail to show.
+    let (front_path, front_query) = match default_spec {
+        Some(_) => (signal(initial_path.clone()), signal(initial_query.clone())),
+        None => (active_path, active_query),
+    };
     let depth = signal(1usize);
     let can_go_back = signal(false);
     let screen_chrome = signal(ScreenChrome { rev: 0, options: None });
@@ -3372,12 +3421,14 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         retention: std::cell::Cell::new(retention),
         presenter: RefCell::new(None),
         initial_route: prim.config.initial,
-        initial_path: join_path(&base, cfg_initial_path),
+        initial_path: configured_initial,
         initial_query: cfg_initial_query,
         screen_overlay: screen_flow_fill_rules(),
         active_route,
         active_path,
         active_query,
+        front_path,
+        front_query,
         enclosing: enclosing_screen(),
         depth,
         can_go_back,
@@ -3399,6 +3450,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             prim.presentations,
             prim.screen_behavior.clone(),
             prim.screen_header,
+            default_spec,
         ),
     });
 
@@ -3419,6 +3471,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
                     .stack
                     .borrow()
                     .iter()
+                    .filter(|e| !e.default)
                     .map(|e| (e.route.to_string(), e.path.clone()))
                     .collect();
                 Some(crate::robot::NavSnapshotData {
@@ -3470,13 +3523,16 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             }
             let last = cmds.len().saturating_sub(1);
             for (i, cmd) in cmds.into_iter().enumerate() {
+                // What URL sync hears, where `back_leaves` changes it.
+                let (instead, takes_list) = weak.upgrade().map_or((None, false), |s| s.history_step(&cmd));
                 mirror_command(&cmd, active_route, active_path, active_query);
-                let suppress = sync.before(&cmd);
+                let suppress = sync.before(instead.as_ref().unwrap_or(&cmd));
                 // A stack returns by popping, whatever asked for it; a walk
                 // forward is a push the driver matches against what pops
                 // left ahead.
                 let walk = suppress.then(|| sync.walk());
-                channel.dispatch(cmd, suppress, link.clone(), Arrival { walk, more: i < last, ..Arrival::default() });
+                let took_list = takes_list && !suppress;
+                channel.dispatch(cmd, suppress, link.clone(), Arrival { walk, more: i < last, took_list, ..Arrival::default() });
             }
         })
     };
@@ -3488,10 +3544,14 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         let dispatch_linked = dispatch_linked.clone();
         Rc::new(move |cmd| dispatch_linked(cmd, None))
     };
-    shared.wire_presenting(&channel, {
-        let dispatch_group = dispatch_group.clone();
-        Rc::new(move |cmds| dispatch_group(cmds, None))
-    });
+    shared.wire_presenting(
+        &channel,
+        {
+            let dispatch_group = dispatch_group.clone();
+            Rc::new(move |cmds| dispatch_group(cmds, None))
+        },
+        sync.clone(),
+    );
 
     // Route links inside this navigator's screens/chrome PUSH.
     // Handler-safe: rides the staged dispatch.
@@ -3635,6 +3695,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         active_route,
         active_path,
         query: active_query,
+        front_path,
         depth,
         can_go_back,
         pop,
@@ -3734,7 +3795,8 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         }
     }
 
-    shared.seat_initial(initial, from_url);
+    let seeded_history = base.is_empty() && from_launch_url;
+    let folded = shared.seat_initial(initial, from_url, seeded_history);
 
     // What the front screen asks of the platform — the back lock and
     // full-screen — re-applied on every publish of its chrome (push,
@@ -3841,18 +3903,27 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             active_query,
             dispatch: linked,
         });
+        // The history gets the screen the default took over too, so taking
+        // it off again is the pop `fold_own_link` promises.
+        let mut seeded_paths: Vec<String> =
+            shared.stack.borrow().iter().filter(|e| !e.default).map(|e| with_query(&e.path, &e.query)).collect();
+        seeded_paths.extend(folded.clone());
+        let depth = seeded_paths.len();
         sync.register(NavSyncRegistration {
             kind: NavSyncKind::Stack,
             base: base.clone(),
             initial_full_path: shared.initial_path.clone(),
             active_path: initial_path,
-            seeded_paths: shared.stack.borrow().iter().map(|e| with_query(&e.path, &e.query)).collect(),
-            depth: shared.stack.borrow().len(),
+            seeded_paths,
+            depth,
             from_launch_url,
             resolve_entry: resolve,
             dispatch: dispatch.clone(),
             outlet: outlet_erased,
         });
+        if folded.is_some() {
+            shared.tell_folded(seeded_history);
+        }
     }
 
     crate::style_attach::on_teardown(move || drop(chrome));

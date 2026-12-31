@@ -103,6 +103,15 @@ target. Routes match by prefix exactly as at cold start. A path
 no screen fully matches resolves the way the same URL would at launch,
 usually to the index screen.
 
+**A stack with a default detail** ([Presented screens](primitives.md)) takes
+links like any other. A link to the list shows the default on a wide window
+and adds no entry for it. A link to another detail brings the list beneath,
+and Back from it shows the default. A link to the default's own path is an
+entry, unless the default was built with `fold_own_link(true)`: then on a
+wide window it becomes the default, at the list's URL. With
+`back_leaves(true)`, a detail opened over the default replaces the list's
+history entry.
+
 **A link to a presented route brings its parent.** A stack route with a
 presentation ([Presented screens](primitives.md)) has its
 parent put beneath it, at every window width, so Back goes to the parent.

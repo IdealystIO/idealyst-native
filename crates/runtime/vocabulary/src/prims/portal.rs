@@ -85,6 +85,10 @@ struct ScreenPresence {
     /// The screens on show under the front one. `None` for a navigator that
     /// presents nothing, which shows one screen.
     beneath: Option<ReadSignal<Vec<BeneathScreen>>>,
+    /// The front screen's query, where it isn't the navigator's active one:
+    /// a stack with a default detail, whose `active_path` is then the front
+    /// screen's path too.
+    front_query: Option<ReadSignal<QueryParams>>,
     /// The screen the navigator itself was mounted in, when it is nested:
     /// a screen is on show only while every screen around it is.
     enclosing: Option<Rc<ScreenNav>>,
@@ -138,6 +142,7 @@ impl ScreenNav {
                 path: normalize_screen_path(&path),
                 active_path,
                 beneath: None,
+                front_query: None,
                 enclosing: enclosing.map(Rc::new),
             },
         }
@@ -146,6 +151,14 @@ impl ScreenNav {
     /// Follow the navigator's list of screens beneath the front one.
     pub(crate) fn with_beneath(mut self, beneath: ReadSignal<Vec<BeneathScreen>>) -> Self {
         self.presence.beneath = Some(beneath);
+        self
+    }
+
+    /// Answer for the front screen from `path` and `query`, which a stack
+    /// with a default detail keeps apart from its active entry.
+    pub(crate) fn with_front(mut self, path: ReadSignal<String>, query: ReadSignal<QueryParams>) -> Self {
+        self.presence.active_path = path;
+        self.presence.front_query = Some(query);
         self
     }
 
@@ -222,7 +235,7 @@ impl ScreenNav {
             return None;
         }
         let in_front = normalize_screen_path(&self.presence.active_path.get()) == self.presence.path;
-        if in_front { Some(self.query.get()) } else { self.beneath(true, |b| b.query.clone()) }
+        if in_front { Some(self.presence.front_query.unwrap_or(self.query).get()) } else { self.beneath(true, |b| b.query.clone()) }
     }
 }
 

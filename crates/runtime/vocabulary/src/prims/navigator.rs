@@ -314,6 +314,10 @@ pub struct StackNav {
     pub active_path: Signal<String>,
     /// The active screen's query params — see [`SwapNav::query`].
     pub query: Signal<QueryParams>,
+    /// The full path of the screen in front: the default detail's while it
+    /// shows ([`DefaultDetail`]), else [`active_path`](Self::active_path).
+    /// A list marks its open row with it.
+    pub front_path: Signal<String>,
     /// Stack depth (1 at the root).
     pub depth: Signal<usize>,
     /// Whether the base screen has one below it to go back to. With
@@ -633,6 +637,8 @@ pub struct StackNavigatorPrim {
     /// How each route is drawn, by route name; a route without an entry is
     /// pushed. See [`Presentation`].
     pub presentations: HashMap<&'static str, Presentation>,
+    /// The detail shown beside the list while nothing else is open there.
+    pub default_detail: Option<DefaultDetail>,
     /// Reads the header (title, buttons) out of a screen's SDK-defined
     /// options, for [`Presented::header`]. `None`: every header is empty.
     pub screen_header: Option<Rc<dyn Fn(&dyn Any) -> StackHeaderState>>,
@@ -719,6 +725,82 @@ impl Presentation {
             bp if bp.is_at_least(self.from) => self.wide.as_ref(),
             _ => self.compact.as_ref(),
         }
+    }
+}
+
+/// The detail a stack shows beside its list from the start, such as the
+/// first settings category
+/// ([`default_detail`](crate::builders::StackNavigatorBuilder::default_detail)).
+///
+/// It shows exactly while its list is the top entry and its route has a
+/// non-modal presenter at the window's width. The list is the screen a
+/// link to the default would put beneath it: the registered route matching
+/// the longest proper prefix of its path, else the initial screen. So the
+/// default opens with the list, when the window widens, and when the detail
+/// over it closes, with no width check in the app.
+///
+/// It is **not an entry** of the stack. Showing or hiding it changes
+/// neither the stack, its depth, the URL nor the browser history. While it
+/// shows it is the front screen (keys, nested navigators, the back lock),
+/// and it has nothing to pop: Escape and Back go to whatever is outside the
+/// stack. Its screen stays mounted while the window is narrow, so text in
+/// it survives, and a push of its own path takes that same screen.
+///
+/// The three options are independent and off unless set.
+///
+/// ```ignore
+/// .present(CATEGORY, Presentation::adaptive(present::inline(Edge::Trailing)))
+/// .default_detail(DefaultDetail::new(CATEGORY, CategoryId::GENERAL))
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefaultDetail {
+    pub(crate) route: &'static str,
+    /// Relative to the stack, from the route's pattern and the params.
+    pub(crate) url: String,
+    pub(crate) push_when_narrowed: bool,
+    pub(crate) back_leaves: bool,
+    pub(crate) fold_own_link: bool,
+}
+
+impl DefaultDetail {
+    /// `route` with `params`, shown by default. The screen is built from
+    /// the path, as a link to it would build it.
+    pub fn new<P: RouteParams>(route: Route<P>, params: P) -> Self {
+        Self {
+            route: route.name(),
+            url: params.to_path(route.path()),
+            push_when_narrowed: false,
+            back_leaves: false,
+            fold_own_link: false,
+        }
+    }
+
+    /// Narrowing the window with the default showing makes it an ordinary
+    /// pushed entry, with a history entry at its path, so Back goes to the
+    /// list. Off, narrowing shows the bare list and keeps the default's
+    /// screen mounted out of sight.
+    pub fn push_when_narrowed(mut self, on: bool) -> Self {
+        self.push_when_narrowed = on;
+        self
+    }
+
+    /// A detail opened over the default takes the list's place in the
+    /// browser history: on a wide window Back and Escape on it go to
+    /// whatever is outside the stack. After narrowing, the bar's arrow and
+    /// the native Back still go to the list. Off, they return to the
+    /// default first.
+    pub fn back_leaves(mut self, on: bool) -> Self {
+        self.back_leaves = on;
+        self
+    }
+
+    /// On a wide window, an entry for the default's own path directly over
+    /// the list (a link, a reload, a push, a widening) becomes the default,
+    /// and the URL goes back to the list's. Off, it is an entry like any
+    /// other, and the first Back only changes the URL.
+    pub fn fold_own_link(mut self, on: bool) -> Self {
+        self.fold_own_link = on;
+        self
     }
 }
 
@@ -816,6 +898,11 @@ pub struct Presented {
     pub can_dismiss: ReadSignal<bool>,
     /// How many entries the surface holds. Show a back arrow above 1.
     pub depth: ReadSignal<usize>,
+    /// `true` while closing the surface would only bring the default detail
+    /// back, or while it shows the default ([`DefaultDetail`]); also while
+    /// Back from it leaves the stack (`back_leaves`). Draw no close button
+    /// then.
+    pub keeps_open: ReadSignal<bool>,
     /// Whether the surface should play its enter animation: `true` when a
     /// navigation opened it. `false` when it opened with the window (a
     /// link, a reload), when a breakpoint crossing drew an open screen in
@@ -833,6 +920,7 @@ impl Presented {
         open: ReadSignal<bool>,
         can_dismiss: ReadSignal<bool>,
         depth: ReadSignal<usize>,
+        keeps_open: ReadSignal<bool>,
         enter: bool,
         dismiss: Rc<dyn Fn()>,
         back: Rc<dyn Fn()>,
@@ -840,7 +928,7 @@ impl Presented {
         header: Rc<dyn Fn() -> StackHeaderState>,
         chrome: Rc<dyn Fn() -> ScreenChrome>,
     ) -> Self {
-        Self { open, dismiss, back, can_dismiss, depth, enter, outlet, header, chrome }
+        Self { open, dismiss, back, can_dismiss, depth, keeps_open, enter, outlet, header, chrome }
     }
 
     /// The chrome `header` reads, for the remote codec: a bundle's screen

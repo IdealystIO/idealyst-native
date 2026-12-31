@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). The T-20 checks that failed passed on 2026-12-31. #4342 (BR-13 on Android) is fixed and not yet run on a device. Open: #4333 |
-| Version | 0.8.0. The default detail (#4340: BR-25 to BR-34, WP-7) is approved and not built yet. Fragment addresses (#4347: BR-35 to BR-42, WP-8) are approved and not built yet |
+| Version | 0.8.0. The default detail (#4340: BR-25 to BR-34, WP-7) is built. Its review and T-32 are open. Fragment addresses (#4347: BR-35 to BR-42, WP-8) are approved and not built yet |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -1431,7 +1431,8 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
       exception is a default that locks Back.
     - Its Escape registration (`prepare_seat`) must count as not live while
       the entry is flagged, so Escape reaches the modal. Read the flag when
-      Escape comes, since BR-30 can clear it.
+      Escape comes, since BR-30 can clear it. A default that locks Back keeps
+      the registration live, so Escape does nothing (D-26).
     - BR-30 is setting or clearing the flag. The entry, its seat and its node
       stay, and `settle` finds nothing to move.
     - BR-32 clears the flag in `before_commands`, before the plans are
@@ -1630,6 +1631,10 @@ says a device is free.
 
 - **D-25** The default detail is approved, with its three options off unless
   set. By: Nicho, 2026-12-31, chose "Approve as written".
+- **D-26** A default that locks Back keeps its Escape registration live, so
+  Escape does nothing on it, the same as system Back, and the modal around it
+  stays open. Why: the lock protects unsaved text, and BR-12 has it cover
+  Escape (UC-10). By: the manager, 2026-12-31.
 
 Fragment addresses (#4347).
 
@@ -1731,6 +1736,8 @@ No open questions.
   didn't change.
 - 0.6.1 2026-12-31: #4342 fixed: on Android a menu inside a modal or drawer
   takes Back and Escape first. The rules didn't change.
+- 0.6.2 2026-12-31: WP-7 built. D-26: Escape does nothing on a default that
+  locks Back.
 - 0.7.0 2026-12-31: draft of fragment addresses (#4347): BR-35 to BR-42, UC-15
   to UC-18, DB-7, API-15 to API-19, T-36 to T-43, WP-8 and D-27 to D-32. BR-9,
   BR-26 and D-23 name the exception for a default detail. Not approved.

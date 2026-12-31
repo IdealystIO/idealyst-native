@@ -801,3 +801,170 @@ mod presented_links {
         h.world.enter(|| drop(realized));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Links to a stack with a default detail
+// (docs/specs/4302-adaptive-presentation.md, UC-14 / T-27, T-35)
+// ---------------------------------------------------------------------------
+
+mod default_links {
+    use super::*;
+    use runtime_shared::primitives::navigator::{set_initial_path, NavCommand};
+    use runtime_shared::ViewportSize;
+    use runtime_vocabulary::handlers::nav_url_sync::{
+        clear_url_sync_service, install_url_sync_service, CommittedKind, NavSyncRegistration, UrlSyncService,
+    };
+    use runtime_vocabulary::prims::{DefaultDetail, NavHandle, Presentation, Presenter};
+    use runtime_vocabulary::viewport::viewport_ctx;
+
+    const GENERAL: Route<()> = Route::new("general", "/general");
+    const SECURITY: Route<()> = Route::new("security", "/security");
+
+    #[derive(Default)]
+    struct Urls(RefCell<Vec<String>>);
+
+    struct Probe(Rc<Urls>);
+
+    impl UrlSyncService for Probe {
+        fn register(&self, reg: NavSyncRegistration) -> Option<u64> {
+            self.0 .0.borrow_mut().push(format!("seeded {} at {}", reg.seeded_paths.join(" "), reg.active_path));
+            Some(1)
+        }
+        fn before_command(&self, _id: u64, cmd: &NavCommand) -> bool {
+            self.0 .0.borrow_mut().push(match cmd {
+                NavCommand::Push { url, .. } => format!("push {url}"),
+                NavCommand::Replace { url, .. } => format!("replace {url}"),
+                NavCommand::Pop => "pop".into(),
+                _ => "other".into(),
+            });
+            false
+        }
+        fn after_commit(&self, _id: u64, _kind: CommittedKind) {}
+        fn deregister(&self, _id: u64) {}
+    }
+
+    struct Fx {
+        h: Harness,
+        nav: Rc<RefCell<Option<StackNav>>>,
+        general: Rc<Cell<u32>>,
+        handle: NavHandle,
+        urls: Rc<Urls>,
+        _realized: runtime_scene::Realized<host_mock::Node>,
+    }
+
+    fn resize(h: &Harness, width: f32) {
+        h.world.enter(|| viewport_ctx().set(ViewportSize { width, height: 800.0 }));
+        h.flush();
+    }
+
+    /// A list at `/` with two categories, `GENERAL` the default, started at
+    /// `path`.
+    fn start(path: &str, width: f32, default: DefaultDetail) -> Fx {
+        set_initial_path(Some(path.to_string()));
+        let urls: Rc<Urls> = Rc::default();
+        install_url_sync_service(Rc::new(Probe(urls.clone())));
+        let h = Harness::new();
+        h.shared.splice.set(true);
+        resize(&h, width);
+        let general: Rc<Cell<u32>> = Rc::default();
+        let nav: Rc<RefCell<Option<StackNav>>> = Rc::default();
+        let slot = nav.clone();
+        let handle: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let fill = handle.clone();
+        let region = Presenter::new(|p| view().child(p.outlet()).build()).modal(false);
+        let element = stack_navigator(&HOME)
+            .screen(HOME, leaf("HOME"))
+            .screen(GENERAL, probe("GENERAL", general.clone()))
+            .screen(SECURITY, leaf("SECURITY"))
+            .present(GENERAL, Presentation::adaptive(region.clone()))
+            .present(SECURITY, Presentation::adaptive(region))
+            .default_detail(default)
+            .layout(move || {
+                *slot.borrow_mut() = inject::<StackNav>();
+                let presented = (slot.borrow().as_ref().expect("provided").presented)();
+                view().child(navigator_outlet()).child(presented).build()
+            })
+            .on_handle(move |n| *fill.borrow_mut() = Some(n))
+            .build();
+        let realized = h.mount(element);
+        h.flush();
+        let handle = handle.borrow_mut().take().expect("filled at mount");
+        Fx { h, nav, general, handle, urls, _realized: realized }
+    }
+
+    impl Fx {
+        /// Depth, the entry's path and the front screen's.
+        fn at(&self) -> (usize, String, String) {
+            let nav = self.nav.borrow().clone().expect("layout ran");
+            (nav.depth.peek(), nav.active_path.peek(), nav.front_path.peek())
+        }
+
+        fn back(&self) {
+            self.handle.pop();
+            self.h.flush();
+        }
+
+        fn urls(&self) -> Vec<String> {
+            std::mem::take(&mut *self.urls.0.borrow_mut())
+        }
+    }
+
+    fn at(depth: usize, active: &str, front: &str) -> (usize, String, String) {
+        (depth, active.to_string(), front.to_string())
+    }
+
+    /// T-27: cold links on a wide window.
+    #[test]
+    fn cold_links_on_a_wide_window_bring_the_list_and_the_default() {
+        let default = || DefaultDetail::new(GENERAL, ());
+        let fx = start("/", 1200.0, default());
+        assert_eq!(fx.at(), at(1, "/", "/general"));
+        assert_eq!(fx.general.get(), 1);
+        clear_url_sync_service();
+
+        // Another category: the list beneath it, and Back shows the default.
+        let fx = start("/security", 1200.0, default());
+        assert_eq!(fx.at(), at(2, "/security", "/security"));
+        fx.back();
+        assert_eq!(fx.at(), at(1, "/", "/general"));
+        clear_url_sync_service();
+
+        // The default's own path: an entry, which Back makes the default.
+        let fx = start("/general", 1200.0, default());
+        assert_eq!(fx.at(), at(2, "/general", "/general"));
+        fx.back();
+        assert_eq!(fx.at(), at(1, "/", "/general"), "the same screen is the default");
+        assert_eq!(fx.general.get(), 1);
+        clear_url_sync_service();
+    }
+
+    /// T-35: `fold_own_link`.
+    #[test]
+    fn a_link_to_the_defaults_own_path_folds_into_it_on_a_wide_window() {
+        let default = || DefaultDetail::new(GENERAL, ()).fold_own_link(true);
+
+        let fx = start("/general", 1200.0, default());
+        assert_eq!(fx.at(), at(1, "/", "/general"));
+        assert_eq!(fx.general.get(), 1, "built once");
+        // The history gets both, so the fold is a pop.
+        assert_eq!(fx.urls(), ["seeded / /general at /general", "pop"]);
+
+        // A warm link folds too.
+        deliver("myapp://general");
+        fx.h.flush();
+        assert_eq!(fx.at(), at(1, "/", "/general"));
+        assert_eq!(fx.urls(), ["push /general", "pop"]);
+        assert_eq!(fx.general.get(), 1);
+        clear_url_sync_service();
+
+        // Compact: an entry, until the window widens.
+        let fx = start("/general", 400.0, default());
+        assert_eq!(fx.at(), at(2, "/general", "/general"));
+        fx.urls();
+        resize(&fx.h, 1200.0);
+        assert_eq!(fx.at(), at(1, "/", "/general"));
+        assert_eq!(fx.urls(), ["pop"]);
+        assert_eq!(fx.general.get(), 1);
+        clear_url_sync_service();
+    }
+}

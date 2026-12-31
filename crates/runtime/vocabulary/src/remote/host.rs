@@ -881,6 +881,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             scroll_restoration,
             presenters,
             presentations,
+            default_detail,
             screen_behavior,
         } => {
             let layout = layout.map(|id| {
@@ -900,6 +901,13 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     retention,
                     screen_behavior: screen_behavior.map(|id| screen_behaviors(conn, id)),
                     presentations: remote_presentations(conn, presenters, presentations),
+                    default_detail: default_detail.map(|d| DefaultDetail {
+                        route: intern(&d.route),
+                        url: d.url,
+                        push_when_narrowed: d.push_when_narrowed,
+                        back_leaves: d.back_leaves,
+                        fold_own_link: d.fold_own_link,
+                    }),
                     // The options live in the bundle, and so does the one
                     // reader of the header: the presenter (`WirePresented`).
                     screen_header: None,
@@ -1730,7 +1738,7 @@ fn export_presented(p: &Presented, keep: &mut Vec<Box<dyn std::any::Any>>) -> Wi
         let _mirror = runtime_world::effect(move || signal.set(read()));
         signal
     }
-    let (open, can_dismiss, depth) = (p.open, p.can_dismiss, p.depth);
+    let (open, can_dismiss, depth, keeps_open) = (p.open, p.can_dismiss, p.depth, p.keeps_open);
     let (dismiss, back, screen, chrome) = (p.dismiss.clone(), p.back.clone(), p.clone(), p.clone());
     let (outlet, guard) = super::handles::hold_scoped(Held::Element(Rc::new(move || screen.outlet())));
     keep.push(Box::new(guard));
@@ -1738,6 +1746,7 @@ fn export_presented(p: &Presented, keep: &mut Vec<Box<dyn std::any::Any>>) -> Wi
         open: export_handle(mirror(move || open.get()), signal_codec::<bool>(), keep),
         can_dismiss: export_handle(mirror(move || can_dismiss.get()), signal_codec::<bool>(), keep),
         depth: export_handle(mirror(move || depth.get()), signal_codec::<usize>(), keep),
+        keeps_open: export_handle(mirror(move || keeps_open.get()), signal_codec::<bool>(), keep),
         chrome: export_handle(mirror(move || chrome.chrome()), nav_codecs::chrome(), keep),
         dismiss: export_action(dismiss, keep),
         back: export_action(back, keep),
@@ -1788,6 +1797,7 @@ fn export_stack_nav(n: &StackNav, keep: &mut Vec<Box<dyn std::any::Any>>) -> Wir
         active_route: export_handle(n.active_route, nav_codecs::route(), keep),
         active_path: export_handle(n.active_path, signal_codec::<String>(), keep),
         query: export_handle(n.query, nav_codecs::query(), keep),
+        front_path: export_handle(n.front_path, signal_codec::<String>(), keep),
         depth: export_handle(n.depth, signal_codec::<usize>(), keep),
         can_go_back: export_handle(n.can_go_back, signal_codec::<bool>(), keep),
         screen_chrome: export_handle(n.screen_chrome, nav_codecs::chrome(), keep),

@@ -17,7 +17,7 @@ use runtime_shared::{StyleRules, ViewportSize};
 use runtime_vocabulary::builders::{navigator_outlet, stack_navigator};
 use runtime_vocabulary::glue::{inject, viewport_size, FlexDirection, Length, Tokenized};
 use runtime_vocabulary::prims::{
-    NavHandle, Presentation, Presenter, Screen, ScreenBehavior, StackNav,
+    DefaultDetail, NavHandle, Presentation, Presenter, Screen, ScreenBehavior, StackNav,
 };
 
 const LIST: Route<()> = Route::new("list", "/");
@@ -58,6 +58,17 @@ fn mount_with(
     locked: bool,
     direction: FlexDirection,
     slot_first: bool,
+) -> Fx {
+    mount_stack(presenter, locked, direction, slot_first, false)
+}
+
+/// [`mount_with`]; with `with_default`, item 1 is the default detail.
+fn mount_stack(
+    presenter: Presenter,
+    locked: bool,
+    direction: FlexDirection,
+    slot_first: bool,
+    with_default: bool,
 ) -> Fx {
     pump::install_scheduler();
     runtime_shared::key_input::reset_for_tests();
@@ -126,6 +137,11 @@ fn mount_with(
                     }
                 }
             });
+        let builder = if with_default {
+            builder.default_detail(DefaultDetail::new(ITEM, Id(1)))
+        } else {
+            builder
+        };
         realize(
             &h.backend,
             &h.registry,
@@ -478,4 +494,24 @@ fn system_back_pops_one_entry_and_escape_closes_the_surface() {
         fx.settle();
         assert_eq!(fx.depth(), 1, "{name}: Escape closes all of it");
     }
+}
+
+/// T-29 (API-13): the inline region draws no close button while closing it
+/// would only bring the default back.
+#[test]
+fn an_inline_region_with_a_default_draws_no_close_button() {
+    let presenter = present::inline(Edge::Trailing);
+    let fx = mount_stack(presenter, false, FlexDirection::Row, false, true);
+    fx.settle();
+    assert_eq!(fx.role_of("Item 1"), Some(Role::Region));
+    assert!(fx.named("Close").is_empty(), "the default");
+    fx.nav.show(&ITEM, Id(2));
+    fx.settle();
+    assert_eq!(fx.role_of("Item 2"), Some(Role::Region));
+    assert!(fx.named("Close").is_empty(), "a detail over the default");
+    assert!(fx.named("Back").is_empty());
+
+    let fx = mount(present::inline(Edge::Trailing));
+    fx.open(1);
+    assert_eq!(fx.named("Close").len(), 1, "a stack with no default keeps it");
 }

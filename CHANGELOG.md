@@ -2885,6 +2885,24 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A stack can show a default detail on a wide window**
+  (`runtime-vocabulary`, `stack-navigator` and `idea-ui-nav`; #4340).
+  `.default_detail(DefaultDetail::new(route, params))` draws one presented
+  route beside the stack's first screen while nothing else is over it, without
+  adding to the depth, the URL or the history. Narrowing shows the bare list.
+  See [Presented screens](docs/primitives.md).
+  - New: `DefaultDetail` with `push_when_narrowed`, `back_leaves` and
+    `fold_own_link`; `StackNavigatorBuilder::default_detail` /
+    `StackBuilder::default_detail`; `StackNav::front_path` /
+    `StackContext::front_path`; `Presented::keeps_open`; the
+    `settings_categories` design recipe.
+  - `idea-ui-nav`'s presenters draw no close button while closing would only
+    bring the default back.
+  - **Breaking** for code that builds these itself: `StackNav`,
+    `StackContext`, `StackNavigatorPrim` and `Presented` have new public
+    fields.
+  - The remote bundle format is now version 37.
+
 - **The design tools read themes from Rust, dark mode included, with no
   build** (`runtime-macros`, `runtime-macros-declarative`,
   `runtime-macros-expand`, `runtime-vocabulary`, `runtime-shared`,

@@ -73,6 +73,9 @@ House rules:
   `.header_right(…)`. More actions go in the page.
 - Desktop has no back gesture: never hide the back button below `Lg` *or*
   on desktop. A presented detail has the surface's close button instead.
+- A settings-style list that opens on its first category takes
+  `.default_detail(..)` on its stack: Back and Escape on the default leave,
+  and no close button is drawn for it (`get_design_recipe("settings_categories")`).
 - Unsaved changes: `Screen::back_enabled(false)` while dirty, plus a
   confirm `Modal` on the drawn back button.
 

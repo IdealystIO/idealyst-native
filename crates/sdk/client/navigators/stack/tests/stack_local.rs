@@ -87,6 +87,7 @@ fn mount_counted(h: &Harness, c: Counters, retention: StackRetention) -> App {
                     outlet,
                     active_route,
                     active_path,
+                    front_path,
                     depth,
                     can_go_back,
                     pop,
@@ -98,6 +99,7 @@ fn mount_counted(h: &Harness, c: Counters, retention: StackRetention) -> App {
                     outlet: view().build(), // placeholder; never splatted
                     active_route,
                     active_path,
+                    front_path,
                     depth,
                     can_go_back,
                     pop,

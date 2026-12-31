@@ -81,6 +81,7 @@ fn mount_app(h: &Harness, retention: StackRetention) -> (runtime_scene::Realized
                         outlet,
                         active_route,
                         active_path,
+                        front_path,
                         depth,
                         can_go_back,
                         pop,
@@ -91,6 +92,7 @@ fn mount_app(h: &Harness, retention: StackRetention) -> (runtime_scene::Realized
                         outlet: view().build(), // placeholder; never splatted
                         active_route,
                         active_path,
+                        front_path,
                         depth,
                         can_go_back,
                         pop,

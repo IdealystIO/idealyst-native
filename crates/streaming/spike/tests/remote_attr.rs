@@ -1032,6 +1032,10 @@ const COMPACT: f32 = 400.0;
 
 impl Presented {
     fn mount(remote: bool) -> Self {
+        Self::mount_as(remote, false)
+    }
+
+    fn mount_as(remote: bool, with_default: bool) -> Self {
         host_mock::pump::install_scheduler();
         let a = app();
         // Every backend splices a keyed list's rows, which the surface slot is.
@@ -1039,10 +1043,11 @@ impl Presented {
         let tree = a.h.world.enter(|| {
             viewport_ctx().set(ViewportSize { width: WIDE, height: 800.0 });
             a.h.world.flush();
-            if remote {
-                ui! { spike_remoteattr::RemotePresentedApp() }
-            } else {
-                ui! { spike_remoteattr::NativePresentedApp() }
+            match (remote, with_default) {
+                (true, false) => ui! { spike_remoteattr::RemotePresentedApp() },
+                (false, false) => ui! { spike_remoteattr::NativePresentedApp() },
+                (true, true) => ui! { spike_remoteattr::RemoteDefaultApp() },
+                (false, true) => ui! { spike_remoteattr::NativeDefaultApp() },
             }
         });
         let realized = a.h.mount(tree);
@@ -1181,6 +1186,51 @@ fn a_remote_presented_route_behaves_like_the_native_one() {
         "show 3: depth 2 title Item | list on bar, item 9 on surface",
         "row link: depth 2 title Item | list on bar, item 9 on surface",
         "pop: depth 1 title - | list on bar",
+        "held 0 live 0",
+    ];
+    assert_eq!(native, wanted, "\n{}", native.join("\n"));
+}
+
+fn default_steps(remote: bool) -> Vec<String> {
+    let p = Presented::mount_as(remote, true);
+    let said = |p: &Presented| {
+        let front = ["/", "/items/1", "/items/2", "/items/3"].iter().find(|f| p.text(&format!("front {f}")).is_some());
+        let keeps = [true, false].iter().find(|k| p.text(&format!("keeps {k}")).is_some());
+        format!("{} front {} keeps {:?}", p.state(), front.copied().unwrap_or("-"), keeps)
+    };
+    let mut steps = vec![said(&p)];
+    let node = p.text("item 1").expect("the default is up");
+    // Covered, then back.
+    for label in ["show 3", "surface back"] {
+        p.press(label);
+        steps.push(format!("{label}: {}", said(&p)));
+    }
+    steps.push(format!("same node {}", p.text("item 1") == Some(node)));
+    // Crossing hides it and brings the same screen back.
+    for width in [COMPACT, WIDE] {
+        p.resize(width);
+        steps.push(format!("at {width}: {}", said(&p)));
+    }
+    steps.push(format!("same node {}", p.text("item 1") == Some(node)));
+    steps.push(p.finish());
+    steps
+}
+
+/// T-31 (DB-6): a bundle's default opens, is covered, comes back and
+/// crosses as the app's own does.
+#[test]
+fn a_remote_default_detail_behaves_like_the_native_one() {
+    let native = default_steps(false);
+    let remote = default_steps(true);
+    assert_eq!(remote, native, "native:\n{}\nremote:\n{}", native.join("\n"), remote.join("\n"));
+    let wanted = [
+        "depth 1 title Item | list on bar, item 1 on surface front /items/1 keeps Some(true)",
+        "show 3: depth 2 title Item | list on bar, item 3 on surface front /items/3 keeps Some(true)",
+        "surface back: depth 1 title Item | list on bar, item 1 on surface front /items/1 keeps Some(true)",
+        "same node true",
+        "at 400: depth 1 title - | list on bar front / keeps None",
+        "at 1200: depth 1 title Item | list on bar, item 1 on surface front /items/1 keeps Some(true)",
+        "same node true",
         "held 0 live 0",
     ];
     assert_eq!(native, wanted, "\n{}", native.join("\n"));

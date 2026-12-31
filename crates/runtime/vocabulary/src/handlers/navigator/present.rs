@@ -41,6 +41,16 @@
 //! as the same keyed region: a region realized on its own has no parent to
 //! splice into, and rebuilds every row on each change.
 //!
+//! # The default detail
+//!
+//! A [`DefaultDetail`] that shows is the last [`StackEntry`] of the stack,
+//! flagged `default`, so [`plan`] draws it, moves it and closes it like any
+//! entry. It is not one: whatever counts, lists or publishes the stack skips
+//! it, and it is taken off before a step's commands run, so those act on the
+//! real entries ([`StackShared::sync_default`] puts it back). Off the stack
+//! and with its list still there, the entry waits in [`Presenting::parked`],
+//! screen and all.
+//!
 //! # What runs at dispatch
 //!
 //! `dismiss`, `back`, `show`, a link in a screen beneath and the layout's
@@ -62,12 +72,66 @@ use super::*;
 use crate::escape_dismiss::{self, EscapeListener, Registration};
 use crate::prims::{
     normalize_screen_path, BeneathScreen, Presentation, Presented, Presenter, ScreenBehavior,
-    ScreenNav,
+    ScreenNav, DefaultDetail,
 };
 
 /// How long after a surface mounts its presenter may take to place the
 /// outlet before the missing outlet is reported.
 const OUTLET_GRACE_MS: i32 = 1000;
+
+// ===========================================================================
+// The default detail
+// ===========================================================================
+
+/// A stack's [`DefaultDetail`], resolved against its screens.
+pub(in super::super) struct DefaultSpec {
+    route: &'static str,
+    /// Its full path.
+    path: String,
+    /// The path of its list: the screen a link to it would put beneath it.
+    list: String,
+    push_when_narrowed: bool,
+    back_leaves: bool,
+    fold_own_link: bool,
+}
+
+impl DefaultSpec {
+    pub(in super::super) fn new(
+        default: &DefaultDetail,
+        screens: &HashMap<&'static str, NavScreenEntry>,
+        presentations: &HashMap<&'static str, Presentation>,
+        base: &str,
+        initial: &str,
+    ) -> Self {
+        let (url, _) = split_query(&default.url);
+        let path = join_path(base, url);
+        let presented = presentations.keys().copied().collect();
+        let list = parents_of(screens, &presented, base, &path).pop().map_or_else(|| initial.to_string(), |(_, _, p)| p);
+        Self {
+            route: default.route,
+            list: url_key(&list),
+            path,
+            push_when_narrowed: default.push_when_narrowed,
+            back_leaves: default.back_leaves,
+            fold_own_link: default.fold_own_link,
+        }
+    }
+
+    fn is_path(&self, path: &str) -> bool {
+        url_key(path) == url_key(&self.path)
+    }
+
+    fn is_list(&self, path: &str) -> bool {
+        url_key(path) == self.list
+    }
+}
+
+/// The default's entry while it isn't on the stack.
+struct Parked<N> {
+    entry: StackEntry<N>,
+    /// The seat of the list it waits on; it goes when the list does.
+    list: u64,
+}
 
 // ===========================================================================
 // The plan
@@ -115,6 +179,7 @@ struct SurfaceState {
     open: bool,
     can_dismiss: bool,
     depth: usize,
+    keeps_open: bool,
     /// The options of the screen it describes, for `Presented::header`.
     chrome: ScreenChrome,
 }
@@ -126,6 +191,7 @@ struct SurfaceSignals {
     open: Signal<bool>,
     can_dismiss: Signal<bool>,
     depth: Signal<usize>,
+    keeps_open: Signal<bool>,
     chrome: Signal<ScreenChrome>,
 }
 
@@ -135,6 +201,7 @@ impl SurfaceSignals {
             open: signal(state.open),
             can_dismiss: signal(state.can_dismiss),
             depth: signal(state.depth),
+            keeps_open: signal(state.keeps_open),
             chrome: signal(state.chrome),
         }
     }
@@ -144,6 +211,7 @@ impl SurfaceSignals {
             self.open.set(state.open);
             self.can_dismiss.set(state.can_dismiss);
             self.depth.set(state.depth);
+            self.keeps_open.set(state.keeps_open);
             self.chrome.set(state.chrome);
         }
     }
@@ -168,6 +236,9 @@ pub(super) struct ScreenSeat {
     place: RefCell<Place>,
     /// Shown by an open surface: Escape closes that surface.
     on_show_in_surface: Rc<Cell<bool>>,
+    /// The default, or a detail that took the list's place in the history,
+    /// on a wide window: Escape and Back go to what is outside the stack.
+    passes_back: Rc<Cell<bool>>,
     /// The entry's place in the Escape order, taken just before its screen
     /// mounts so the screen's own menus sit above it.
     escape: RefCell<Option<Registration>>,
@@ -184,6 +255,7 @@ impl ScreenSeat {
             mounts: Cell::new(0),
             place: RefCell::new(Place::Outlet),
             on_show_in_surface: Rc::new(Cell::new(false)),
+            passes_back: Rc::new(Cell::new(false)),
             escape: RefCell::new(None),
             signals: RefCell::new(None),
             #[cfg(feature = "robot")]
@@ -204,6 +276,7 @@ impl ScreenSeat {
     pub(super) fn vacate(&self) {
         drop(self.escape.borrow_mut().take());
         self.on_show_in_surface.set(false);
+        self.passes_back.set(false);
         self.signals.borrow_mut().take();
         self.move_to(Place::Outlet);
     }
@@ -349,6 +422,8 @@ pub(super) struct Presenting<H: NavCaps + 'static> {
     /// Focus inside a screen a crossing is moving, to give back once the
     /// screen is in its new outlet.
     focus_in_move: RefCell<Option<(Mounted, Box<dyn Any>)>>,
+    default: Option<DefaultSpec>,
+    parked: RefCell<Option<Parked<H::Node>>>,
     wiring: OnceCell<Wiring<H>>,
     #[cfg(feature = "robot")]
     robot_at_root: crate::robot::CapturedParent,
@@ -359,6 +434,7 @@ struct Wiring<H: NavCaps + 'static> {
     shared: Weak<StackShared<H>>,
     channel: Rc<CommandChannel>,
     dispatch: Rc<dyn Fn(Vec<NavCommand>)>,
+    sync: SyncSlot,
 }
 
 /// Gives focus back two flush rounds after it is asked to: the row of a
@@ -405,6 +481,7 @@ impl<H: NavCaps + 'static> Presenting<H> {
         presentations: HashMap<&'static str, Presentation>,
         behavior_of: Option<Rc<dyn Fn(&dyn Any) -> ScreenBehavior>>,
         header_of: Option<Rc<dyn Fn(&dyn Any) -> StackHeaderState>>,
+        default: Option<DefaultSpec>,
     ) -> Option<Self> {
         if presentations.is_empty() {
             return None;
@@ -437,6 +514,8 @@ impl<H: NavCaps + 'static> Presenting<H> {
             escape: RefCell::new(None),
             focus: FocusReturn::new(backend),
             focus_in_move: RefCell::new(None),
+            default,
+            parked: RefCell::new(None),
             wiring: OnceCell::new(),
             #[cfg(feature = "robot")]
             robot_at_root: crate::robot::capture_parent(),
@@ -476,12 +555,14 @@ impl<H: NavCaps + 'static> Presenting<H> {
 // ===========================================================================
 
 /// One entry of the stack once the queued commands have run.
+#[derive(Clone)]
 struct Projected {
     /// `None` for an entry a queued command will push.
     id: Option<u64>,
     route: &'static str,
     path: String,
     query: QueryParams,
+    took_list: bool,
 }
 
 /// The state a transition starts from ([`StackShared::before`]).
@@ -514,9 +595,10 @@ impl<H: NavCaps + 'static> StackShared<H> {
         self: &Rc<Self>,
         channel: &Rc<CommandChannel>,
         dispatch: Rc<dyn Fn(Vec<NavCommand>)>,
+        sync: SyncSlot,
     ) {
         if let Some(p) = &self.presenting {
-            let _ = p.wiring.set(Wiring { shared: Rc::downgrade(self), channel: channel.clone(), dispatch });
+            let _ = p.wiring.set(Wiring { shared: Rc::downgrade(self), channel: channel.clone(), dispatch, sync });
         }
     }
 
@@ -549,39 +631,80 @@ impl<H: NavCaps + 'static> StackShared<H> {
         plan(&entries.iter().map(|e| p.presenter_of(e.route)).collect::<Vec<_>>())
     }
 
-    /// The stack as the driver has it.
+    /// The stack as the driver has it, without the default detail.
     fn committed(&self) -> Vec<Projected> {
         self.stack
             .borrow()
             .iter()
+            .filter(|e| !e.default)
             .map(|e| Projected {
-                id: e.seat.as_ref().map(|s| s.id),
+                id: seat_id(e),
                 route: e.route,
                 path: e.path.clone(),
                 query: e.query.clone(),
+                took_list: e.took_list,
             })
             .collect()
     }
 
-    /// The stack once every queued command, then `more`, has run. Paths in
+    /// The entries once every queued command, then `more`, has run. Paths in
     /// `more` are full paths, as in the queue.
     fn projected(&self, more: &[NavCommand]) -> Vec<Projected> {
         let mut entries = self.committed();
-        self.wiring().channel.queue.borrow().iter().for_each(|(cmd, ..)| project(&mut entries, cmd));
-        more.iter().for_each(|cmd| project(&mut entries, cmd));
+        for (cmd, _, _, arrival) in self.wiring().channel.queue.borrow().iter() {
+            project(&mut entries, cmd, arrival.took_list);
+        }
+        more.iter().for_each(|cmd| project(&mut entries, cmd, false));
         entries
+    }
+
+    /// `entries` as they are drawn: with the default detail on top where it
+    /// shows over them.
+    fn with_default(&self, mut entries: Vec<Projected>) -> Vec<Projected> {
+        if let Some(d) = self.default_over(&entries) {
+            let p = self.presenting();
+            let on_stack = self.stack.borrow().iter().find(|e| e.default).map(|e| (seat_id(e), e.query.clone()));
+            let waiting = || p.parked.borrow().as_ref().map(|w| (seat_id(&w.entry), w.entry.query.clone()));
+            let (id, query) = on_stack.or_else(waiting).unwrap_or_default();
+            entries.push(Projected { id, route: d.route, path: d.path.clone(), query, took_list: false });
+        }
+        entries
+    }
+
+    /// The default detail's presenter at the current width, when it isn't
+    /// modal: whether the window is wide for it.
+    fn default_presenter(&self) -> Option<Presenter> {
+        let p = self.presenting.as_ref()?;
+        p.presenter_of(p.default.as_ref()?.route).filter(|presenter| !presenter.is_modal())
+    }
+
+    /// The default detail, if it shows over `entries`.
+    fn default_over(&self, entries: &[Projected]) -> Option<&DefaultSpec> {
+        let d = self.presenting.as_ref()?.default.as_ref()?;
+        let over_list = entries.last().is_some_and(|top| d.is_list(&top.path));
+        (over_list && self.default_presenter().is_some()).then_some(d)
     }
 
     /// Whether running `step` starts or ends with a surface: whether this
     /// module runs it, or the plain stack does.
     pub(super) fn presents(&self, step: &[(NavCommand, Arrival)]) -> bool {
         let Some(p) = &self.presenting else { return false };
-        if !p.surfaces.borrow().is_empty() || step.iter().any(|(_, arrival)| arrival.popped_natively) {
+        if !p.surfaces.borrow().is_empty()
+            || step.iter().any(|(_, arrival)| arrival.popped_natively)
+            || self.default_in_play()
+        {
             return true;
         }
         let mut entries = self.committed();
-        step.iter().for_each(|(cmd, _)| project(&mut entries, cmd));
-        !self.plan_of(&entries).surfaces.is_empty()
+        step.iter().for_each(|(cmd, arrival)| project(&mut entries, cmd, arrival.took_list));
+        !self.plan_of(&self.with_default(entries)).surfaces.is_empty()
+    }
+
+    /// A screen that has been the default detail is waiting, or on the
+    /// stack: only [`Self::present`] keeps it alive.
+    fn default_in_play(&self) -> bool {
+        let waiting = self.presenting.as_ref().is_some_and(|p| p.parked.borrow().is_some());
+        waiting || self.stack.borrow().iter().any(|e| e.from_default)
     }
 
     /// The front screen's lock, for a step that would take that screen
@@ -589,7 +712,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// back.
     fn front_locks(&self, entries: &[Projected]) -> bool {
         let front = self.stack.borrow().last().and_then(|e| e.seat.as_ref().map(|s| s.id));
-        front.is_some() && entries.last().and_then(|e| e.id) == front && self.front_locked()
+        front.is_some()
+            && self.with_default(entries.to_vec()).last().and_then(|e| e.id) == front
+            && self.front_locked()
     }
 
     fn front_locked(&self) -> bool {
@@ -601,12 +726,20 @@ impl<H: NavCaps + 'static> StackShared<H> {
     }
 
     /// Close what entry `id` is part of: its whole surface, or, drawn as a
-    /// push, the entry and what is above it.
+    /// push, the entry and what is above it. The default detail has nothing
+    /// to close, and a detail that took the list's place stays, on a wide
+    /// window, with what is above it going (`back_leaves`).
     fn dismiss_from(&self, id: u64) {
         let entries = self.projected(&[]);
         let Some(at) = entries.iter().position(|e| e.id == Some(id)) else { return };
-        let from = self.plan_of(&entries).surfaces.iter().find(|(_, r)| r.contains(&at)).map_or(at, |(_, r)| r.start);
-        if from > 0 && !self.front_locks(&entries) {
+        let plan = self.plan_of(&self.with_default(entries.clone()));
+        let mut from = plan.surfaces.iter().find(|(_, r)| r.contains(&at)).map_or(at, |(_, r)| r.start);
+        if self.default_presenter().is_some() {
+            if let Some(kept) = entries[from..].iter().rposition(|e| e.took_list) {
+                from += kept + 1;
+            }
+        }
+        if from > 0 && from < entries.len() && !self.front_locks(&entries) {
             self.dispatch_all(pops(entries.len() - from));
         }
     }
@@ -615,10 +748,24 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// `id`.
     fn back_from(&self, id: u64) {
         let entries = self.projected(&[]);
-        let there = entries.iter().position(|e| e.id == Some(id)).is_some_and(|at| at > 0);
-        if there && !self.front_locks(&entries) {
+        let Some(at) = entries.iter().position(|e| e.id == Some(id)) else { return };
+        let passes = at + 1 == entries.len() && entries[at].took_list && self.default_presenter().is_some();
+        if at > 0 && !passes && !self.front_locks(&entries) {
             self.dispatch_all(pops(1));
         }
+    }
+
+    /// Whether Escape and Back on entry `e` go to what is outside the stack.
+    fn passes_back(&self, e: &StackEntry<H::Node>) -> bool {
+        e.default || (e.took_list && self.default_presenter().is_some())
+    }
+
+    /// How many entries Back walks through here: not the default, and not a
+    /// detail on top that passes Back on.
+    pub(super) fn back_depth(&self) -> usize {
+        let passes = self.presenting.is_some()
+            && self.stack.borrow().last().is_some_and(|top| !top.default && self.passes_back(top));
+        if passes { 1 } else { self.entry_count() }
     }
 
     /// What system Back does while a surface is open over a native
@@ -637,7 +784,17 @@ impl<H: NavCaps + 'static> StackShared<H> {
         if self.presenting.is_none() || self.current_plan().surfaces.is_empty() {
             return None;
         }
-        let front = self.stack.borrow().last().and_then(seat_id)?;
+        let mut front = self.stack.borrow().last().and_then(seat_id)?;
+        let passes = self.stack.borrow().last().is_some_and(|top| self.passes_back(top));
+        if passes && !self.front_locked() {
+            // As if it weren't there: the default leaves the list to decide,
+            // a detail that took the list's place leaves nobody.
+            let under = self.committed();
+            if !self.stack.borrow().last().is_some_and(|top| top.default) || self.plan_of(&under).surfaces.is_empty() {
+                return None;
+            }
+            front = under.last().and_then(|e| e.id)?;
+        }
         let shared = self.wiring().shared.clone();
         Some(Rc::new(move || {
             if let Some(shared) = shared.upgrade() {
@@ -650,7 +807,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// detail over the base locks Back, which would lose what it guards.
     pub(super) fn pop_base(&self) {
         let entries = self.projected(&[]);
-        let plan = self.plan_of(&entries);
+        let plan = self.plan_of(&self.with_default(entries.clone()));
         let base = plan.base;
         let held = !plan.surfaces.is_empty() && self.front_locks(&entries);
         if base > 0 && !held {
@@ -678,18 +835,61 @@ impl<H: NavCaps + 'static> StackShared<H> {
     }
 
     /// Leave `push`'s route directly above entry `under`, in place of what
-    /// is there now. Not over a front screen that locks Back.
+    /// is there now. Not over a front screen that locks Back, and nothing
+    /// for the default detail's own path and query while it shows.
     fn put_above(&self, entries: &[Projected], under: usize, push: NavCommand) {
+        let shown = self.with_default(entries.to_vec());
+        let default = (shown.len() > entries.len()).then(|| shown.last()).flatten();
+        if let (Some(default), NavCommand::Push { url, query, .. }) = (default, &push) {
+            // Not composed yet: `dispatch_all` adds the stack's base.
+            let full = join_path(&self.base, split_query(url).0);
+            if url_key(&full) == url_key(&default.path) && *query == default.query {
+                return;
+            }
+        }
         let above = entries.len() - 1 - under;
+        if (above > 0 || default.is_some()) && self.front_locks(entries) {
+            return;
+        }
         if above == 0 {
             self.dispatch_all(vec![push]);
-        } else if !self.front_locks(entries) {
+        } else {
             let mut commands = pops(above - 1);
             commands.push(match push {
                 NavCommand::Push { name, url, params, query } => NavCommand::Replace { name, url, params, query },
                 other => other,
             });
             self.dispatch_all(commands);
+        }
+    }
+
+    /// What URL sync hears for `cmd`, about to be queued, when that isn't
+    /// `cmd` itself, and whether the entry it pushes takes the list's place
+    /// in the history (`back_leaves`).
+    pub(super) fn history_step(&self, cmd: &NavCommand) -> (Option<NavCommand>, bool) {
+        let d = self.presenting.as_ref().and_then(|p| p.default.as_ref()).filter(|d| d.back_leaves);
+        let Some(d) = d else { return (None, false) };
+        let entries = self.projected(&[]);
+        let replace = |name, url: &str, query: &QueryParams| NavCommand::Replace {
+            name,
+            url: url.to_string(),
+            params: Box::new(()),
+            query: query.clone(),
+        };
+        match cmd {
+            NavCommand::Push { name, url, query, .. }
+                if self.default_over(&entries).is_some()
+                    && self.presenting().presenter_of(name).is_some()
+                    && !d.is_path(url) =>
+            {
+                (Some(replace(*name, url, query)), true)
+            }
+            // The history has no entry for the list to go back to.
+            NavCommand::Pop => match entries.as_slice() {
+                [.., below, top] if top.took_list => (Some(replace(below.route, &below.path, &below.query)), false),
+                _ => (None, false),
+            },
+            _ => (None, false),
         }
     }
 
@@ -715,7 +915,12 @@ impl<H: NavCaps + 'static> StackShared<H> {
     pub(super) fn mirror_beneath(&self, commands: &[NavCommand]) {
         let Some(p) = &self.presenting else { return };
         if matches!(commands.last(), Some(NavCommand::Push { .. } | NavCommand::Replace { .. } | NavCommand::Reset { .. })) {
-            p.beneath.set(self.beneath_in(&self.projected(commands)));
+            let entries = self.with_default(self.projected(commands));
+            p.beneath.set(self.beneath_in(&entries));
+            if let (Some(_), Some(front)) = (&p.default, entries.last()) {
+                self.front_path.set(front.path.clone());
+                self.front_query.set(front.query.clone());
+            }
         }
     }
 
@@ -723,12 +928,29 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// pops and its last command have each written their own.
     pub(super) fn sync_mirrors(&self) {
         let Some(p) = &self.presenting else { return };
-        let top = self.stack.borrow().last().map(|e| (e.route, e.path.clone(), e.query.clone()));
+        let mirrored = |e: &StackEntry<H::Node>| (e.route, e.path.clone(), e.query.clone());
+        let top = self.stack.borrow().iter().rev().find(|e| !e.default).map(mirrored);
         let Some((route, path, query)) = top else { return };
         self.active_route.set(route);
         self.active_path.set(path);
         self.active_query.set(query);
-        p.beneath.set(self.beneath_in(&self.committed()));
+        let drawn: Vec<Projected> = self
+            .stack
+            .borrow()
+            .iter()
+            .map(|e| Projected {
+                id: seat_id(e),
+                route: e.route,
+                path: e.path.clone(),
+                query: e.query.clone(),
+                took_list: e.took_list,
+            })
+            .collect();
+        if let (Some(_), Some(front)) = (&p.default, drawn.last()) {
+            self.front_path.set(front.path.clone());
+            self.front_query.set(front.query.clone());
+        }
+        p.beneath.set(self.beneath_in(&drawn));
     }
 
     /// The paths on show, base first (the robot's snapshot).
@@ -744,12 +966,13 @@ impl<H: NavCaps + 'static> StackShared<H> {
 }
 
 /// Apply one command to a projected stack, as the driver will.
-fn project(entries: &mut Vec<Projected>, cmd: &NavCommand) {
+fn project(entries: &mut Vec<Projected>, cmd: &NavCommand, takes_list: bool) {
     let pushed = |route: &'static str, path: &str, query: &QueryParams| Projected {
         id: None,
         route,
         path: path.to_string(),
         query: query.clone(),
+        took_list: takes_list,
     };
     match cmd {
         NavCommand::Pop => {
@@ -761,10 +984,9 @@ fn project(entries: &mut Vec<Projected>, cmd: &NavCommand) {
         NavCommand::Replace { name, url, query, .. } => match entries.last_mut() {
             Some(top) if top.route == *name && top.path == *url => top.query = query.clone(),
             top => {
-                if top.is_some() {
-                    entries.pop();
-                }
-                entries.push(pushed(name, url, query));
+                let took_list = top.is_some_and(|t| t.took_list);
+                entries.pop();
+                entries.push(Projected { took_list, ..pushed(name, url, query) });
             }
         },
         NavCommand::Reset { name, url, query, .. } => {
@@ -793,7 +1015,8 @@ impl<H: NavCaps + 'static> StackShared<H> {
         }
         let (id, weak) = (seat.id, self.wiring().shared.clone());
         let back = weak.clone();
-        let (open, enclosing) = (seat.on_show_in_surface.clone(), self.enclosing.clone());
+        let (open, passes, enclosing) =
+            (seat.on_show_in_surface.clone(), seat.passes_back.clone(), self.enclosing.clone());
         *seat.escape.borrow_mut() = Some(escape_dismiss::register_surface(
             Rc::new(move || {
                 if let Some(shared) = weak.upgrade() {
@@ -805,7 +1028,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
                     shared.back_from(id);
                 }
             }),
-            move || !open.get() || enclosing.as_ref().is_some_and(|e| !e.is_shown_untracked()),
+            move || !open.get() || passes.get() || enclosing.as_ref().is_some_and(|e| !e.is_shown_untracked()),
         ));
     }
 
@@ -842,6 +1065,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
             open: false,
             can_dismiss: true,
             depth: 1,
+            keeps_open: false,
             chrome: ScreenChrome { rev: 0, options: None },
         });
         *seat.signals.borrow_mut() = Some(signals);
@@ -873,6 +1097,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
             signals.open.read_only(),
             signals.can_dismiss.read_only(),
             signals.depth.read_only(),
+            signals.keeps_open.read_only(),
             enter,
             act(Self::dismiss_from),
             act(Self::back_from),
@@ -890,7 +1115,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
         let shared = self.wiring().shared.clone();
         let own = shared.clone();
         let base = self.base.clone();
-        let front = showing(base.clone(), self.active_path, self.active_query);
+        let front = showing(base.clone(), self.front_path, self.front_query);
         LinkActivator::new(move |name, url, params| {
             if let Some(shared) = shared.upgrade() {
                 let (path, query) = split_query(&url);
@@ -914,7 +1139,12 @@ impl<H: NavCaps + 'static> StackShared<H> {
 
     /// The screen's `ScreenNav`, following the list of screens beneath.
     pub(super) fn seat_nav(&self, nav: ScreenNav) -> ScreenNav {
-        nav.with_beneath(self.presenting().beneath.read_only())
+        let p = self.presenting();
+        let nav = nav.with_beneath(p.beneath.read_only());
+        match p.default {
+            Some(_) => nav.with_front(self.front_path.read_only(), self.front_query.read_only()),
+            None => nav,
+        }
     }
 }
 
@@ -941,8 +1171,23 @@ impl<H: NavCaps + 'static> StackShared<H> {
         let (old, before) = (self.current_plan(), self.before());
         self.keep_offsets();
         p.at.set(breakpoint);
+        let mut change = Change { crossing: true, ..Change::none() };
+        if let Some(d) = &p.default {
+            if d.push_when_narrowed && self.default_presenter().is_none() {
+                self.keep_default_as_entry();
+            }
+            self.take_default_off();
+            // Widening can fold the default's own entry (`fold_own_link`).
+            if let Some(history_below) = self.sync_default(&mut change) {
+                self.tell_folded(history_below);
+            }
+        }
         if self.current_plan() != old {
-            self.settle(before, Change { crossing: true, ..Change::none() });
+            if p.default.is_some() {
+                // Before the screens build, so they open as shown.
+                self.sync_mirrors();
+            }
+            self.settle(before, change);
         }
     }
 
@@ -996,6 +1241,8 @@ impl<H: NavCaps + 'static> StackShared<H> {
         }
         let restores_scroll = self.presenter.borrow().is_none() && self.scroll.offset().is_some();
         let mut change = Change::none();
+        // The commands count and replace real entries only.
+        self.take_default_off();
         for (cmd, arrival) in step {
             match cmd {
                 NavCommand::Pop => {
@@ -1004,12 +1251,13 @@ impl<H: NavCaps + 'static> StackShared<H> {
                         if restores_scroll {
                             self.ahead.borrow_mut().push((entry.path.clone(), entry.scroll));
                         }
-                        change.removed.push(entry);
+                        self.take_off(entry, &mut change);
                     }
                 }
                 NavCommand::Push { name, url, params, query } => {
                     let scroll = self.take_ahead(&url, arrival.walk).unwrap_or((0.0, 0.0));
-                    self.stack.borrow_mut().push(StackEntry { scroll, ..self.cold_entry(name, url, query, Some(params)) });
+                    let entry = self.entry_for(name, url, query, params);
+                    self.stack.borrow_mut().push(StackEntry { scroll, took_list: arrival.took_list, ..entry });
                     change.forward = true;
                 }
                 NavCommand::Replace { name, url, params, query } => {
@@ -1020,19 +1268,21 @@ impl<H: NavCaps + 'static> StackShared<H> {
                         }
                         continue;
                     }
-                    let mut entry = self.cold_entry(name, url, query, Some(params));
                     let old = self.stack.borrow_mut().pop();
+                    let mut entry = self.entry_for(name, url, query, params);
                     if let Some(mut old) = old {
                         // Closing the new one goes back to where the old one
-                        // was opened from.
+                        // was opened from, in the old one's place.
                         entry.return_focus = old.return_focus.take();
-                        change.removed.push(old);
+                        entry.took_list = old.took_list;
+                        entry.history_below = old.history_below;
+                        self.take_off(old, &mut change);
                     }
                     self.stack.borrow_mut().push(entry);
                     change.forward = true;
                 }
                 NavCommand::Reset { name, url, params, query } => {
-                    let entry = self.cold_entry(name, url, query, Some(params));
+                    let entry = StackEntry { history_below: false, ..self.cold_entry(name, url, query, Some(params)) };
                     let mut stack = self.stack.borrow_mut();
                     change.removed.extend(stack.drain(..).rev());
                     stack.push(entry);
@@ -1042,7 +1292,192 @@ impl<H: NavCaps + 'static> StackShared<H> {
                 NavCommand::Select { .. } | NavCommand::Custom(_) => {}
             }
         }
+        if let Some(folded) = self.sync_default(&mut change) {
+            self.tell_folded(folded);
+        }
+        if self.presenting().default.is_some() {
+            self.sync_mirrors();
+        }
         self.settle(before, change);
+    }
+
+    // --- The default detail ---
+
+    /// The entry a push or replace puts on the stack: the default's waiting
+    /// screen for its own path over its list, else a new one.
+    fn entry_for(
+        &self,
+        name: &'static str,
+        url: String,
+        query: QueryParams,
+        params: Box<dyn Any>,
+    ) -> StackEntry<H::Node> {
+        let p = self.presenting();
+        let over = self.stack.borrow().last().and_then(seat_id);
+        let takes = p.default.as_ref().is_some_and(|d| d.is_path(&url))
+            && p.parked.borrow().as_ref().is_some_and(|w| Some(w.list) == over);
+        match takes.then(|| p.parked.borrow_mut().take()).flatten() {
+            Some(waiting) => StackEntry { query, default: false, history_below: true, ..waiting.entry },
+            None => self.cold_entry(name, url, query, Some(params)),
+        }
+    }
+
+    /// An entry a step took off the stack. One for the default's own path,
+    /// over its list, waits to be the default again if it has been it, or
+    /// the window shows one.
+    fn take_off(&self, entry: StackEntry<H::Node>, change: &mut Change<H::Node>) {
+        let p = self.presenting();
+        let over = self.stack.borrow().last().and_then(|e| Some((seat_id(e)?, e.path.clone())));
+        let becomes = match (&p.default, over) {
+            (Some(d), Some((list, path)))
+                if d.is_path(&entry.path)
+                    && d.is_list(&path)
+                    && (entry.from_default || self.default_presenter().is_some()) =>
+            {
+                Some(list)
+            }
+            _ => None,
+        };
+        match becomes {
+            Some(list) => self.park(entry, list, change),
+            None => change.removed.push(entry),
+        }
+    }
+
+    /// Hold the default's entry off the stack, its screen with it.
+    fn park(&self, mut entry: StackEntry<H::Node>, list: u64, change: &mut Change<H::Node>) {
+        entry.default = false;
+        entry.from_default = true;
+        entry.took_list = false;
+        let old = self.presenting().parked.replace(Some(Parked { entry, list }));
+        change.removed.extend(old.map(|w| w.entry));
+    }
+
+    /// Take the showing default off the stack, to wait.
+    fn take_default_off(&self) {
+        if !self.stack.borrow().last().is_some_and(|e| e.default) {
+            return;
+        }
+        let entry = self.stack.borrow_mut().pop().expect("just seen");
+        let list = self.stack.borrow().last().and_then(seat_id).expect("the default is over its list");
+        self.park(entry, list, &mut Change::none());
+    }
+
+    /// `push_when_narrowed`: the showing default becomes an entry.
+    fn keep_default_as_entry(&self) {
+        let pushed = {
+            let mut stack = self.stack.borrow_mut();
+            let Some(top) = stack.last_mut().filter(|e| e.default) else { return };
+            top.default = false;
+            top.history_below = true;
+            NavCommand::Push {
+                name: top.route,
+                url: top.path.clone(),
+                params: Box::new(()),
+                query: top.query.clone(),
+            }
+        };
+        self.wiring().sync.before(&pushed);
+    }
+
+    /// Put the default detail on the stack where it belongs, with it off:
+    /// over its list on a window wide for it. Its waiting screen goes with
+    /// its list. With `fold_own_link`, an entry for its path over the list
+    /// becomes it first; returns whether URL sync can pop that one.
+    fn sync_default(&self, change: &mut Change<H::Node>) -> Option<bool> {
+        let p = self.presenting();
+        let d = p.default.as_ref()?;
+        let wide = self.default_presenter().is_some();
+        let mut folded = None;
+        if d.fold_own_link && wide {
+            let over_list = matches!(
+                self.stack.borrow().as_slice(),
+                [.., below, top] if d.is_list(&below.path) && d.is_path(&top.path)
+            );
+            if over_list {
+                let entry = self.stack.borrow_mut().pop().expect("two entries");
+                let list = self.stack.borrow().last().and_then(seat_id).expect("two entries");
+                folded = Some(entry.history_below);
+                self.park(entry, list, change);
+            }
+        }
+        let gone = p.parked.borrow().as_ref().is_some_and(|w| {
+            !self.stack.borrow().iter().any(|e| seat_id(e) == Some(w.list))
+        });
+        if gone {
+            change.removed.extend(p.parked.take().map(|w| w.entry));
+        }
+        let top = self.stack.borrow().last().and_then(|e| Some((seat_id(e)?, e.path.clone())));
+        let Some((list, path)) = top else { return folded };
+        if !wide || !d.is_list(&path) {
+            return folded;
+        }
+        let waiting = match p.parked.take() {
+            Some(w) if w.list == list => Some(w.entry),
+            other => {
+                change.removed.extend(other.map(|w| w.entry));
+                None
+            }
+        };
+        let mut entry = waiting.unwrap_or_else(|| self.cold_entry(d.route, d.path.clone(), QueryParams::default(), None));
+        entry.default = true;
+        entry.from_default = true;
+        self.stack.borrow_mut().push(entry);
+        folded
+    }
+
+    /// Show the default over the first entries. Returns the path, with
+    /// query, of an entry it took over (`fold_own_link`).
+    pub(super) fn seat_default(&self) -> Option<String> {
+        self.presenting.as_ref().filter(|p| p.default.is_some())?;
+        let top = self.stack.borrow().last().map(|e| with_query(&e.path, &e.query));
+        let folded = self.sync_default(&mut Change::none());
+        folded.and(top)
+    }
+
+    /// URL sync takes the address back to the list's after a fold: with a
+    /// pop where it has an entry below, else in place.
+    pub(super) fn tell_folded(&self, history_below: bool) {
+        if history_below {
+            self.wiring().sync.before(&NavCommand::Pop);
+            return;
+        }
+        let list = self.stack.borrow().iter().rev().find(|e| !e.default).map(|e| (e.route, e.path.clone(), e.query.clone()));
+        if let Some((name, url, query)) = list {
+            self.wiring().sync.before(&NavCommand::Replace { name, url, params: Box::new(()), query });
+        }
+    }
+
+    /// What a waiting default's screen reads: nothing of it is on show.
+    fn quiet_parked(&self) {
+        let p = self.presenting();
+        let parked = p.parked.borrow();
+        let Some(seat) = parked.as_ref().and_then(|w| w.entry.seat.as_ref()) else { return };
+        seat.on_show_in_surface.set(false);
+        seat.passes_back.set(false);
+        let signals = *seat.signals.borrow();
+        if let Some(signals) = signals {
+            if signals.open.is_alive() {
+                signals.open.set(false);
+            }
+        }
+    }
+
+    /// Under `Rebuild`, a default that a detail covers on a wide window
+    /// loses its screen, as any covered entry does. One that narrowing hid
+    /// keeps it.
+    fn dispose_covered_default(&self) {
+        if self.default_presenter().is_none() {
+            return;
+        }
+        let live = self.presenting().parked.borrow_mut().as_mut().and_then(|w| {
+            let live = w.entry.live.take();
+            if let (Some(_), Some(seat)) = (&live, &w.entry.seat) {
+                seat.vacate();
+            }
+            live
+        });
+        release_and_drop(&self.backend, live);
     }
 
     /// A completed native back: the base went, and what was above it goes
@@ -1057,10 +1492,14 @@ impl<H: NavCaps + 'static> StackShared<H> {
         let base = self.plan_of(&after).base;
         let pops = pops(after.len() - base);
         let arrival = |i: usize| Arrival { more: i + 1 < pops.len(), popped_natively: i == 0, ..Arrival::default() };
-        pops.iter().for_each(|cmd| project(&mut after, cmd));
+        pops.iter().for_each(|cmd| project(&mut after, cmd, false));
         // The plain pop runs at once, so it can't pass a queued one.
         let queued = !self.wiring().channel.queue.borrow().is_empty();
-        if !queued && p.surfaces.borrow().is_empty() && self.plan_of(&after).surfaces.is_empty() {
+        if !queued
+            && !self.default_in_play()
+            && p.surfaces.borrow().is_empty()
+            && self.plan_of(&self.with_default(after)).surfaces.is_empty()
+        {
             return false;
         }
         // The root can't be popped, whatever is open over it.
@@ -1116,9 +1555,12 @@ impl<H: NavCaps + 'static> StackShared<H> {
                     closing.push(s);
                 }
             }
+            // A surface the default opens comes up at rest, and takes no
+            // focus.
+            let holds_default = self.stack.borrow()[range.clone()].iter().any(|e| e.default);
             let surface = old
                 .pop_front()
-                .unwrap_or_else(|| self.new_surface(presenter.clone(), change.forward));
+                .unwrap_or_else(|| self.new_surface(presenter.clone(), change.forward && !holds_default));
             if surface.signals.get().is_none() || !surface.is_open() {
                 opened.push(surface.clone());
             }
@@ -1137,7 +1579,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
         if change.crossing {
             let front = self.stack.borrow().last().and_then(|e| e.live.as_ref().and(e.seat.as_ref()).map(|s| s.mounted()));
             *p.focus_in_move.borrow_mut() = front.zip(self.backend.borrow().save_focus());
-        } else if let (true, Some(s)) = (change.forward, opened.first()) {
+        } else if let (true, Some(s)) =
+            (change.forward, opened.first().filter(|s| self.with_entry(s.entries.borrow()[0], |e| e.default) != Some(true)))
+        {
             let first = s.entries.borrow()[0];
             if self.with_entry(first, |e| e.return_focus.is_none()) == Some(true) {
                 let saved = self.backend.borrow().save_focus().or_else(|| s.return_focus.borrow_mut().take());
@@ -1201,6 +1645,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
         change.removed.drain(..).for_each(|entry| self.retire(entry));
         if rebuilds {
             (0..ids.len()).filter(|at| !visible.contains(at)).for_each(|at| self.dispose(at));
+            self.dispose_covered_default();
         }
         let native = self.presenter.borrow().is_some();
         let pushed = self.pushed_up_to(&self.stack.borrow(), plan.base);
@@ -1242,6 +1687,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
         self.publish_depth();
         self.publish_surfaces();
         self.sync_chrome();
+        self.quiet_parked();
     }
 
     /// Put the base in the navigator's outlet, or the pushed screens in the
@@ -1334,6 +1780,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
                 open: true,
                 can_dismiss: true,
                 depth: 1,
+                keeps_open: false,
                 chrome: ScreenChrome { rev: 0, options: None },
             }),
             signals: Cell::new(None),
@@ -1397,7 +1844,8 @@ impl<H: NavCaps + 'static> StackShared<H> {
         let open: Vec<Rc<Surface<H::Node>>> = p.surfaces.borrow().iter().filter(|s| s.is_open()).cloned().collect();
         for (s, (_, range)) in open.iter().zip(&plan.surfaces) {
             let chrome = ScreenChrome { rev, options: self.options_at(range.end - 1) };
-            s.set_state(SurfaceState { open: true, can_dismiss, depth: range.len(), chrome });
+            let keeps_open = self.keeps_open(&s.presenter, range);
+            s.set_state(SurfaceState { open: true, can_dismiss, depth: range.len(), keeps_open, chrome });
         }
         let listener = (!open.is_empty()).then(escape_dismiss::listen);
         drop(p.escape.replace(listener));
@@ -1412,17 +1860,23 @@ impl<H: NavCaps + 'static> StackShared<H> {
         let plan = self.current_plan();
         let can_dismiss = !self.front_locked();
         let mut front = None;
-        for (at, e) in self.stack.borrow().iter().enumerate() {
+        let stack_view = self.stack.borrow();
+        let top = stack_view.len().wrapping_sub(1);
+        for (at, e) in stack_view.iter().enumerate() {
             let chrome = ScreenChrome { rev, options: e.live.as_ref().and_then(|l| l.options.clone()) };
             front = Some(chrome.clone());
             let Some(seat) = &e.seat else { continue };
-            let surface = plan.surfaces.iter().map(|(_, range)| range).find(|range| range.contains(&at));
+            let held = plan.surfaces.iter().find(|(_, range)| range.contains(&at));
+            let surface = held.map(|(_, range)| range);
             seat.on_show_in_surface.set(surface.is_some_and(|range| range.end == at + 1));
+            // A locked screen keeps Escape, which then does nothing.
+            seat.passes_back.set(self.passes_back(e) && !(at == top && !can_dismiss));
             if let Some(signals) = *seat.signals.borrow() {
                 signals.set(SurfaceState {
                     open: surface.is_some(),
                     can_dismiss,
                     depth: surface.map_or(1, |range| range.len()),
+                    keeps_open: held.is_some_and(|(presenter, range)| self.keeps_open_in(&stack_view, presenter, range)),
                     chrome,
                 });
             }
@@ -1430,6 +1884,22 @@ impl<H: NavCaps + 'static> StackShared<H> {
         if let Some(front) = front {
             p.front_chrome.set(front);
         }
+    }
+
+    /// Whether closing the surface drawn by `presenter` over `range` would
+    /// only bring the default back, or it shows the default, or Back from it
+    /// leaves the stack (`Presented::keeps_open`).
+    fn keeps_open(&self, presenter: &Presenter, range: &Range<usize>) -> bool {
+        self.keeps_open_in(&self.stack.borrow(), presenter, range)
+    }
+
+    fn keeps_open_in(&self, stack: &[StackEntry<H::Node>], presenter: &Presenter, range: &Range<usize>) -> bool {
+        let Some(d) = self.presenting().default.as_ref() else { return false };
+        let Some(shows) = self.default_presenter() else { return false };
+        let first = &stack[range.start];
+        first.default
+            || first.took_list
+            || (*presenter == shows && range.start > 0 && d.is_list(&stack[range.start - 1].path))
     }
 
     fn publish_rows(&self) {

@@ -1814,7 +1814,8 @@ decides, never the platform. The stack's root is always drawn as pushed.
 - **The layout's bar.** `can_go_back`, `pop` and `screen_chrome` describe
   the screen in the outlet, so a bar behind an open detail keeps the list's
   title. `active_route`, `active_path`, `query` and `depth` describe the
-  front entry and the whole stack.
+  front entry and the whole stack. `front_path` is the screen in front,
+  which differs from `active_path` only while a default detail shows.
 - **The screen beneath** is still on show: its overlays stay up,
   `ScreenNav::is_shown()` is `true` and `active_query()` is its own.
   `ScreenNav::is_front()` is `false`. Its `on_key` handlers run only when
@@ -1834,6 +1835,54 @@ decides, never the platform. The stack's root is always drawn as pushed.
   Back.
 - On web the detail is a page of its own until the first animation frame.
   Then it is presented, with the same screen.
+
+**A default detail.** `.default_detail(DefaultDetail::new(GENERAL, ()))`
+shows one presented route on a wide window when nothing else is over the
+stack's first screen, as a settings window opens on its first category.
+
+```rust
+StackNavigator::new(&CATEGORIES)
+    .screen(CATEGORIES, |_| Screen::new(ui! { CategoryList() }).title("Settings"))
+    .screen(GENERAL, |_| Screen::new(ui! { General() }).title("General"))
+    .screen(SECURITY, |_| Screen::new(ui! { Security() }).title("Security"))
+    .present(GENERAL, Presentation::adaptive(region.clone()))
+    .present(SECURITY, Presentation::adaptive(region))
+    .default_detail(DefaultDetail::new(GENERAL, ()))
+```
+
+The route needs a screen and a presentation with a `.modal(false)` presenter
+(such as idea-ui-nav's `present::inline`) at some width, else `build` panics
+in debug and drops the default. The default shows only at widths where its
+route has such a presenter: it is never drawn as a modal surface or a push.
+
+- **It isn't a navigation.** `depth`, `active_route`, `active_path`,
+  `query`, `can_go_back`, the URL and the browser history say the list.
+  `StackNav::front_path` (and `ScreenNav::active_query` in the screens) say
+  the screen in front, so a list marks its open row with it. The robot
+  snapshot's `visible` includes it.
+- **It mounts at rest.** `Presented::enter` is `false` and focus stays where
+  it was.
+- **Rows.** Another row opens over it, and Back returns to it. Choosing its
+  own row while it shows does nothing. A link or `show` to its path with a
+  different query makes it an entry.
+- **Escape and Back** on it go to what is outside the stack, such as the
+  modal the stack sits in. `dismiss` and `back` on it do nothing, and
+  `Presented::keeps_open` is `true` where closing would only bring it back,
+  so a surface draws no close button there. A front screen that locks Back
+  keeps both: they do nothing.
+- **Narrowing** hides it and shows the bare list. Its screen stays mounted
+  until the list leaves the stack, so typed text survives widening again.
+- **On the server** the list renders bare. The default is there from the
+  client's first animation frame.
+
+Three options on `DefaultDetail` change what the history holds, each off by
+default:
+
+| Option | Effect |
+| --- | --- |
+| `push_when_narrowed(true)` | narrowing with the default showing pushes it, as an entry |
+| `back_leaves(true)` | a detail opened over the default takes the list's place in the history: Back from it leaves the stack. A presenter draws no close button for it on a wide window |
+| `fold_own_link(true)` | on a wide window an entry for the default's own path becomes the default, and the URL goes back to the list's |
 
 The reason navigation is a primitive at all: retention policy, screen
 scope lifetime, and the outlet's structural swap have to sit next to the
