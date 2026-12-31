@@ -7,12 +7,16 @@ tags = ["core", "reactivity"]
 
 # Signals
 
-A signal holds a value. Whatever reads it updates when it changes.
+Store a value that can change, and update the screen when it does.
+
+A signal stores a value that changes while your app runs, such as a count, the text in a field
+or a list from a server. When you change the value, idealyst updates the parts of the screen
+that show it.
 
 ## Make a signal
 
-`signal(value)` makes one. Make it in the component's body, read it in `ui!`, and write
-to it in a handler.
+Call `signal` with a starting value inside your component. You can then show it in `ui!`
+and change it when something happens, like a button press.
 
 ```rust
 use idealyst::{component, signal, ui, Element};
@@ -37,32 +41,31 @@ pub fn Counter() -> Element {
 }
 ```
 
-A component's body runs once, when the component is built. A press doesn't run it
-again: it changes `count`, and the one text that shows `count` updates.
+The `Counter` function runs once, when the component is first shown. Pressing the button
+doesn't run it again. It changes `count`, and idealyst then updates the text that shows
+`count`.
 
-A `Signal<T>` is a small handle to the value, and it is `Copy`. Move it into as many
-closures as you like, with no `.clone()`.
+## How the screen updates
 
-## What updates
-
-A signal knows what read it. A write runs those readers again, and nothing else: not
-the component, its parent or the rest of the screen.
+When something in `ui!` calls `get` on a signal, or names it in braces like `{count}`,
+idealyst subscribes that piece of the screen to the signal. Writing a new value reruns
+everything that is subscribed. The rest of the screen isn't touched.
 
 A handler writes to the signal count. The text and the effect that read count run again. A text that reads another signal, name, does not.
 
-You never list what a reader depends on. Reading a signal is what makes it one, in any of
-these places:
+You don't need to list these subscriptions anywhere. Reading a signal creates one in:
 
-- a name in braces in a `text`, such as `text { "Hello, {name}" }`
-- a closure given to a prop
+- text, such as `text { "Hello, {name}" }`
+- a closure passed to a prop, such as `label = move || …`
 - the condition of an `if` or `match` in `ui!`
-- a memo or an effect
+- a memo, which computes a value from signals
+- an effect, which runs code when signals change
 
-## Show it in text
+## Show a signal in text
 
-Braces take a name, or one field of it: `"{name}"`, `"{item.name}"`. A signal there is
-followed. A plain value is written once. For anything more, such as a call or a number
-format, give `text` a closure.
+For a value on its own, put its name in braces: `"{name}"`. A field works too, as in
+`"{item.name}"`. To format the value or compute something from it, pass `text` a closure
+instead.
 
 ```rust
 use idealyst::{component, signal, ui, Element};
@@ -91,53 +94,18 @@ pub fn Greeting() -> Element {
 }
 ```
 
-`with` lends you the value, where `get` copies it out. Use it for a long `String` or a
-`Vec` that you only want to look at.
+The second text uses `with` to read the name. `get` gives you a copy of the value, while
+`with` lets you look at it in place. That saves copying a long string or list when you only
+need its length.
 
-## Read without following
+## Change the value
 
-`peek` gives the value now and follows nothing. In a component's body even `get` does
-that, because the body doesn't run again.
+Use `set` to replace the value, or `update` to compute the new value from the current one.
 
-```rust
-use idealyst::{component, signal, ui, Element};
-
-use crate::examples::look::LookStyles;
-
-/// One line that stays as it was, and one that follows.
-#[component]
-pub fn StartedAt() -> Element {
-    let count = signal(10);
-    let first = count.peek();
-
-    ui! {
-        view(style = LookStyles::column()) {
-            text { "Started at {first}" }
-            text { "Now at {count}" }
-            button(
-                label = "Add one",
-                on_click = move || count.update(|n| n + 1),
-                style = LookStyles::button(),
-            )
-        }
-    }
-}
-```
-
-> **Warning.** A `let` is worked out once. `let long = name.get().len() > 20;` in a component's body
-> never changes again, and an `if long` that uses it never does either. Write
-> `memo(move || name.get().len() > 20)`, or put the read in the condition itself. The
-> `snapshot-condition` lint finds the first form. Where you want the value from now and
-> no other, `peek` says so, and the lint leaves it alone.
-
-## Write
-
-A write doesn't show at once. It waits until your handler returns, and then every write
-lands together. So a handler that sets five signals causes one update, and nothing ever
-sees half of them.
-
-It also means that `get` right after `set` gives the old value. `update` starts from the
-value just written. Try both:
+New values take effect after your handler returns. If a handler changes five signals, the
+screen updates once, with all five changes. Until then, `get` still returns the old value,
+so calling `set(count.get() + 1)` twice only adds one. `update` always starts from the
+latest value, so calling it twice adds two:
 
 ```rust
 use idealyst::{component, signal, ui, Element};
@@ -180,25 +148,115 @@ pub fn TwoWrites() -> Element {
 }
 ```
 
-| Call | What it does |
-|---|---|
-| `set(value)` | Writes. Readers run if the value is different. |
-| `update(\|now\| next)` | Writes what the closure returns, given the latest value. Readers run if it is different. |
-| `set_always(value)` | Writes. Readers run even if the value is the same. |
-| `touch()` | Writes nothing. Readers run. |
-| `set_untracked(value)` | Writes at once. No reader runs. |
-
-`set` and `update` compare the old value with the new one, so a signal's type needs
-`PartialEq`. For a type that can't have it, wrap the value in
+Setting a signal to the value it already has doesn't update anything. To compare the two,
+idealyst needs the type to implement `PartialEq`. If yours can't, wrap the value in
 [[reactivity-in-depth]].
 
-In a debug build, reading back a value you just wrote logs `idealyst[staged-read]` with
-the line it happened on.
+These are all the ways to write:
 
-## The look of these examples
+| Call | What it does |
+|---|---|
+| `set(value)` | Replaces the value, and updates what reads it if the value is different |
+| `update(\|now\| next)` | The same, with a new value computed from the latest one |
+| `set_always(value)` | Replaces the value, and updates even if it's the same |
+| `touch()` | Updates what reads the signal without changing the value |
+| `set_untracked(value)` | Replaces the value right away, without updating anything |
 
-The examples on these pages use only what `idealyst` itself has. On the web its `button`
-and `text_input` come with no look of their own, so the examples share this stylesheet:
+If you read a signal right after writing to it, a debug build logs
+`idealyst[staged-read]` and the line it happened on.
+
+## Read without subscribing
+
+Sometimes you want the value as it is now, and don't want an update when it changes. Use
+`peek` for that. Here the first line keeps the starting value and the second one follows the
+count:
+
+```rust
+use idealyst::{component, signal, ui, Element};
+
+use crate::examples::look::LookStyles;
+
+/// One line that stays as it was, and one that follows.
+#[component]
+pub fn StartedAt() -> Element {
+    let count = signal(10);
+    let first = count.peek();
+
+    ui! {
+        view(style = LookStyles::column()) {
+            text { "Started at {first}" }
+            text { "Now at {count}" }
+            button(
+                label = "Add one",
+                on_click = move || count.update(|n| n + 1),
+                style = LookStyles::button(),
+            )
+        }
+    }
+}
+```
+
+> **Warning.** `get` in a `let` has the same result, which is a common mistake. In
+> `let long = name.get().len() > 20;` the length is checked once, when the component is
+> first shown, so an `if long` in your `ui!` never changes. Use a memo instead:
+> `let long = memo(move || name.get().len() > 20);`. The `snapshot-condition` lint warns
+> you about this.
+
+## Share a signal
+
+You can pass a signal to another component. Both then work with the same value, so a change
+in one shows up in the other. Here the parent owns the two counts, and each `Stepper`
+changes the one it was given:
+
+```rust
+use idealyst::{component, signal, ui, Element, Signal};
+
+use crate::examples::look::LookStyles;
+
+/// Changes a count that belongs to whoever placed it.
+#[component]
+fn Stepper(count: Signal<i32>) -> Element {
+    ui! {
+        view(style = LookStyles::row()) {
+            button(
+                label = "Less",
+                on_click = move || count.update(|n| n - 1),
+                style = LookStyles::button(),
+            )
+            button(
+                label = "More",
+                on_click = move || count.update(|n| n + 1),
+                style = LookStyles::button(),
+            )
+        }
+    }
+}
+
+/// Orders tickets for two groups, and shows the total.
+#[component]
+pub fn SharedCount() -> Element {
+    let adults = signal(2);
+    let children = signal(1);
+
+    ui! {
+        view(style = LookStyles::column()) {
+            text { "Adults: {adults}" }
+            Stepper(count = adults)
+            text { "Children: {children}" }
+            Stepper(count = children)
+            text { move || format!("{} tickets", adults.get() + children.get()) }
+        }
+    }
+}
+```
+
+Each `Stepper` uses its `count` in two closures. With a `String` you would have to clone it
+for the second one. A signal is `Copy`, so you can use it in as many closures as you like.
+
+## The styles in these examples
+
+The examples on these pages use only `idealyst`, without a component library. On the web,
+its `button` and `text_input` come unstyled, so the examples share this stylesheet:
 
 ```rust
 use idealyst::{component_styles, AlignItems, Color, FlexDirection, FlexWrap};
@@ -258,12 +316,17 @@ component_styles! {
 
 # Derived values
 
-Work a value out from signals, and let it follow them.
+Compute a value from signals, and keep it up to date.
 
-## Keep a result
+Some values depend on others: a total depends on the items in a cart, and whether a form can be
+sent depends on its fields. You could store these in signals too, but then you'd have to
+remember to update them. A derived value is computed from the signals it depends on, and
+idealyst recomputes it when they change.
 
-`memo` works a value out from signals and keeps the result. It runs again when a signal
-it read changes.
+## Compute with a memo
+
+`memo` takes a closure that reads one or more signals and returns a value. It stores the
+result, and runs the closure again when one of those signals changes.
 
 ```rust
 use idealyst::{component, memo, signal, ui, Element};
@@ -301,26 +364,30 @@ pub fn NameCheck() -> Element {
 }
 ```
 
-Read a memo as you would a signal. Its readers run only when the result is different: you
-can type a fourth and a fifth letter here, and the `if` isn't touched.
+You read a memo the same way as a signal. Here both the `if` and the button read
+`too_short`. They only update when its result changes: going from three letters to four
+recomputes the memo, but the answer is still `false`, so nothing on the screen updates.
 
-A memo can't be written to. Its closure should only work the value out. If it also needs
-to write to a signal, you want an effect.
+You can't write to a memo, and its closure shouldn't write to a signal either. If you want
+to do something when a value changes, use an effect.
 
-Memos can read other memos. Each one is settled before any effect or text sees it, so
-nothing is ever shown a new value beside an old one.
+A memo can read other memos. idealyst recomputes all of them before it updates the screen,
+so the screen never shows a new value next to an outdated one.
 
-## Use a closure
+## When a closure is enough
 
-For a value that is quick to work out and read in one place, a closure is enough:
-`text { move || format!("{} left", total.get() - done.get()) }`. Most props of a
-primitive take one. Use a memo when several places read the result, when it is slow to
-work out, or when it changes less often than what it is worked out from.
+If you need the value in only one place and it's quick to compute, you don't need a memo.
+Pass a closure where you use it:
+`text { move || format!("{} left", total.get() - done.get()) }`. Most props of the
+built-in elements accept a closure too.
+
+Use a memo when several places need the result, when it takes a while to compute, or when it
+changes much less often than the signals it reads.
 
 ## Pass one to a component
 
-`rx!(…)` makes a value for a component's prop that follows whatever it reads. A signal or
-a memo needs no `rx!`: pass it as it is.
+To pass a computed value to your own component, wrap the expression in `rx!(…)`. The prop
+then updates whenever a signal in the expression changes.
 
 ```rust
 use idealyst::{component, rx, signal, ui, Element};
@@ -367,20 +434,23 @@ pub fn Degrees() -> Element {
 }
 ```
 
+You can pass a signal or a memo directly, without `rx!`.
+
 ## Combine props
 
-Inside a component, a prop may be fixed or may follow something, and you don't need to
-know which. These methods combine props into a value that follows them:
+A component can't tell whether a prop it was given is fixed or changes over time, and it
+doesn't have to. These methods combine props into a new value that updates if any of them
+do:
 
-| On | Method |
+| On | Methods |
 |---|---|
 | `bool` | `a.not()`, `a.and(b)`, `a.or(b)`, `a.select(x, y)` |
-| any type that can be compared | `a.eq(b)`, `a.ne(b)` |
+| any type you can compare | `a.eq(b)`, `a.ne(b)` |
 | `Option` | `a.is_some()` |
 | `String`, `Vec` | `a.is_empty()` |
 
-`a.select(x, y)` is `x` while `a` is true, and `y` otherwise. The other side of each can
-be a plain value, a signal or another prop.
+`a.select(x, y)` gives you `x` while `a` is true and `y` while it's false. The values you
+pass in can be plain values, signals or other props.
 
 ```rust
 use idealyst::{component, signal, ui, Element, Handler};
@@ -438,13 +508,13 @@ pub fn Message() -> Element {
 }
 ```
 
-There is no `!a` or `a == b`. Write `a.not()` and `a.eq(b)`. In `ui!`, an `if` or `match`
-takes a prop as it is.
+The operators `!` and `==` don't work on props, so write `a.not()` and `a.eq(b)`. You can
+use a prop directly as the condition of an `if` or `match` in `ui!`.
 
-## Give out half a signal
+## Limit what a component can do
 
-`split` turns a signal into a half that reads and a half that writes. `read_only` and
-`write_only` give one of them. A component's props then say what it can do to your value.
+If you pass a `Signal` to a component, it can both read and change the value. To allow only
+one of those, split the signal and pass a `ReadSignal` or a `WriteSignal`.
 
 ```rust
 use idealyst::{component, signal, ui, Element, ReadSignal, WriteSignal};
@@ -483,17 +553,24 @@ pub fn Totals() -> Element {
 }
 ```
 
-Take a whole `Signal<T>` when a component does both, as a text field does with its value.
-For a memo, `read_only` gives the `ReadSignal<T>`.
+If you want to keep the signal whole, `read_only` and `write_only` give you one half of it.
+`read_only` also turns a memo into a `ReadSignal`.
+
+A component that needs both, such as a text field that shows a value and edits it, should
+take the whole `Signal`.
 
 # Effects
 
-Do something when a value changes.
+Run code when a value changes.
+
+An effect is a block of code that runs again when a signal it reads changes. Use one for work
+that happens outside your `ui!`, such as writing to a log, saving a file or controlling a video
+player.
 
 ## Make an effect
 
-`effect!({ … })` runs its block once, and again each time a signal it read changes. It
-belongs to the component it is made in, and stops when that component goes.
+Put the code in `effect!({ … })` inside your component. It runs once right away, and then
+each time one of the signals it read changes. It stops when the component is removed.
 
 ```rust
 use idealyst::{component, effect, signal, ui, Element};
@@ -527,18 +604,18 @@ pub fn ChangeLog() -> Element {
 }
 ```
 
-Use one to reach something outside the screen: a log, a saved file, a player. You rarely
-need one to show a value, because `ui!` already follows what it reads. To work a value
-out from others use a memo, and to load data use a
-resource.
+You often don't need one. `ui!` already updates the values it shows, a
+memo computes a value from others, and a
+resource loads data.
 
-The macro takes a block. `effect!(move || { … })` compiles, but it only makes a closure
-that nothing runs.
+Write a block inside the macro, and not a closure. `effect!(move || { … })` compiles, but
+the closure never runs.
 
-## What it follows
+## When it runs
 
-An effect follows what it read the last time it ran. This one reads `count` only while
-`follow` is true, so until then a new count doesn't run it.
+Each time an effect runs, idealyst notes which signals it reads, and those are the ones that
+will run it again. This matters when a read is inside an `if`. The effect below reads `count`
+only when `follow` is true, so pressing Add one doesn't run it until you press Follow.
 
 ```rust
 use idealyst::{component, effect, signal, ui, Element};
@@ -580,13 +657,13 @@ pub fn FollowWhen() -> Element {
 }
 ```
 
-To read a signal and not follow it, use `peek`. `untrack(|| …)` does the same for
-everything read inside it, including in functions you call.
+To use a signal's value without running again when it changes, read it with `peek`. If the
+read happens inside a function you call, wrap the call in `untrack(|| …)`.
 
-## Only on a change
+## Skip the first run
 
-`on_defer(signal, |now, before| …)` skips the first run. It follows only the signal you
-name, whatever the closure reads. `on` is the same, but also runs at the start.
+If you only care about changes, use `on_defer`. You name the signal to watch, and it calls
+your closure with the new value and the old one each time that signal changes.
 
 ```rust
 use idealyst::{component, on_defer, signal, ui, Element};
@@ -625,10 +702,17 @@ pub fn LastChange() -> Element {
 }
 ```
 
-## Clean up
+Other signals you read in the closure don't cause it to run. `on` works the same way, but
+also runs once at the start.
 
-`on_cleanup` runs a closure before the effect runs again, and when it stops. Use it to
-let go of what this run started. Here, each key cancels the timer of the one before.
+## Clean up after a run
+
+When an effect starts something, such as a timer, it usually has to stop it before starting
+the next one. Pass `on_cleanup` a closure that does this. It runs before the effect runs
+again, and once more when the component is removed.
+
+This effect waits half a second after each key you type. Typing another letter cancels the
+timer from the one before, so the text only updates when you pause:
 
 ```rust
 use idealyst::{after_ms, component, effect, signal, ui, Element};
@@ -664,17 +748,23 @@ pub fn AfterTyping() -> Element {
 }
 ```
 
-The function `effect(move || …)` lets the closure return its clean-up, which does the
-same as `on_cleanup`.
+You can also use the function `effect(move || …)` and return the clean-up closure from it.
 
-`on_cleanup` works only inside an effect, and panics elsewhere. To clean up after a
-component, use `on_scope_drop`.
+`on_cleanup` only works inside an effect, and panics anywhere else. To clean up when a
+component is removed, use `on_scope_drop`.
 
-## Outside a component
+## Avoid loops
 
-`watch` is for something no component owns, such as a service you make when the app
-starts. It returns a `Subscription`. Keep that for as long as the effect should run:
-dropping it stops the effect and runs its clean-up.
+> **Warning.** If an effect writes to a signal that it also reads, each run causes another one. After
+> 100 runs in a row the app panics with `flush did not settle`. To avoid this, read the
+> value with `peek`, or change it with `update`. Neither one subscribes the effect to the
+> signal.
+
+## Effects outside a component
+
+An effect made with `effect!` stops when its component is removed. For a service that you
+start with the app, there is no component to tie it to, so use `watch`. It returns a
+`Subscription`, and the effect runs until you drop that.
 
 ```rust
 use idealyst::{safe_area_insets, watch, Subscription};
@@ -694,23 +784,20 @@ impl Toolbar {
 }
 ```
 
-For an effect that should last as long as the app, call `.leak()` on the subscription.
-Like `effect!`, `watch` has to be made while the app or a component is being built.
-
-## Loops
-
-> **Warning.** An effect that writes to a signal it follows runs itself again. After 100 rounds the
-> app panics with `flush did not settle`, so a loop can't hang it. Read the value with
-> `peek`, or change it with `update`, and the effect doesn't follow it.
+If the effect should run for as long as the app does, call `.leak()` on the subscription.
+Like `effect!`, you can only call `watch` while the app or a component is being built, and
+not in a handler.
 
 # Lists and conditions
 
 Show, hide and repeat parts of a screen with if, match and for.
 
+Inside `ui!` you can use Rust's own `if`, `match` and `for`. When a signal they depend on
+changes, idealyst adds and removes the elements for you.
+
 ## Show and hide
 
-Write `if` in `ui!` as you would in Rust. When its condition changes, the old branch is
-dropped and the new one is built.
+Use `if` to show something only while a condition is true. You can leave out the `else`.
 
 ```rust
 use idealyst::{component, signal, ui, Element};
@@ -753,18 +840,17 @@ pub fn ShowDetails() -> Element {
 }
 ```
 
-Count up, hide the details, and show them again: they start from 0. A branch that closes
-takes its signals with it. To keep a value, make its signal in the component outside the
-`if` and pass it in.
+Try counting up, then hide the details and show them again. The count is back at 0. Hiding
+a branch removes its components along with their signals, and showing it builds new ones. If
+a value should survive, create its signal outside the `if` and pass it in.
 
-The condition can be a signal, a memo, a prop, or anything that reads one:
-`if name.get().is_empty()`. A condition that only uses a plain `bool` is decided once.
-`else` is optional.
+The condition can be a signal, a memo or a prop, or an expression that reads one, such as
+`if name.get().is_empty()`. If it only uses a plain `bool`, it's checked once and never
+again.
 
-## Pick one of several
+## Choose between several
 
-`match` works the same way. It builds a new arm only when the value is different, so
-setting `step` to what it already is changes nothing.
+Use `match` when there are more than two possibilities, like the steps of a form.
 
 ```rust
 use idealyst::{component, signal, ui, Element};
@@ -816,14 +902,16 @@ pub fn Steps() -> Element {
 }
 ```
 
-`if let Some(name) = title` works for a prop that is an `Option`. While it stays `Some`,
-the branch is kept and `name` follows the value inside.
+The current arm stays in place until the value changes. Setting `step` to the value it
+already has doesn't rebuild anything.
 
-## Repeat
+For a prop that is an `Option`, write `if let Some(name) = title`. As long as there is a
+value, the branch stays and `name` updates inside it.
 
-`for item in items, key = item.id` repeats its block for each item of a signal that holds
-a `Vec`. The key says which row is which. Rows whose key is still there stay as they are,
-even if they move, and only the others are built or dropped.
+## Repeat for each item
+
+To show a list, loop over a signal that holds a `Vec`, and give each item a key that
+identifies it.
 
 ```rust
 use idealyst::{component, signal, ui, Element};
@@ -876,22 +964,27 @@ pub fn ShoppingList() -> Element {
 }
 ```
 
-- Use an id for the key, and not the position. No two rows can have the same one.
-- To change a list, build the new `Vec` and return it from `update`.
-- Inside the loop, `item` is the row's own value.
-- A list that never changes needs no key.
+When the list changes, idealyst compares the new keys with the old ones. It builds rows for
+new keys, removes the rows whose keys are gone, and moves the rest without rebuilding them.
+That's why a row keeps what someone typed in it when another row is removed.
 
-> **Warning.** Loop over the signal itself. `for item in items.get()` reads the list once, and never
-> shows a later one. The `snapshot-loop` lint finds it.
+For this to work, the key has to stay with its item. Use an id, and not the position in the
+list, and make sure no two items share one. A list that never changes doesn't need a key.
 
-A row that keeps its key keeps the `item` it was built with. For a list whose rows are
-edited in place, give each item a signal of its own.
+To change the list, use `update` to return a new `Vec`, as `add` does above.
 
-## Animate in and out
+> **Warning.** Write `for item in items`, and not `for item in items.get()`. The second one reads the
+> list once and doesn't show later changes. The `snapshot-loop` lint warns you about it.
 
-An `if` removes its branch at once. `presence` keeps it until it has finished leaving.
-`enter` is where the block starts from, and `exit` is where it goes. Both can change the
-opacity, the position and the scale.
+A row isn't rebuilt when its item changes but its key doesn't, so it would keep showing the
+old item. If people can edit the items in place, store the part that changes in
+a signal inside each item.
+
+## Animate something in and out
+
+An `if` removes its branch immediately, which leaves no time for a closing animation. Use
+`presence` instead. It takes the same kind of condition, and waits for the exit animation to
+finish before removing the content.
 
 ```rust
 use idealyst::{component, signal, ui, Easing, Element, PresenceAnim, PresenceState};
@@ -923,15 +1016,17 @@ pub fn Notice() -> Element {
 }
 ```
 
-For a plain fade, `PresenceAnim::fade(200, Easing::EaseOut)` is shorter.
+`enter` describes where the content animates from, and `exit` where it animates to. Both can
+change its opacity, position and scale. For a simple fade, use
+`PresenceAnim::fade(200, Easing::EaseOut)`.
 
-The `presence` itself has to stay for its exit to play. If the whole screen closes, the
-block goes with it at once.
+The exit animation only plays if the `presence` itself is still there. If the screen that
+contains it closes, everything disappears together.
 
-## Move something that stays
+## Animate something that stays
 
-To move something that is already there, make a value with `animated!`, bind it to a view,
-and tell it where to go. A move that is under way turns from where it is.
+To move something that's already on the screen, create a value with `animated!`, bind it to a
+property of a view, and call `animate` with where it should go.
 
 ```rust
 use std::time::Duration;
@@ -972,20 +1067,25 @@ pub fn Nudge() -> Element {
 }
 ```
 
-Fading something to nothing this way doesn't remove it: it is still there, and still takes
-up its place. Use `presence` for what comes and goes.
+You can start a new animation while another is still running. It continues from wherever the
+view is at that moment. To start several at set times, use `timeline!`.
 
-`timeline!` starts several animations at set times. Its timers stop when the component
-goes.
+If you fade something out this way, it's invisible but still takes up space and responds to
+presses. Use `presence` if it should be removed.
 
 # Async and lifecycle
 
-Load and save without holding up the screen, and stop when a component goes.
+Load and save data in the background, and clean up when a component is removed.
+
+Loading and saving take time, and the person using your app may do something else before they
+finish: type another letter, press the button again, or leave the screen. The functions on this
+page handle those cases for you.
 
 ## Load data
 
-`resource(signal, fetch)` calls `fetch` with the signal's value now, and again each time
-it changes. Read the answer with `data`, `error` and `loading`.
+Use `resource` to load something that depends on a signal. It calls your function with the
+signal's value, and calls it again whenever the value changes. `loading`, `error` and `data`
+tell you what to show.
 
 ```rust
 use idealyst::{component, resource, signal, ui, Element};
@@ -1019,17 +1119,22 @@ pub fn FindPeople() -> Element {
 }
 ```
 
-A new value stops the request before it, so a slow old answer can't replace a new one.
-Leaving the screen stops it too. `refetch()` asks again with the same value.
+If the value changes while a request is still running, idealyst cancels that request and
+starts a new one. A slow answer to an old search can't replace the newer result. The request
+is also cancelled when the component is removed. To load again with the same value, call
+`refetch()`.
 
-That makes `fetch` a place to read and never to save: it can stop at any `.await`. Don't
-load in an effect. An effect that runs again starts another request and leaves the first
-one going. The `load-in-effect` lint finds it.
+Because a request can be cancelled partway, use a resource only for reading. For saving, use
+a mutation, described next.
 
-## Save, send, submit
+Don't load data from an effect. Each run would start another request without cancelling the
+one before. The `load-in-effect` lint warns you about this.
 
-`mutation(action)` is work that starts when you say so. `trigger` starts it, and `data`,
-`error` and `loading` follow it. Press this one several times:
+## Save, send or submit
+
+Use `mutation` for work that starts when someone asks for it, like pressing a button. Call
+`trigger` to start it, and show its progress with `loading`, `error` and `data`. Try
+pressing this button several times:
 
 ```rust
 use idealyst::{component, mutation, ui, Concurrency, Element};
@@ -1062,22 +1167,23 @@ pub fn PlaceOrder() -> Element {
 }
 ```
 
-`.concurrency(…)` says what a second `trigger` does while the first is still going:
+It places one order, because `IgnoreWhileBusy` ignores a press while an order is being sent.
+`.concurrency(…)` accepts four policies:
 
-| Policy | A trigger while busy | When the component goes | Use it for |
+| Policy | Triggering it again while it's busy | If the component is removed | Good for |
 |---|---|---|---|
-| `All`, the default | Starts too. Only the latest result is kept. | All finish. | Saves |
-| `Latest` | Stops the one before it. | It stops. | Filters, previews |
-| `IgnoreWhileBusy` | Is ignored. | It finishes. | Submit, load more |
-| `Queue` | Waits its turn. | The current one finishes. The waiting ones never start. | Saves that have to arrive in order |
+| `All`, the default | Starts another. `data` shows the latest one's result | Everything finishes | Saves |
+| `Latest` | Cancels the one that is running | It's cancelled | Filters, previews |
+| `IgnoreWhileBusy` | Does nothing | It finishes | Submit, load more |
+| `Queue` | Waits for the one before it | The current one finishes, and the waiting ones are dropped | Saves that must arrive in order |
 
-To do something with the result, `m.run(input).await` returns it. `reset()` clears it.
-`.named("order")` lets a test wait for the work by that name.
+If you need the result in your own async code, `m.run(input).await` returns it. `reset()`
+clears the last result. In tests, `.named("order")` lets you wait for the work by name.
 
-## Run something once
+## Do something once
 
-`spawn_then(future, then)` waits for the future and gives its result to a closure. If the
-component is gone by then, the work still finishes, but the closure doesn't run.
+When you just need to wait for one result, use `spawn_then`. The first argument is the work
+to wait for, and the second is a closure that receives the result.
 
 ```rust
 use idealyst::{component, signal, spawn_then, ui, Element};
@@ -1118,19 +1224,18 @@ pub fn CheckStock() -> Element {
 }
 ```
 
-> **Warning.** Don't write to a signal after an `.await` in a task you started with
-> `spawn_detached`. The component may be gone by then, its signals with it, and the
-> write panics. Put the waiting in the future and every signal in the closure. The
-> `signal-across-await` lint finds the other way.
+If the component is removed while you're waiting, the work still finishes, but the closure
+doesn't run. So it's safe to write to the component's signals in the closure.
 
-## Run while it's on the screen
+> **Warning.** Don't write to a signal after an `.await` in a task started with `spawn_detached`. If the
+> component has been removed by then, its signals no longer exist and the write panics. The
+> `signal-across-await` lint warns you about this.
 
-`spawn_scoped` runs a future until the component goes, and then drops it. It is the one
-kind of task that can write to signals after an `.await`. Use it for a stream or a loop,
-and never for a save, which it could cut in half.
+## Keep something running
 
-If your app also draws its pages on a server, the loop has to be able to end. The server
-waits for every task before it sends the page.
+For a loop or a stream that should run for as long as the component is on the screen, use
+`spawn_scoped`. idealyst stops it when the component is removed, so you can write to signals
+after an `.await` here.
 
 ```rust
 use idealyst::{component, signal, spawn_scoped, ui, Element};
@@ -1170,14 +1275,19 @@ pub fn SecondsShown() -> Element {
 }
 ```
 
-It returns a `ScopedTask`, whose `abort()` stops it early. For a timer,
-`after_ms_scoped(ms, …)` runs once and `raf_loop_scoped(…)` runs every frame. Both stop
-with the component.
+It can stop at any `.await`, so don't use it for saving. To stop it earlier yourself, call
+`abort()` on the `ScopedTask` it returns.
 
-## When a component goes
+For a timer, use `after_ms_scoped(ms, …)`, and to run code on every frame, use
+`raf_loop_scoped(…)`. Both stop when the component is removed.
 
-A component's signals, memos, effects and tasks go when it does. There is nothing for you
-to call. For something else you opened, `on_scope_drop` runs a closure at that moment.
+If your app also renders pages on a server, make sure the loop can end. The server waits for
+all tasks to finish before it sends the page.
+
+## Clean up when a component is removed
+
+idealyst frees a component's signals, memos and effects, and handles its tasks as described
+above. If you've opened something else, such as a connection, close it in `on_scope_drop`.
 
 ```rust
 use idealyst::{component, on_scope_drop, signal, ui, Element, Signal};
@@ -1214,11 +1324,11 @@ pub fn Visits() -> Element {
 }
 ```
 
-## Make signals in a handler
+## Create signals in a handler
 
-A handler runs long after its component was built. It can read and write any signal, but
-a signal made there would belong to nothing. `handle(…)`, called in the component's body,
-gives it an owner: what the handler makes is freed with the component.
+You normally create signals while a component is being built, and they are freed with it.
+Sometimes you need one later, for example when a press adds a row that has its own text. Wrap
+that handler in `handle(…)` so that the signals it creates also belong to the component.
 
 ```rust
 use idealyst::{component, handle, signal, ui, Element, Signal};
@@ -1268,16 +1378,17 @@ pub fn Answers() -> Element {
 }
 ```
 
-A closure written straight into a component's handler prop, such as
-`Button(on_click = move || …)`, already has this. Without it, `signal` panics with
-`idealyst[created-outside-build]`.
+You don't need `handle` for a closure that you write directly in a component's prop, such as
+`Button(on_click = move || …)`, because idealyst adds it for you. In other handlers, creating
+a signal without it panics with `idealyst[created-outside-build]`.
 
-Make effects in the component's body and not in a handler, where each press would start
-another. The `create-in-handler` lint finds both.
+Create effects in the component's body only. In a handler, each press would add another one.
+The `create-in-handler` lint finds both mistakes.
 
 ## The server in these examples
 
-The examples above ask this file, which waits a moment and answers.
+The examples don't use a real server. They call these functions, which wait a moment and then
+return an answer:
 
 ```rust
 //! Stands in for a server, so the examples work with no network. Each answer

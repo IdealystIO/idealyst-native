@@ -10,7 +10,7 @@ fn drawn(path: &str) -> String {
 #[test]
 fn a_still_figure_shows_its_last_step() {
     let page = drawn("/core/signals");
-    assert!(page.contains("Only the two readers of count run again."));
+    assert!(page.contains("The text and the effect that read count run again."));
     assert!(!page.contains(">Pause<") && !page.contains(">Play<"));
 }
 

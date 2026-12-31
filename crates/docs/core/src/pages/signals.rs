@@ -5,114 +5,137 @@ use idealyst::{component, ui, Element};
 
 use crate::examples::counter::Counter;
 use crate::examples::greeting::Greeting;
+use crate::examples::shared_count::SharedCount;
 use crate::examples::started_at::StartedAt;
 use crate::examples::two_writes::TwoWrites;
 use crate::figures::signal_write::SignalWrite;
 
-/// Hold a value, and update what reads it.
+/// Store a value, and update the screen when it changes.
 #[component(declarative)]
 pub fn SignalsPage() -> Element {
     ui! {
         DocPage(
             title = "Signals",
-            summary = "A signal holds a value. Whatever reads it updates when it changes.",
+            summary = "Store a value that can change, and update the screen when it does.",
         ) {
+            Prose(md = r#"
+                A signal stores a value that changes while your app runs, such as a count, the text in a field
+                or a list from a server. When you change the value, idealyst updates the parts of the screen
+                that show it.
+            "#)
+
             Section(id = "make", title = "Make a signal") {
                 Prose(md = r#"
-                    `signal(value)` makes one. Make it in the component's body, read it in `ui!`, and write
-                    to it in a handler.
+                    Call `signal` with a starting value inside your component. You can then show it in `ui!`
+                    and change it when something happens, like a button press.
                 "#)
                 Example(file = "counter") { Counter() }
                 Prose(md = r#"
-                    A component's body runs once, when the component is built. A press doesn't run it
-                    again: it changes `count`, and the one text that shows `count` updates.
-
-                    A `Signal<T>` is a small handle to the value, and it is `Copy`. Move it into as many
-                    closures as you like, with no `.clone()`.
+                    The `Counter` function runs once, when the component is first shown. Pressing the button
+                    doesn't run it again. It changes `count`, and idealyst then updates the text that shows
+                    `count`.
                 "#)
             }
 
-            Section(id = "who", title = "What updates") {
+            Section(id = "who", title = "How the screen updates") {
                 Prose(md = r#"
-                    A signal knows what read it. A write runs those readers again, and nothing else: not
-                    the component, its parent or the rest of the screen.
+                    When something in `ui!` calls `get` on a signal, or names it in braces like `{count}`,
+                    idealyst subscribes that piece of the screen to the signal. Writing a new value reruns
+                    everything that is subscribed. The rest of the screen isn't touched.
                 "#)
                 Figure(alt = "A handler writes to the signal count. The text and the effect that read count run again. A text that reads another signal, name, does not.") {
                     SignalWrite()
                 }
                 Prose(md = r#"
-                    You never list what a reader depends on. Reading a signal is what makes it one, in any of
-                    these places:
+                    You don't need to list these subscriptions anywhere. Reading a signal creates one in:
 
-                    - a name in braces in a `text`, such as `text { "Hello, {name}" }`
-                    - a closure given to a prop
+                    - text, such as `text { "Hello, {name}" }`
+                    - a closure passed to a prop, such as `label = move || …`
                     - the condition of an `if` or `match` in `ui!`
-                    - a [memo](/core/derived-values) or an [effect](/core/effects)
+                    - a [memo](/core/derived-values), which computes a value from signals
+                    - an [effect](/core/effects), which runs code when signals change
                 "#)
             }
 
-            Section(id = "text", title = "Show it in text") {
+            Section(id = "text", title = "Show a signal in text") {
                 Prose(md = r#"
-                    Braces take a name, or one field of it: `"{name}"`, `"{item.name}"`. A signal there is
-                    followed. A plain value is written once. For anything more, such as a call or a number
-                    format, give `text` a closure.
+                    For a value on its own, put its name in braces: `"{name}"`. A field works too, as in
+                    `"{item.name}"`. To format the value or compute something from it, pass `text` a closure
+                    instead.
                 "#)
                 Example(file = "greeting") { Greeting() }
                 Prose(md = r#"
-                    `with` lends you the value, where `get` copies it out. Use it for a long `String` or a
-                    `Vec` that you only want to look at.
+                    The second text uses `with` to read the name. `get` gives you a copy of the value, while
+                    `with` lets you look at it in place. That saves copying a long string or list when you only
+                    need its length.
                 "#)
             }
 
-            Section(id = "peek", title = "Read without following") {
+            Section(id = "write", title = "Change the value") {
                 Prose(md = r#"
-                    `peek` gives the value now and follows nothing. In a component's body even `get` does
-                    that, because the body doesn't run again.
+                    Use `set` to replace the value, or `update` to compute the new value from the current one.
+
+                    New values take effect after your handler returns. If a handler changes five signals, the
+                    screen updates once, with all five changes. Until then, `get` still returns the old value,
+                    so calling `set(count.get() + 1)` twice only adds one. `update` always starts from the
+                    latest value, so calling it twice adds two:
+                "#)
+                Example(file = "two_writes") { TwoWrites() }
+                Prose(md = r#"
+                    Setting a signal to the value it already has doesn't update anything. To compare the two,
+                    idealyst needs the type to implement `PartialEq`. If yours can't, wrap the value in
+                    [`ByIdentity`](/core/in-depth#compare).
+
+                    These are all the ways to write:
+
+                    | Call | What it does |
+                    |---|---|
+                    | `set(value)` | Replaces the value, and updates what reads it if the value is different |
+                    | `update(\|now\| next)` | The same, with a new value computed from the latest one |
+                    | `set_always(value)` | Replaces the value, and updates even if it's the same |
+                    | `touch()` | Updates what reads the signal without changing the value |
+                    | `set_untracked(value)` | Replaces the value right away, without updating anything |
+
+                    If you read a signal right after writing to it, a debug build logs
+                    `idealyst[staged-read]` and the line it happened on.
+                "#)
+            }
+
+            Section(id = "peek", title = "Read without subscribing") {
+                Prose(md = r#"
+                    Sometimes you want the value as it is now, and don't want an update when it changes. Use
+                    `peek` for that. Here the first line keeps the starting value and the second one follows the
+                    count:
                 "#)
                 Example(file = "started_at") { StartedAt() }
                 Note(kind = "warning") {
                     Prose(md = r#"
-                        A `let` is worked out once. `let long = name.get().len() > 20;` in a component's body
-                        never changes again, and an `if long` that uses it never does either. Write
-                        `memo(move || name.get().len() > 20)`, or put the read in the condition itself. The
-                        `snapshot-condition` lint finds the first form. Where you want the value from now and
-                        no other, `peek` says so, and the lint leaves it alone.
+                        `get` in a `let` has the same result, which is a common mistake. In
+                        `let long = name.get().len() > 20;` the length is checked once, when the component is
+                        first shown, so an `if long` in your `ui!` never changes. Use a memo instead:
+                        `let long = memo(move || name.get().len() > 20);`. The `snapshot-condition` lint warns
+                        you about this.
                     "#)
                 }
             }
 
-            Section(id = "write", title = "Write") {
+            Section(id = "share", title = "Share a signal") {
                 Prose(md = r#"
-                    A write doesn't show at once. It waits until your handler returns, and then every write
-                    lands together. So a handler that sets five signals causes one update, and nothing ever
-                    sees half of them.
-
-                    It also means that `get` right after `set` gives the old value. `update` starts from the
-                    value just written. Try both:
+                    You can pass a signal to another component. Both then work with the same value, so a change
+                    in one shows up in the other. Here the parent owns the two counts, and each `Stepper`
+                    changes the one it was given:
                 "#)
-                Example(file = "two_writes") { TwoWrites() }
+                Example(file = "shared_count") { SharedCount() }
                 Prose(md = r#"
-                    | Call | What it does |
-                    |---|---|
-                    | `set(value)` | Writes. Readers run if the value is different. |
-                    | `update(\|now\| next)` | Writes what the closure returns, given the latest value. Readers run if it is different. |
-                    | `set_always(value)` | Writes. Readers run even if the value is the same. |
-                    | `touch()` | Writes nothing. Readers run. |
-                    | `set_untracked(value)` | Writes at once. No reader runs. |
-
-                    `set` and `update` compare the old value with the new one, so a signal's type needs
-                    `PartialEq`. For a type that can't have it, wrap the value in
-                    [`ByIdentity`](/core/in-depth#compare).
-
-                    In a debug build, reading back a value you just wrote logs `idealyst[staged-read]` with
-                    the line it happened on.
+                    Each `Stepper` uses its `count` in two closures. With a `String` you would have to clone it
+                    for the second one. A signal is `Copy`, so you can use it in as many closures as you like.
                 "#)
             }
 
-            Section(id = "look", title = "The look of these examples") {
+            Section(id = "look", title = "The styles in these examples") {
                 Prose(md = r#"
-                    The examples on these pages use only what `idealyst` itself has. On the web its `button`
-                    and `text_input` come with no look of their own, so the examples share this stylesheet:
+                    The examples on these pages use only `idealyst`, without a component library. On the web,
+                    its `button` and `text_input` come unstyled, so the examples share this stylesheet:
                 "#)
                 Code(file = "look")
             }

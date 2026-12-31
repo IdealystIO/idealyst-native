@@ -8,84 +8,99 @@ use crate::examples::change_log::ChangeLog;
 use crate::examples::follow_when::FollowWhen;
 use crate::examples::last_change::LastChange;
 
-/// Do something when a value changes.
+/// Run code when a value changes.
 #[component(declarative)]
 pub fn EffectsPage() -> Element {
     ui! {
-        DocPage(title = "Effects", summary = "Do something when a value changes.") {
+        DocPage(title = "Effects", summary = "Run code when a value changes.") {
+            Prose(md = r#"
+                An effect is a block of code that runs again when a signal it reads changes. Use one for work
+                that happens outside your `ui!`, such as writing to a log, saving a file or controlling a video
+                player.
+            "#)
+
             Section(id = "make", title = "Make an effect") {
                 Prose(md = r#"
-                    `effect!({ … })` runs its block once, and again each time a signal it read changes. It
-                    belongs to the component it is made in, and stops when that component goes.
+                    Put the code in `effect!({ … })` inside your component. It runs once right away, and then
+                    each time one of the signals it read changes. It stops when the component is removed.
                 "#)
                 Example(file = "change_log") { ChangeLog() }
                 Prose(md = r#"
-                    Use one to reach something outside the screen: a log, a saved file, a player. You rarely
-                    need one to show a value, because `ui!` already follows what it reads. To work a value
-                    out from others use a [memo](/core/derived-values), and to load data use a
-                    [resource](/core/async-and-lifecycle#load).
+                    You often don't need one. `ui!` already updates the values it shows, a
+                    [memo](/core/derived-values) computes a value from others, and a
+                    [resource](/core/async-and-lifecycle#load) loads data.
 
-                    The macro takes a block. `effect!(move || { … })` compiles, but it only makes a closure
-                    that nothing runs.
+                    Write a block inside the macro, and not a closure. `effect!(move || { … })` compiles, but
+                    the closure never runs.
                 "#)
             }
 
-            Section(id = "follow", title = "What it follows") {
+            Section(id = "follow", title = "When it runs") {
                 Prose(md = r#"
-                    An effect follows what it read the last time it ran. This one reads `count` only while
-                    `follow` is true, so until then a new count doesn't run it.
+                    Each time an effect runs, idealyst notes which signals it reads, and those are the ones that
+                    will run it again. This matters when a read is inside an `if`. The effect below reads `count`
+                    only when `follow` is true, so pressing Add one doesn't run it until you press Follow.
                 "#)
                 Example(file = "follow_when") { FollowWhen() }
                 Prose(md = r#"
-                    To read a signal and not follow it, use `peek`. `untrack(|| …)` does the same for
-                    everything read inside it, including in functions you call.
+                    To use a signal's value without running again when it changes, read it with `peek`. If the
+                    read happens inside a function you call, wrap the call in `untrack(|| …)`.
                 "#)
             }
 
-            Section(id = "changes", title = "Only on a change") {
+            Section(id = "changes", title = "Skip the first run") {
                 Prose(md = r#"
-                    `on_defer(signal, |now, before| …)` skips the first run. It follows only the signal you
-                    name, whatever the closure reads. `on` is the same, but also runs at the start.
+                    If you only care about changes, use `on_defer`. You name the signal to watch, and it calls
+                    your closure with the new value and the old one each time that signal changes.
                 "#)
                 Example(file = "last_change") { LastChange() }
+                Prose(md = r#"
+                    Other signals you read in the closure don't cause it to run. `on` works the same way, but
+                    also runs once at the start.
+                "#)
             }
 
-            Section(id = "clean-up", title = "Clean up") {
+            Section(id = "clean-up", title = "Clean up after a run") {
                 Prose(md = r#"
-                    `on_cleanup` runs a closure before the effect runs again, and when it stops. Use it to
-                    let go of what this run started. Here, each key cancels the timer of the one before.
+                    When an effect starts something, such as a timer, it usually has to stop it before starting
+                    the next one. Pass `on_cleanup` a closure that does this. It runs before the effect runs
+                    again, and once more when the component is removed.
+
+                    This effect waits half a second after each key you type. Typing another letter cancels the
+                    timer from the one before, so the text only updates when you pause:
                 "#)
                 Example(file = "after_typing") { AfterTyping() }
                 Prose(md = r#"
-                    The function `effect(move || …)` lets the closure return its clean-up, which does the
-                    same as `on_cleanup`.
+                    You can also use the function `effect(move || …)` and return the clean-up closure from it.
 
-                    `on_cleanup` works only inside an effect, and panics elsewhere. To clean up after a
-                    component, use [`on_scope_drop`](/core/async-and-lifecycle#leave).
+                    `on_cleanup` only works inside an effect, and panics anywhere else. To clean up when a
+                    component is removed, use [`on_scope_drop`](/core/async-and-lifecycle#leave).
                 "#)
             }
 
-            Section(id = "watch", title = "Outside a component") {
+            Section(id = "loops", title = "Avoid loops") {
+                Note(kind = "warning") {
+                    Prose(md = r#"
+                        If an effect writes to a signal that it also reads, each run causes another one. After
+                        100 runs in a row the app panics with `flush did not settle`. To avoid this, read the
+                        value with `peek`, or change it with `update`. Neither one subscribes the effect to the
+                        signal.
+                    "#)
+                }
+            }
+
+            Section(id = "watch", title = "Effects outside a component") {
                 Prose(md = r#"
-                    `watch` is for something no component owns, such as a service you make when the app
-                    starts. It returns a `Subscription`. Keep that for as long as the effect should run:
-                    dropping it stops the effect and runs its clean-up.
+                    An effect made with `effect!` stops when its component is removed. For a service that you
+                    start with the app, there is no component to tie it to, so use `watch`. It returns a
+                    `Subscription`, and the effect runs until you drop that.
                 "#)
                 Code(file = "insets")
                 Prose(md = r#"
-                    For an effect that should last as long as the app, call `.leak()` on the subscription.
-                    Like `effect!`, `watch` has to be made while the app or a component is being built.
+                    If the effect should run for as long as the app does, call `.leak()` on the subscription.
+                    Like `effect!`, you can only call `watch` while the app or a component is being built, and
+                    not in a handler.
                 "#)
-            }
-
-            Section(id = "loops", title = "Loops") {
-                Note(kind = "warning") {
-                    Prose(md = r#"
-                        An effect that writes to a signal it follows runs itself again. After 100 rounds the
-                        app panics with `flush did not settle`, so a loop can't hang it. Read the value with
-                        `peek`, or change it with `update`, and the effect doesn't follow it.
-                    "#)
-                }
             }
         }
     }

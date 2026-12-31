@@ -29,6 +29,7 @@ pub mod save_button;
 pub mod seconds;
 pub mod send_button;
 pub mod server;
+pub mod shared_count;
 pub mod shopping_list;
 pub mod show_details;
 pub mod started_at;

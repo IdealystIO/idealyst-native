@@ -9,8 +9,9 @@ tags = ["persist", "key-value", "settings", "localStorage"]
 
 Keep small values between launches: a theme, a filter, a draft.
 
-`platform_storage(name)` opens the platform's own key-value store. Keys and values are
-strings. Two stores with different names never see each other's keys.
+Use storage for things your app should remember after it closes, such as the chosen theme.
+`platform_storage(name)` opens a store, and you save strings in it under a key. Stores with
+different names are separate, so two parts of an app can use the same key.
 
 ```toml
 [dependencies]
@@ -19,8 +20,8 @@ storage = { version = "18", registry = "idealyst" }
 
 ## Save a value
 
-Read the value once, while the component is built, and make a signal from it. Then
-write to the store in the same handler that writes to the signal.
+Read the saved value when your component is created and use it as the starting value of a
+signal. When the signal changes, save the new value in the same handler.
 
 ```rust
 use std::sync::Arc;
@@ -58,17 +59,18 @@ pub fn SavedCount() -> Element {
 }
 ```
 
-`get_now`, `set_now` and `remove_now` answer at once, so the first frame already has
-the saved value. A theme read this way doesn't flash the wrong colors first.
+`get_now`, `set_now` and `remove_now` don't make you wait, so the saved value is there the
+first time the screen is drawn. If you load a theme this way, people don't see the wrong
+colors for a moment first.
 
-Each returns a `Result`. A browser refuses writes when its quota is full, and some
-refuse them in a private window. This example ignores that: the count still works, and
-is forgotten on reload.
+Saving can fail. Browsers refuse it when the site has used up its space, and some refuse it
+in a private window. Each call returns a `Result` so you can handle that. This example
+ignores it, so in that case the count works but isn't there after a reload.
 
 ## Save a signal
 
-`persisted_signal(name, key, initial)` is a signal that saves itself. Use it like any
-other. Its value can be any type that serde can write.
+`persisted_signal(name, key, initial)` gives you a signal that saves its value each time it
+changes, so you don't have to. The value can be any type that serde can serialize.
 
 ```rust
 use idea_ui::Field;
@@ -96,17 +98,19 @@ It needs the `reactive` feature:
 storage = { version = "18", registry = "idealyst", features = ["reactive"] }
 ```
 
-- It starts as `initial`, then takes the saved value.
-- If you write to it before the saved value arrives, your write wins.
-- A saved value that no longer fits the type is ignored, and replaced at your next write.
+The signal starts as `initial` and changes to the saved value once that has loaded. If you
+write to it before then, it keeps what you wrote. If the saved value no longer matches the
+type, for example after an update to your app, it's ignored and replaced the next time you
+write.
 
-Create it while a component is built. A signal can't be created in a click handler.
+Create it in a component's body, as you do with other signals.
 
 ## Wait for a store
 
-`get`, `set`, `remove` and `clear` are async. Use them in code that takes any store, so
-that it works with one that has to wait, such as your own over a network. The `_now`
-calls return `StorageError::NotSupported` from a store like that.
+`Storage` is a trait, so you can write a store of your own, for example one that saves to a
+server. A store like that can't answer right away, and its `_now` calls return
+`StorageError::NotSupported`. If your code should work with any store, use the async calls:
+`get`, `set`, `remove` and `clear`.
 
 ```rust
 use std::sync::Arc;
@@ -154,8 +158,8 @@ mod tests {
 }
 ```
 
-`MemoryStorage` keeps its values in memory and forgets them when it is dropped. Give one
-to the code you test.
+This also makes the code easy to test. Pass it a `MemoryStorage`, which keeps its values in
+memory and leaves nothing behind.
 
 ## Where values are kept
 
@@ -168,17 +172,18 @@ to the code you test.
 | Windows | A JSON file in %APPDATA%\idealyst |
 | Linux | A JSON file in $XDG_DATA_HOME/idealyst, or ~/.local/share/idealyst |
 
-It asks for no permission on any of them.
+The person using your app isn't asked for permission on any of these.
 
 ## Limits
 
-> **Warning.** Values are saved as plain text. Anyone with the device or the browser profile can
-> read them. Keep tokens and passwords in the `credentials` SDK.
+> **Warning.** Values are saved as plain text, so anyone who can open the device or the browser profile
+> can read them. For tokens and passwords, use the `credentials` SDK.
 
 - Browsers allow about 5 MB for a whole site.
-- A reader can clear a site's data, and uninstalling an app removes its store.
-- Two tabs share one store, but a `persisted_signal` doesn't follow the other tab.
-- There are no queries and no transactions.
+- People can clear a site's data at any time, and uninstalling an app removes its store.
+- Two tabs of the same site share a store, but a `persisted_signal` doesn't update when the
+  other tab changes the value.
+- You can only look values up by key. There are no queries or transactions.
 
 ## API
 

@@ -7,32 +7,52 @@ tags = ["core", "reactivity", "advanced", "patterns"]
 
 # Reactivity in depth
 
-How an update runs, the tools you need now and then, and what each error means.
+How an update runs, tools you'll need less often, and what each error means.
 
 [[reactivity]], [[reactivity]] and
-[[reactivity]] cover most apps. This page is for when they aren't enough.
+[[reactivity]] are enough for most apps. Come here when you want to know more about how
+they work, or when something isn't updating as you expect.
+
+## Errors and what to do
+
+> Start with `idealyst lint`. It finds most of these before you run the app.
+
+| What you see | What happened | What to do |
+|---|---|---|
+| `idealyst[created-outside-build]` | You created a signal, memo or effect, or called `inject`, in a plain handler, a timer or a task | Wrap the handler in [[reactivity]], or create the signal in the component's body |
+| `idealyst[stale-signal-handle]` | You used a signal after its component was removed | Use `spawn_then` when you wait for something. If the value should outlive the component, create it further up |
+| `idealyst[staged-read]` in the log | You called `get` right after `set` | Use `update`, or keep the new value in a `let` |
+| `on_cleanup called outside an effect` | You called `on_cleanup` in a component's body | Use `on_scope_drop` |
+| `flush did not settle` | An effect keeps triggering itself, or two effects trigger each other | Read the signal with `peek` in one of them |
+| `RefCell already borrowed` | You wrote to a signal inside `some_ref.with(…)` | Return the value from `with`, then write it |
+| Part of the screen doesn't update | A signal was read once, into a `let` | Use a `memo`, or read the signal in the condition itself |
+| The web page freezes | A future wakes itself every time it's polled | Wake it from the event it's waiting for |
+
+Writing to a signal after the whole app has closed does nothing. Reading one panics.
 
 ## How an update runs
 
-A write is staged. The value you gave it waits, and every read still gives the old one.
-When the handler, timer or task that made the write returns, idealyst does this:
+When you write to a signal, idealyst holds on to the new value until the handler, timer or
+task that wrote it returns. Reads give you the old value until then. After that:
 
-1. It commits every staged write. A signal whose value ends up the same as before wakes
-   nobody, even if it changed and changed back on the way.
-2. It runs the memos that read a changed signal. Each runs after the memos it reads.
-3. It runs the effects, and updates the text, props, branches and lists in the same way.
-   Each runs once, however many of its signals changed.
-4. If any of those wrote to a signal, it starts again from 1.
+1. All the new values are stored. A signal that ends up with the value it started with
+   doesn't cause any updates, even if it changed in between.
+2. Memos that read a changed signal are recomputed. If one memo reads another, they run in the
+   right order.
+3. Effects run, and text, props, branches and lists update. Each one runs once, even if several
+   of its signals changed.
+4. If any of those wrote to a signal, the steps repeat from the start.
 
-There is no `batch` to call: writes in one handler already land together. `set_always` and
-`touch` wake their readers whatever the comparison says.
+This means you don't need a `batch` function, because all the writes in one handler are already
+applied together. `set_always` and `touch` cause an update even when the value is the same.
 
-An `.await` ends a handler's turn. What was written before it lands there, so the lines
-on either side of an `.await` can see different values, or a component that has gone.
+In async code, an `.await` counts as returning. Values you wrote before it are applied while you
+wait, and by the time the code continues, other values may have changed too.
 
 ## Compare values your own way
 
-`memo_with` takes the comparison that decides whether its readers run.
+A memo updates what reads it when its result is no longer equal to the last one. To decide for
+yourself what counts as equal, use `memo_with`. Here, small changes are ignored:
 
 ```rust
 use idealyst::{memo_with, ReadSignal, Signal};
@@ -43,9 +63,9 @@ pub fn steady(width: Signal<f32>) -> ReadSignal<f32> {
 }
 ```
 
-It still needs `PartialEq` on the type, as every signal does. For a type from another
-crate that has none, `ByIdentity` compares which object it is. `ByIdentityArc` does the
-same for an `Arc`.
+The type still has to implement `PartialEq`, as it does for every signal. If it comes from
+another crate and doesn't, wrap it in `ByIdentity`, which treats two values as equal when they
+are the same object in memory. Use `ByIdentityArc` for an `Arc`.
 
 ```rust
 use std::rc::Rc;
@@ -61,32 +81,85 @@ pub fn session(open: Rc<Session>) -> Signal<ByIdentity<Session>> {
 }
 ```
 
-## What a prop is
+## Share a value without passing it down
 
-A component's prop declared as `label: String` arrives as a `Reactive<String>`: a fixed
-value, or one that follows something. It is `Copy`, and `get` reads it. Like a signal, it
-belongs to the component that made it, and it is gone when that component is.
+When many components need the same value, such as the signed-in user, passing it through every
+layer gets tedious. Call `provide` in a component near the top, and `inject` in any component
+below it.
 
-`LiveValue<T>` is the same choice as a value you own. It is `Clone`, and belongs to
-nobody. `rx!(…)` makes one. Use it in data that is built in a handler or kept in a signal,
-such as the options of a select. It turns into a `Reactive` wherever a prop asks for one.
+```rust
+use idealyst::{component, inject, provide, signal, ui, Element, Signal};
 
-- To treat a fixed value and a live one differently, match on `prop.live()`, which is
-  `LiveValue::Static(value)` or `LiveValue::Dynamic(read)`. `Reactive` has no `==`.
-- `if`, `if let` and `match` in `ui!` follow a prop of the component they are in. In a
-  plain function, or on a field such as `props.size`, write `match size.get() { … }`.
-- `for` follows a `Vec` prop declared `#[prop(reactive)]`.
-- Don't make a `Reactive` in an effect. Each run adds one that lasts as long as the app.
-  The `reactive-in-effect` lint finds it.
+use crate::examples::look::LookStyles;
 
-`derived(…)` is something else, despite its name: it picks a stylesheet's variant from a
-signal.
+/// What is provided is found by its type, so it gets a type of its own.
+#[derive(Clone, Copy)]
+struct ReaderName(Signal<String>);
 
-## Put every change in one place
+/// Far down the tree, with nothing passed to it.
+#[component]
+fn Badge() -> Element {
+    let name = inject::<ReaderName>().expect("Profile provides it").0;
+    ui! { text { "Signed in as {name}" } }
+}
 
-`reducer(start, next)` returns a signal and a function to send it actions. `next` takes
-the state and an action, and returns the new state. Two actions sent from one handler add
-up, and every action wakes the readers, even one that changes nothing.
+/// Provides the name to everything it builds.
+#[component]
+pub fn Profile() -> Element {
+    let name = signal("Ada".to_string());
+    provide(ReaderName(name));
+
+    ui! {
+        view(style = LookStyles::column()) {
+            Badge()
+            button(label = "Switch", style = LookStyles::button(), on_click = move || {
+                name.update(|n| if n == "Ada" { "Grace".into() } else { "Ada".into() })
+            })
+        }
+    }
+}
+```
+
+`inject` looks the value up by its type and returns the nearest one, or `None`. That's why the
+name above has a type of its own: if you provided two plain `String`s, the second would hide
+the first.
+
+Only components built inside the provider can find the value. A dialog that is built at the top
+of the app doesn't see what a screen provides. The value is removed along with the component that
+provided it.
+
+Call `inject` in the component's body, and use the result in your handlers. Inside a handler,
+`inject` returns whichever value was provided last anywhere in the app, which may not be the one
+you want.
+
+To share something with the entire app, create it inside `unscope`, so that it doesn't belong to
+any one component:
+
+```rust
+use idealyst::{inject, provide, signal, unscope, Signal};
+
+/// How many messages wait to be read, anywhere in the app.
+#[derive(Clone, Copy)]
+pub struct Unread(pub Signal<u32>);
+
+/// The app's one count. Whichever component asks first makes it, and it stays
+/// when that component goes.
+pub fn unread() -> Unread {
+    inject::<Unread>().unwrap_or_else(|| {
+        unscope(|| {
+            let unread = Unread(signal(0));
+            provide(unread);
+            unread
+        })
+    })
+}
+```
+
+## Keep every change in one place
+
+When a value can change in many ways, it helps to describe them all in one function. `reducer`
+takes a starting state and a function that receives the state and an action, and returns the new
+state. It gives you a signal to read and a function to send actions with.
 
 ```rust
 use idealyst::{component, reducer, ui, Element};
@@ -138,9 +211,11 @@ pub fn CartButtons() -> Element {
 }
 ```
 
-`async_reducer(state, perform, apply)` does it for work that takes time. `perform` does
-the work, and `apply` puts its result into a signal you already have. It takes the same
-[[reactivity]] as a mutation.
+If one handler sends two actions, the second one starts from the result of the first. Every
+action causes an update, even if the state stays the same.
+
+`async_reducer` does the same for work that takes time. You give it a signal, a function that
+does the work, and a function that adds the result to the signal's value.
 
 ```rust
 use idealyst::{async_reducer, component, signal, ui, Element};
@@ -170,80 +245,50 @@ pub fn LoadMore() -> Element {
 }
 ```
 
-## Reach a value from anywhere below
+It accepts the same [[reactivity]] policies as a mutation.
 
-`provide(value)` offers a value to everything the component builds. `inject::<T>()` finds
-the nearest one, or `None`.
+## How props work
 
-```rust
-use idealyst::{component, inject, provide, signal, ui, Element, Signal};
+When you declare a prop as `label: String`, your component receives a `Reactive<String>`. It holds
+either a fixed value or one that changes, depending on what the caller passed. Call `get` to read
+it. Like a signal, it belongs to a component and is freed with it.
 
-use crate::examples::look::LookStyles;
+`LiveValue<T>` is similar, but doesn't belong to a component, so you can create one in a handler
+or store it in a signal. Use it for props inside your own data, such as the options of a select.
+`rx!(…)` creates one, and it converts to a `Reactive` when you pass it to a prop.
 
-/// What is provided is found by its type, so it gets a type of its own.
-#[derive(Clone, Copy)]
-struct ReaderName(Signal<String>);
+- To handle fixed and changing values differently, match on `prop.live()`. It returns
+  `LiveValue::Static(value)` or `LiveValue::Dynamic(read)`.
+- In a component, `if`, `if let` and `match` in `ui!` update when a prop changes. In a plain
+  function, or for a field such as `props.size`, call `get` yourself: `match size.get() { … }`.
+- `for` updates when a `Vec` prop changes only if you declare it `#[prop(reactive)]`.
+- Don't create a `Reactive` in an effect. Each run would add one that is never freed while the
+  app is open. The `reactive-in-effect` lint warns you about this.
 
-/// Far down the tree, with nothing passed to it.
-#[component]
-fn Badge() -> Element {
-    let name = inject::<ReaderName>().expect("Profile provides it").0;
-    ui! { text { "Signed in as {name}" } }
-}
+You may also come across `derived(…)`. It isn't for props: it chooses a stylesheet's variant from
+a signal.
 
-/// Provides the name to everything it builds.
-#[component]
-pub fn Profile() -> Element {
-    let name = signal("Ada".to_string());
-    provide(ReaderName(name));
+## How if and match work in ui!
 
-    ui! {
-        view(style = LookStyles::column()) {
-            Badge()
-            button(label = "Switch", style = LookStyles::button(), on_click = move || {
-                name.update(|n| if n == "Ada" { "Grace".into() } else { "Ada".into() })
-            })
-        }
-    }
-}
-```
+`ui!` turns an `if` into a call to `when`, and a `match` into a call to `switch`. You could call
+those yourself, but the `prefer-ui-control-flow` lint will ask you not to, because `ui!` also works
+out whether the condition can change:
 
-- It is found by its type. Give each value a type of its own, or two `String`s would
-  hide each other.
-- It reaches what the component builds, now or later, and nothing beside it. A dialog
-  built at the top of the app doesn't see what a screen provides.
-- It goes when the component that provided it does.
-- Call `inject` in the component's body, and move the value into your handlers. In a
-  handler it finds whichever one was provided last, anywhere in the app.
+- A condition can change if it reads a signal or calls a function. A literal, a plain `bool` or a
+  comparison without a call is checked once. Calls to `.clone()` and `.as_ref()` don't count.
+- When a condition becomes false, the branch is removed before anything inside it updates. In
+  `if user.get().is_some() { text { move || user.get().unwrap().name } }`, the `unwrap` is safe,
+  because the text is gone before it could see `None`.
+- If a branch contains several elements, they're added directly to the parent. If you want a box
+  around them, add a `view`.
+- Calling `touch()` on a signal doesn't rebuild a `match` on it, because the value is the same. To
+  force a rebuild, match on a pair that includes a counter, and increase the counter.
 
-For something the whole app shares, `unscope` makes it belong to the app:
+## Cancel work that runs elsewhere
 
-```rust
-use idealyst::{inject, provide, signal, unscope, Signal};
-
-/// How many messages wait to be read, anywhere in the app.
-#[derive(Clone, Copy)]
-pub struct Unread(pub Signal<u32>);
-
-/// The app's one count. Whichever component asks first makes it, and it stays
-/// when that component goes.
-pub fn unread() -> Unread {
-    inject::<Unread>().unwrap_or_else(|| {
-        unscope(|| {
-            let unread = Unread(signal(0));
-            provide(unread);
-            unread
-        })
-    })
-}
-```
-
-## Stop work a future doesn't own
-
-Stopping a resource or a mutation drops its future, and a `net` request or a server
-function inside it stops too. For work that goes on without the future, such as a callback
-you gave a platform, use the cancel token. A resource passes it to `fetch` as the second
-argument, and `mutation_with_cancel` does for an action.
+When idealyst cancels a resource or a mutation, it drops the future. Requests made with `net` and
+calls to server functions inside it stop too. Other work might carry on, for example a job you
+handed to the platform with a callback. To stop that as well, use the cancel token.
 
 ```rust
 use idealyst::{mutation_with_cancel, Concurrency, Mutation};
@@ -261,15 +306,20 @@ pub fn preview(stop_drawing: fn()) -> Mutation<String, Vec<&'static str>, String
 }
 ```
 
-`cancel.on_cancel(…)` runs a closure, `cancel.cancelled().await` waits for it, and
-`client.get(url).cancel_on(&cancel)` ties a request sent from elsewhere to it.
+A resource passes the token to your function as the second argument. For a mutation, use
+`mutation_with_cancel`. You can run a closure on cancellation with `cancel.on_cancel(…)`, wait for
+it with `cancel.cancelled().await`, or attach a request to it with
+`client.get(url).cancel_on(&cancel)`.
 
-## When a reply is lost
+## When a result never arrives
 
-`spawn_then` belongs to the control whose handler called it. If that control goes, the
-closure doesn't run. That matters when the handler itself replaces the control, as this
-one does with its button. Take the component's `ScopeAlive` in the body and pass it to
-`spawn_then_in`, and the reply belongs to the component.
+`spawn_then` ties its closure to the button or other control whose handler called it. If that
+control is removed while you wait, the closure doesn't run. This can catch you out when the handler
+itself removes the control, as it does here by replacing the button with "Saving…". With
+`spawn_then`, that text would stay forever.
+
+To tie the closure to the component instead, get its `ScopeAlive` in the body and pass it to
+`spawn_then_in`:
 
 ```rust
 use idealyst::{component, handle, signal, spawn_then_in, ui, Element, ScopeAlive};
@@ -304,46 +354,12 @@ pub fn SaveButton() -> Element {
 }
 ```
 
-With `spawn_then` here, "Saving…" would never go away. The `spawn-then-handler-anchor`
-lint finds it. idea-ui's `Button` does this for you.
+idea-ui's `Button` does this for you. The `spawn-then-handler-anchor` lint finds places where you
+need it.
 
-A press that closes its own dialog or menu is covered as well: the reply runs while
-whatever opened it is still there. If you build an overlay of your own from primitives,
-call `mark_overlay()` in its body to get the same.
+A button that closes its own dialog or menu isn't a problem. The closure runs as long as whatever
+opened the dialog is still there. If you build your own overlay from the basic elements, call
+`mark_overlay()` in its body to get the same behavior.
 
-`spawn_detached` belongs to nothing. Use it for work that has to finish wherever the
-reader goes, such as an upload, and write to no signal in it.
-
-## How branches are built
-
-`if` in `ui!` becomes a call to `when`, and `match` a call to `switch`. Write the `ui!`
-form: it works out for you whether a condition can change. The `prefer-ui-control-flow`
-lint points out a direct call.
-
-- A condition can change if it reads a signal or calls anything. A literal, a plain
-  `bool`, or a comparison with no call in it is decided once. `.clone()` and `.as_ref()`
-  don't count as calls.
-- A branch never sees the state that closes it. In
-  `if user.get().is_some() { text { move || user.get().unwrap().name } }`, setting `user`
-  to `None` drops the text before it could run.
-- Several nodes in a branch join the parent as they are. If you want a box around them,
-  write a `view`.
-- `touch()` doesn't rebuild a `match`, because the value is the same. To force it, match
-  on a pair with a counter in it, and add one to the counter.
-
-## What each error means
-
-| You see | Why | Do this |
-|---|---|---|
-| `idealyst[created-outside-build]` | A signal, memo, effect or `inject` in a plain handler, a timer or a task | Make the handler with [[reactivity]], or make the signal in the component's body |
-| `idealyst[stale-signal-handle]` | A signal was used after its component went | Use `spawn_then` for work that waits. Keep a value that has to outlive a component further up |
-| `idealyst[staged-read]`, logged | `get` right after `set` | Use `update`, or keep the new value in a `let` |
-| `on_cleanup called outside an effect` | `on_cleanup` in a component's body | Use `on_scope_drop` |
-| `flush did not settle` | Two effects set each other off, or one sets itself off | Read with `peek` in one of them |
-| `RefCell already borrowed` | A write to a signal inside `some_ref.with(…)` | Return the value from `with`, then write |
-| Nothing: a part of the screen stays as it was | A `let` read the signal once | Use a `memo`, or read it in the condition |
-| Nothing: the web page freezes | A future that wakes itself each time it is polled | Wake it from the event it waits for |
-
-A write to a signal after the whole app has closed does nothing. A read panics.
-
-> Run `idealyst lint` first. It finds most of these before the app does.
+For work that must finish even if the person leaves the screen, such as an upload, use
+`spawn_detached`, and don't write to any signals in it.

@@ -11,8 +11,8 @@ use idealyst::{
 
 const CAPTIONS: [&str; 3] = [
     "The handler writes to count.",
-    "count holds the new value and knows who read it.",
-    "Only the two readers of count run again.",
+    "idealyst looks up what has read count.",
+    "The text and the effect that read count run again.",
 ];
 const HANDLER: usize = 0;
 const SIGNAL: usize = 1;
