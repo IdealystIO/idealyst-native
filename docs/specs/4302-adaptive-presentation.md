@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). The T-20 checks that failed passed on 2026-12-31. Open: #4333, #4342 (BR-13 on Android) |
-| Version | 0.5.0. The default detail (#4340: BR-25 to BR-34, WP-7) is a draft and not approved. The rest is approved |
+| Version | 0.6.0. The default detail (#4340: BR-25 to BR-34, WP-7) is approved and not built yet |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -182,7 +182,7 @@ the width.
 - **BR-24** Server-rendered pages and the first client render use compact
   form. The client switches to wide in its first animation frame.
 
-**Default detail** (#4340, draft)
+**Default detail** (#4340)
 
 - **BR-25** A stack MAY name one default detail: a route and its params. It
   MUST show in its route's surface exactly while both hold:
@@ -1170,7 +1170,7 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
     - `Role::labels_a_container` now covers `Region`, so a labelled region
       is a named container on Android too.
 
-- **WP-7 Default detail** (#4340, 3 h, draft)
+- **WP-7 Default detail** (#4340, 3 h)
   - Implements: DB-5, DB-6, API-11 to API-14, BR-25 to BR-34, UC-10 to UC-14
   - Owns: `crates/runtime/vocabulary/src/handlers/navigator.rs`,
     `src/handlers/navigator/present.rs`, `src/prims/{navigator,portal}.rs`,
@@ -1332,7 +1332,10 @@ says a device is free.
   that be controllable?" The values when an app sets nothing are the author's
   picks: they keep the stack, the URL and the history as #4302 has them.
 
-No open questions. WP-7 waits for Nicho's approval.
+- **D-25** The default detail is approved, with its three options off unless
+  set. By: Nicho, 2026-12-31, chose "Approve as written".
+
+No open questions.
 
 ## 10 Alternatives considered
 
@@ -1388,3 +1391,5 @@ No open questions. WP-7 waits for Nicho's approval.
   the default are options now: BR-32 to BR-34, T-33 to T-35, and API-11 takes
   a `DefaultDetail`. BR-9 names the two that change the stack on a crossing.
   Still a draft.
+- 0.6.0 2026-12-31: the default detail approved by Nicho (D-25). The rules
+  didn't change.
