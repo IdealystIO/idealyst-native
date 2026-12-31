@@ -3,6 +3,10 @@
 //! (<https://github.github.com/gfm/#autolinks-extension->). The email form
 //! and `ftp://` in the same section are not recognised.
 //!
+//! Where GitHub's implementation (`cmark-gfm`) differs from that text, this
+//! follows GitHub: a domain after `http(s)://` needs no period
+//! (`http://localhost:3000`), and a trailing quote or lone `;` is left out.
+//!
 //! `pulldown-cmark` has no autolink literals, and they can't be found in its
 //! finished text: inline parsing has already read `…/__init__.py` as bold
 //! and cut the address apart. So [`protect`] finds each address in the
@@ -129,7 +133,8 @@ fn match_at(source: &str, at: usize, in_table: bool) -> Option<(usize, Autolink)
     let end = at + validated_len(&source[at..end]);
     // Checked on what is left, so the `_` closing `_www.a.dev_` is not an
     // underscore in the domain.
-    if !has_valid_domain(source.get(domain_start..end)?) {
+    // `www.` needs a name after it; a scheme already says it is an address.
+    if !has_valid_domain(source.get(domain_start..end)?, if www { 2 } else { 1 }) {
         return None;
     }
 
@@ -159,9 +164,9 @@ fn may_start_at(source: &str, at: usize, in_table: bool) -> bool {
 }
 
 /// Whether `text` starts with a valid domain: segments of alphanumerics,
-/// `_` and `-` separated by periods, at least one period, and no `_` in the
-/// last two segments.
-fn has_valid_domain(text: &str) -> bool {
+/// `_` and `-` separated by periods, at least `min_segments` of them, and no
+/// `_` in the last two.
+fn has_valid_domain(text: &str, min_segments: usize) -> bool {
     let is_segment_char = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     let mut rest = text;
     let mut segments = 0;
@@ -180,7 +185,7 @@ fn has_valid_domain(text: &str) -> bool {
             None => break,
         }
     }
-    segments >= 2 && underscores == [false; 2]
+    segments >= min_segments && underscores == [false; 2]
 }
 
 /// GFM's "extended autolink path validation": how much of `link` is the
@@ -192,19 +197,20 @@ fn validated_len(link: &str) -> usize {
     let mut len = bytes.len();
     while len > 0 {
         match bytes[len - 1] {
-            b'?' | b'!' | b'.' | b',' | b':' | b'*' | b'_' | b'~' => len -= 1,
+            b'?' | b'!' | b'.' | b',' | b':' | b'*' | b'_' | b'~' | b'\'' | b'"' => len -= 1,
             // Only a `)` with no `(` of its own is outside the address.
             b')' if close > open => {
                 close -= 1;
                 len -= 1;
             }
-            // A trailing entity reference, `&name;`.
+            // A trailing entity reference `&name;` goes whole, any other
+            // `;` alone.
             b';' => {
                 let name = bytes[..len - 1].iter().rev().take_while(|b| b.is_ascii_alphanumeric()).count();
                 let amp = (len - 1 - name).checked_sub(1);
                 match amp {
                     Some(amp) if name > 0 && bytes[amp] == b'&' => len = amp,
-                    _ => break,
+                    _ => len -= 1,
                 }
             }
             _ => break,
@@ -308,13 +314,23 @@ mod tests {
     }
 
     #[test]
-    fn a_domain_needs_a_period_and_no_underscore_in_its_last_two_segments() {
-        for source in ["www.", "www. next", "http://", "http://nodot", "www.a_b.com", "www.a.b_c", "http://a_b.dev"] {
+    fn a_www_domain_needs_a_name_and_no_domain_ends_in_underscored_segments() {
+        for source in ["www.", "www. next", "http://", "http://.", "http://[::1]", "www.a_b.com", "www.a.b_c", "http://a_b.dev"] {
             assert!(hrefs(source).is_empty(), "{source}");
         }
         assert_eq!(hrefs("www._x.yy.zz"), ["http://www._x.yy.zz"]);
         assert_eq!(hrefs("http://127.0.0.1:8080/x"), ["http://127.0.0.1:8080/x"]);
         assert_eq!(hrefs("www.bücher.example"), ["http://www.bücher.example"]);
+    }
+
+    /// Where GitHub and the spec's text differ, GitHub wins.
+    #[test]
+    fn regression_4362_localhost_links_and_quotes_stay_out_as_on_github() {
+        assert_eq!(hrefs("run http://localhost:3000/x."), ["http://localhost:3000/x"]);
+        assert_eq!(hrefs("https://devbox"), ["https://devbox"]);
+        for tail in ["\"", "'", ";", "\".", ";)", "&amp;;"] {
+            assert_eq!(hrefs(&format!("say (go to https://a.dev/p{tail} then")), ["https://a.dev/p"], "{tail}");
+        }
     }
 
     #[test]

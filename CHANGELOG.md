@@ -24,8 +24,8 @@ releases.
   `mcp-catalog` patch; #4362). `https://…`, `http://…` and `www.…` in text are
   links by GFM's autolink literal rules, on by default, and are pressed through
   `on_link` like any other. `www.` links go to `http://www.…`. Code spans, code
-  blocks and written links are unchanged. An address whose domain has no period
-  (`http://localhost:3000`) stays plain.
+  blocks and written links are unchanged. As on GitHub,
+  `http://localhost:3000` is linked and a trailing quote or `;` is left out.
   - New: `MarkdownProps::autolinks` / `MarkdownBound::autolinks`; `false`
     turns it off.
   - **Breaking** for code that writes out every field of `MarkdownProps`: end

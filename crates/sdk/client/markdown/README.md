@@ -188,11 +188,14 @@ rules. A `www.` link goes to `http://www.…`, and that is what `on_link`
 gets.
 
 - An address starts a line or follows whitespace, `*`, `_`, `~` or `(`.
-- Its domain needs a period, with no `_` in the last two segments, so
-  `http://localhost:3000` stays plain (`<http://localhost:3000>` links it).
+- A `www.` address needs a name after it. After `http(s)://` any host does,
+  `http://localhost:3000` included. Neither may have `_` in the last two
+  segments of its domain.
 - It runs to whitespace or `<`. Then trailing `?` `!` `.` `,` `:` `*` `_`
-  `~`, a `)` with no `(` of its own and a trailing `&name;` are left out. A
-  trailing quote or lone `;` is part of the address.
+  `~` `'` `"` `;`, a `)` with no `(` of its own and a trailing `&name;` are
+  left out.
+- Where the GFM spec's text and GitHub differ (`localhost`, the quotes, the
+  lone `;`), markdown does what GitHub does.
 - Text in code spans, code blocks, written links and images is left as it is.
 - The email and `ftp://` forms in the same GFM section are not recognised.
 
