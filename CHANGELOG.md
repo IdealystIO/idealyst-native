@@ -8660,6 +8660,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Hydrating a page rendered with an overlay open adopts the right nodes**
+  (`backend-web` patch; #4261). The server renders an open portal in place,
+  as a `[data-ssr-portal]` root, but the web portal makes its root on
+  `<body>` and left the adoption cursor on the server's root. The
+  portal's first child adopted that root itself, every later node sat one
+  level off, and the server's portal stayed in the page. Now an overlay's
+  content builds fresh under its root on `<body>`, the server's root is
+  removed, and the page around it still adopts. An overlay that only the
+  client opens builds fresh the same way, where its content used to adopt
+  the server nodes after it. See [SSR](docs/ssr.md#overlays-and-animation-on-the-server).
 - **idea-ui's `Slider` can be reached by keyboard and screen reader**
   (`idea-ui` minor; #4272). The drag area was a bare view with a touch
   handler, with no role, focus stop, keys or value, so a VoiceOver,

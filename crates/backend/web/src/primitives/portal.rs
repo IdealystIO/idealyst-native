@@ -165,6 +165,10 @@ pub(crate) fn create(
     if let Some(body) = b.doc.body() {
         let _ = body.append_child(&portal_root);
     }
+    // Hydrating: the server rendered this portal in place, not on <body>,
+    // so its subtree builds fresh here and the cursor skips the server's
+    // copy (`WebBackend::hydrate_portal_begin`).
+    b.hydrate_portal_begin(portal_root.as_ref());
 
     // ---- Escape (platform dismissal) ----
     //

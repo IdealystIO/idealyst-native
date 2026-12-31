@@ -1117,6 +1117,37 @@ impl WebBackend {
         self.hydration_suppress = true;
     }
 
+    /// During hydration, build a portal's subtree fresh under `root`, its
+    /// live root on `<body>`. The server renders an open portal in place,
+    /// as a `[data-ssr-portal]` root between its siblings (backend-ssr's
+    /// `create_portal`); left alone, the cursor stays on that root, the
+    /// portal's first child adopts it, and everything after sits one level
+    /// off. So this parks a remount: the portal's subtree builds fresh
+    /// (`suppress`), and when the scene parents the portal,
+    /// [`Self::hydrate_resync_remount`] removes the server's root and
+    /// resumes adopting after it. A portal the server didn't render (one
+    /// the client opened) builds fresh the same way and resumes where the
+    /// cursor was. Inside a remount subtree everything is fresh already,
+    /// and the outer remount takes the server's portal with its stale
+    /// subtree.
+    #[cfg(feature = "hydrate")]
+    pub(crate) fn hydrate_portal_begin(&mut self, root: &web_glue::dom::Node) {
+        if !self.hydrating || self.hydration_suppress {
+            return;
+        }
+        let server_root = self.hydration_cursor.clone().filter(|n| {
+            n.dyn_ref::<web_glue::dom::Element>()
+                .is_some_and(|el| el.has_attribute(css::SSR_PORTAL_ATTR))
+        });
+        self.hydration_remount_resume = match &server_root {
+            Some(server_root) => Self::next_preorder_skip_subtree(server_root, &self.mount),
+            None => self.hydration_cursor.clone(),
+        };
+        self.hydration_remount_stale = server_root;
+        self.hydration_remount_root = Some(root.clone());
+        self.hydration_suppress = true;
+    }
+
     /// Snapshot the SSR adoption cursor before an external node is built
     /// (`create_external_impl`). `None` off the hydrate path. Paired with
     /// [`Self::hydrate_external_note_if_unadopted`].
@@ -1160,10 +1191,12 @@ impl WebBackend {
     }
 
     /// Resync a subtree-local hydration remount when `child` is the fresh
-    /// remount root recorded by [`Self::hydrate_note_fresh`]: swap `child`
-    /// in for the stale SSR node it replaces (in place, so siblings keep
-    /// their DOM order), restore the adoption cursor to the stale node's
-    /// next sibling, and exit `suppress`. Returns `true` when it handled
+    /// remount root recorded by [`Self::hydrate_note_fresh`] or
+    /// [`Self::hydrate_portal_begin`]: swap `child` in for the stale SSR
+    /// node it replaces (in place, so siblings keep their DOM order; a
+    /// portal root stays on `<body>` and the stale node is removed),
+    /// restore the adoption cursor to the stale node's next sibling, and
+    /// exit `suppress`. Returns `true` when it handled
     /// `child` — the caller must then NOT insert it again.
     ///
     /// Shared by `insert_impl`, `insert_at_impl` and `insert_many_impl` so
@@ -1182,11 +1215,24 @@ impl WebBackend {
         {
             return false;
         }
+        // A portal root stays on `<body>` (`hydrate_portal_begin`): the
+        // server's root it stands for leaves the page instead of being
+        // swapped for it.
+        let portal = child
+            .dyn_ref::<web_glue::dom::Element>()
+            .is_some_and(|el| el.has_attribute("data-overlay-skip-insert"));
         if let Some(stale) = self.hydration_remount_stale.take() {
-            if let Some(sp) = stale.parent_node() {
-                let _ = sp.replace_child(child, &stale);
-            } else {
-                let _ = parent.append_child(child);
+            match stale.parent_node() {
+                Some(sp) if portal => {
+                    let _ = sp.remove_child(&stale);
+                }
+                Some(sp) => {
+                    let _ = sp.replace_child(child, &stale);
+                }
+                None if portal => {}
+                None => {
+                    let _ = parent.append_child(child);
+                }
             }
         }
         self.hydration_cursor = self.hydration_remount_resume.take();
@@ -1251,6 +1297,8 @@ impl WebBackend {
     }
     #[cfg(not(feature = "hydrate"))]
     pub(crate) fn hydrate_note_fresh(&mut self, _fresh: &web_glue::dom::Node) {}
+    #[cfg(not(feature = "hydrate"))]
+    pub(crate) fn hydrate_portal_begin(&mut self, _root: &web_glue::dom::Node) {}
     #[cfg(not(feature = "hydrate"))]
     pub(crate) fn hydrate_cursor_snapshot(&self) -> Option<web_glue::dom::Node> {
         None

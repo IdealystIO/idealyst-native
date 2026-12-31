@@ -582,6 +582,110 @@ mod tests {
         super::super::stop();
     }
 
+    /// backend-ssr's markup for a page with an open full-screen overlay
+    /// (`tests/open_overlay.rs` pins it): the overlay's two portal roots,
+    /// scrim then content, in place between the page's text and a
+    /// trailing sibling.
+    const OPEN_OVERLAY: &str = r#"<div data-iv=""><span>page</span><div style="position: fixed; inset: 0; display: grid; grid-template-columns: 1fr;" data-ssr-portal="" class="ui-8fc6f9273d3f515a"><div role="button" tabindex="0" data-iv="" class="ui-ea66c542d94b36f0"></div></div><div style="position: fixed; inset: 0; display: grid; grid-template-columns: 1fr;" data-ssr-portal="" class="ui-8fc6f9273d3f515a"><div data-iv="" class="ui-a7dcb5566fd87405"><div data-iv=""><span>Delete this item?</span></div></div></div><span>after</span></div>"#;
+
+    /// The author tree `OPEN_OVERLAY` was rendered from; `open` drops the
+    /// overlay for a client that disagrees with the server.
+    fn overlay_page(open: bool) -> Element {
+        use runtime_shared::primitives::portal::ViewportPlacement;
+        use runtime_vocabulary::builders::overlay;
+        let mut page = view().child(text().content("page"));
+        if open {
+            page = page.child(
+                overlay()
+                    .placement(ViewportPlacement::FullScreen)
+                    .child(view().child(text().content("Delete this item?")))
+                    .build(),
+            );
+        }
+        page.child(text().content("after")).build()
+    }
+
+    fn document() -> web_glue::dom::Document {
+        web_glue::dom::window().unwrap().document().unwrap()
+    }
+
+    /// Every portal root on `<body>`, in mount order.
+    fn body_portals() -> Vec<web_glue::dom::Element> {
+        let all = document().query_selector_all("body > [data-portal-id]").unwrap();
+        (0..all.length()).map(|i| all.item(i).unwrap().unchecked_into()).collect()
+    }
+
+    fn clear_body_portals() {
+        for p in body_portals() {
+            p.remove();
+        }
+    }
+
+    /// Hydrating a page the server rendered with an overlay open adopted
+    /// the wrong nodes: the web portal made a fresh root on `<body>` and
+    /// left the cursor on the server's portal root, so the portal's first
+    /// child adopted that root itself, every later node sat one level off,
+    /// and the server's portal stayed in the page. Fails against that
+    /// build: the trailing `<span>after</span>` is not adopted and a
+    /// `[data-ssr-portal]` is left behind.
+    #[cfg(feature = "hydrate")]
+    #[wasm_bindgen_test]
+    fn regression_hydrate_open_overlay_consumes_the_server_portal() {
+        clear_body_portals();
+        let mount = setup_prerendered(OPEN_OVERLAY);
+        let ssr_root = mount.first_element_child().unwrap();
+        let ssr_after = nth_child(&ssr_root, 3);
+
+        hydrate(|| overlay_page(true));
+
+        assert!(
+            document().query_selector("[data-ssr-portal]").unwrap().is_none(),
+            "the server's portal roots are consumed"
+        );
+        let live_root = mount.first_element_child().unwrap();
+        assert!(live_root.is_same_node(Some(ssr_root.as_ref())), "the page root adopts");
+        assert_eq!(live_root.child_element_count(), 2, "the page keeps its text and its trailing sibling");
+        assert!(
+            nth_child(&live_root, 1).is_same_node(Some(ssr_after.as_ref())),
+            "the sibling after the overlay adopts: the cursor resumed past the server's portals"
+        );
+        let portals = body_portals();
+        assert_eq!(portals.len(), 2, "scrim and content each have one root on <body>");
+        let content = nth_child(&portals[1], 0);
+        let card = nth_child(&content, 0);
+        assert_eq!(card.text_content().as_deref(), Some("Delete this item?"));
+        assert_eq!(card.child_element_count(), 1, "the card holds its text, not another level");
+        assert_eq!(nth_child(&card, 0).tag_name().to_lowercase(), "span");
+
+        super::super::stop();
+        clear_body_portals();
+    }
+
+    /// A client that opens an overlay the server didn't render builds it
+    /// fresh, and the page around it still adopts: the portal's children
+    /// must not adopt the server nodes that follow it.
+    #[cfg(feature = "hydrate")]
+    #[wasm_bindgen_test]
+    fn hydrate_an_overlay_the_server_did_not_render_builds_fresh() {
+        clear_body_portals();
+        let closed = setup_prerendered("<div><span>page</span><span>after</span></div>");
+        let ssr_root = closed.first_element_child().unwrap();
+        let ssr_after = nth_child(&ssr_root, 1);
+
+        hydrate(|| overlay_page(true));
+
+        let live_root = closed.first_element_child().unwrap();
+        assert_eq!(live_root.child_element_count(), 2, "nothing of the overlay lands in the page");
+        assert!(nth_child(&live_root, 1).is_same_node(Some(ssr_after.as_ref())), "the trailing sibling adopts");
+        assert_eq!(nth_child(&live_root, 1).text_content().as_deref(), Some("after"));
+        let portals = body_portals();
+        assert_eq!(portals.len(), 2);
+        assert_eq!(nth_child(&nth_child(&portals[1], 0), 0).text_content().as_deref(), Some("Delete this item?"));
+
+        super::super::stop();
+        clear_body_portals();
+    }
+
     /// Empty mount → `hydrate` falls through to the fresh `start_in`
     /// boot. Works with or without the `hydrate` cargo feature.
     #[wasm_bindgen_test]

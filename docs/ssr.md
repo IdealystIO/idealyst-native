@@ -97,6 +97,14 @@ enter fade's first frame. Its portal root is placed as the browser's is
 `data-ssr-portal`), so it covers the page instead of sitting in document
 flow. Tests: `crates/backend/ssr/tests/open_overlay.rs`.
 
+When the client hydrates, an overlay's content is built fresh under its
+own root on `<body>`, where the browser keeps portals, and the server's
+`data-ssr-portal` root leaves the page. Everything around the overlay
+still adopts the server's DOM. An overlay that only the client opens is
+built the same way, and the page around it adopts as usual. Tests:
+`crates/backend/web/src/newcore_hydrate.rs` (the `overlay` cases), which
+hydrate the markup `open_overlay.rs` pins.
+
 ## Presented screens and the fragment
 
 A server never receives a URL's fragment, so for `/files#settings` it renders

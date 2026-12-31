@@ -68,3 +68,27 @@ fn ssr_page_without_portal_has_no_portal_rule() {
     let page = backend_ssr::newcore::render_path("/", || view().child(text().content("plain")).build());
     assert!(!page.head_css.contains("data-ssr-portal"), "{}", page.head_css);
 }
+
+/// The markup a page with an open overlay hydrates from: the portal root
+/// in place, marked `data-ssr-portal`, between its siblings. backend-web's
+/// `regression_hydrate_open_overlay_consumes_the_server_portal` hydrates
+/// this exact string, so a change here must be made there too.
+#[test]
+fn ssr_open_overlay_markup_matches_the_web_hydration_fixture() {
+    let page = backend_ssr::newcore::render_path("/", || {
+        view()
+            .child(text().content("page"))
+            .child(
+                overlay()
+                    .placement(ViewportPlacement::FullScreen)
+                    .child(view().child(text().content("Delete this item?")))
+                    .build(),
+            )
+            .child(text().content("after"))
+            .build()
+    });
+    // The overlay is two portals: its scrim, then its content.
+    assert_eq!(page.html, OPEN_OVERLAY_HTML);
+}
+
+const OPEN_OVERLAY_HTML: &str = r#"<div data-iv=""><span>page</span><div style="position: fixed; inset: 0; display: grid; grid-template-columns: 1fr;" data-ssr-portal="" class="ui-8fc6f9273d3f515a"><div role="button" tabindex="0" data-iv="" class="ui-ea66c542d94b36f0"></div></div><div style="position: fixed; inset: 0; display: grid; grid-template-columns: 1fr;" data-ssr-portal="" class="ui-8fc6f9273d3f515a"><div data-iv="" class="ui-a7dcb5566fd87405"><div data-iv=""><span>Delete this item?</span></div></div></div><span>after</span></div>"#;
