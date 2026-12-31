@@ -163,7 +163,7 @@ fn a_component_the_design_cannot_place_says_why() {
     let text = format3::check(&p, HOME, &catalogued).text;
     assert!(text.contains("add `acme-base` to Cargo.toml") && text.contains("`kit::Dot` is private to `acme-kit`"), "{text}");
     assert_eq!(imports(&p, &catalogued).keys().collect::<Vec<_>>(), ["kit::Rule"]);
-    assert_eq!(by_namespace(&p, Vec::new(), &catalogued, |_| true), ["kit:", "  declarative: kit::Rule"]);
+    assert_eq!(by_namespace(&p, Vec::new(), &catalogued, None, |_| true), ["kit:", "  declarative: kit::Rule"]);
     assert!(matches!(open(&p, &catalogued, "kit::Dot"), Ok(Opened::Rust(c)) if c.name == "Dot"));
     assert!(matches!(open(&p, &catalogued, "kit/src/lib.rs::Dot"), Ok(Opened::Rust(_))));
     assert!(matches!(open(&p, &catalogued, HOME), Ok(Opened::File(f)) if f == HOME));

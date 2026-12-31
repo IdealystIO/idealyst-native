@@ -506,6 +506,12 @@ impl DesignService {
         (catalogued, note)
     }
 
+    /// The native node catalog of the renderer this service previews with
+    /// ([`rust::native_catalog`]); `None` when it can't be read.
+    pub(crate) fn native_catalog(&self, catalogued: &Catalogued) -> Option<std::collections::BTreeMap<String, String>> {
+        Some(rust::native_catalog(&self.vocab().ok()?, catalogued))
+    }
+
     /// Whether the project's own source can be read.
     fn is_cargo(&self) -> bool {
         self.root().is_ok_and(|root| root.join("Cargo.toml").exists())
@@ -666,7 +672,7 @@ impl DesignService {
         ok(tri!(design_mcp::guide::read(&req.kind, req.name.as_deref(), req.query.as_deref())))
     }
 
-    #[tool(description = "What a format-3 design can use, read from the framework and the project. kind primitive (default): the builtin primitives a node's c names; with name, one primitive's props (each with its value kind), events and what isn't data. style: every style property a sheet's rules set, the states and breakpoints; with name, one property's value shape. type: an enum's variants or a struct's fields (name required). token: the project's token set (design/tokens.json) and tone groups, as the {\"token\": name} a value takes. theme: the themes an app starts in or a theme extends, with their modes: the theme files by name, and those written in Rust (#[theme] fns, the project's or any crate's) by path (app::acme, idea_theme::idea), read only here. component: every component a design can place, by namespace: the project's (app::<Name>) and each crate's it depends on (idea_ui::Divider), read from source with no build; a declarative one is placed by its path, one in Rust with \"native\": true; with name, its props and where it is. declarative: every declarative component of the project and of any crate it depends on, directly or not, with its file:line and doc. icon: icon names. skill, recipe, rule: the Rust design advice.")]
+    #[tool(description = "What a format-3 design can use, read from the framework and the project. kind primitive (default): the builtin primitives a node's c names; with name, one primitive's props (each with its value kind), events and what isn't data. style: every style property a sheet's rules set, the states and breakpoints; with name, one property's value shape. type: an enum's variants or a struct's fields (name required). token: the project's token set (design/tokens.json) and tone groups, as the {\"token\": name} a value takes. theme: the themes an app starts in or a theme extends, with their modes: the theme files by name, and those written in Rust (#[theme] fns, the project's or any crate's) by path (app::acme, idea_theme::idea), read only here. component: every component a design can place, by namespace: the project's (app::<Name>) and each crate's it depends on (idea_ui::Divider), read from source with no build; a declarative one is placed by its path, one in Rust with \"native\": true, marked draws or box (whether the preview in use draws it, or the native node box); with name, its props and where it is. declarative: every declarative component of the project and of any crate it depends on, directly or not, with its file:line and doc. icon: icon names. skill, recipe, rule: the Rust design advice.")]
     async fn vocabulary(&self, Parameters(req): Parameters<VocabularyRequest>) -> Result<CallToolResult, McpError> {
         let kind = req.kind.as_deref().unwrap_or("primitive");
         if let "recipe" | "skill" | "rule" = kind {
@@ -831,10 +837,20 @@ impl DesignService {
                     // A bare name is the project's own here too.
                     let name = &if name.contains("::") { name.clone() } else { format!("{PROJECT_PREFIX}{name}") };
                     if let Some(c) = catalogued.source.component(name) {
-                        return ok(serde_json::to_string_pretty(&rust::describe(c, &catalogued)).unwrap());
+                        let mut out = rust::describe(c, &catalogued);
+                        if let Some(catalog) = self.native_catalog(&catalogued).filter(|_| !c.declarative) {
+                            out["preview"] = json!(rust::preview_mark(&catalog, name));
+                        }
+                        return ok(serde_json::to_string_pretty(&out).unwrap());
                     }
                     return match catalogued.natives.get(name) {
-                        Some(props) => ok(serde_json::to_string_pretty(&json!({"component": name, "declarative": false, "placement": "native: {\"c\": path, \"native\": true, \"props\": …}", "props": props})).unwrap()),
+                        Some(props) => {
+                            let mut out = json!({"component": name, "declarative": false, "placement": "native: {\"c\": path, \"native\": true, \"props\": …}", "props": props});
+                            if let Some(catalog) = self.native_catalog(&catalogued) {
+                                out["preview"] = json!(rust::preview_mark(&catalog, name));
+                            }
+                            ok(serde_json::to_string_pretty(&out).unwrap())
+                        }
                         None => {
                             let could = v3::could_mean(name, catalogued.natives.keys().map(String::as_str));
                             if !could.is_empty() {
@@ -848,7 +864,7 @@ impl DesignService {
                 let (catalogued, note) = self.catalogued();
                 let mut lines = match kind {
                     "declarative" => rust::declarative(&project, declarative, &catalogued, &keep),
-                    _ => rust::by_namespace(&project, declarative, &catalogued, &keep),
+                    _ => rust::by_namespace(&project, declarative, &catalogued, self.native_catalog(&catalogued).as_ref(), &keep),
                 };
                 if let Some(note) = note {
                     lines.push(note);
@@ -1378,7 +1394,7 @@ mod namespace_tests {
             ..Default::default()
         };
         let catalogued = design_mcp::format3::Catalogued::of(&vocab);
-        let lines = by_namespace(&Default::default(), vec!["app::Card (declarative): a".into()], &catalogued, |_| true);
+        let lines = by_namespace(&Default::default(), vec!["app::Card (declarative): a".into()], &catalogued, None, |_| true);
         assert_eq!(lines, ["app (this project):", "  app::Card (declarative): a", "  native (Rust, placed with \"native\": true): app::Chart"]);
     }
 
@@ -1399,6 +1415,44 @@ mod namespace_tests {
         let all = text(service.vocabulary(list("")).await.unwrap());
         assert_eq!(all.lines().collect::<Vec<_>>(), ["default (design/themes/default.theme.json): light, dark", "idea_theme::idea (Rust, src/theme.rs:9): light, dark"]);
         assert_eq!(text(service.vocabulary(list("idea")).await.unwrap()).lines().count(), 1);
+    }
+
+    /// T-31, API-6: a native component is marked with what the preview's
+    /// renderer does with it. The stock one links the kit, not the project.
+    #[tokio::test]
+    async fn vocabulary_says_which_native_components_the_preview_draws() {
+        use super::*;
+        use design_model::vocab::{ComponentSpec, SourceCatalog, SourceComponent, SourceCrate, Tier};
+        let source = |krate: &str, name: &str| SourceComponent { path: format!("{krate}::{name}"), name: name.into(), krate: krate.into(), ..Default::default() };
+        let krate = |name: &str| SourceCrate { name: name.into(), package: name.replace('_', "-"), direct: true, ..Default::default() };
+        let button = ComponentSpec {
+            path: "idea_ui::Button".into(),
+            name: "Button".into(),
+            module_path: "idea_ui::components::button".into(),
+            file: String::new(),
+            tier: Tier::Kit,
+            doc: String::new(),
+            fields: Vec::new(),
+        };
+        let vocab = Vocabulary {
+            components: vec![button],
+            source: SourceCatalog {
+                crates: vec![krate("app"), krate("idea_ui")],
+                components: vec![source("app", "Chart"), source("idea_ui", "Button")],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let service = DesignService::with_vocab(dir.path().to_owned(), vocab);
+        let ask = |request: Json| Parameters(serde_json::from_value(request).unwrap());
+        let text = |r: CallToolResult| r.content[0].as_text().unwrap().text.clone();
+        let list = text(service.vocabulary(ask(json!({"kind": "component"}))).await.unwrap());
+        assert!(list.contains("app::Chart (box)") && list.contains("idea_ui::Button (draws)"), "{list}");
+        for (name, mark) in [("app::Chart", "box"), ("idea_ui::Button", "draws")] {
+            let one = text(service.vocabulary(ask(json!({"kind": "component", "name": name}))).await.unwrap());
+            assert_eq!(serde_json::from_str::<Json>(&one).unwrap()["preview"], mark, "{one}");
+        }
     }
 
     #[test]
@@ -1426,7 +1480,7 @@ mod namespace_tests {
         let catalogued = design_mcp::format3::Catalogued::of(&vocab);
         let own = || vec!["app::Card (declarative): a".to_string()];
         assert_eq!(
-            by_namespace(&Default::default(), own(), &catalogued, |_| true),
+            by_namespace(&Default::default(), own(), &catalogued, None, |_| true),
             [
                 "app (this project):",
                 "  app::Card (declarative): a",

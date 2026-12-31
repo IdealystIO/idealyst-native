@@ -12,17 +12,23 @@
 //!   An empty children slot still gets a fill, or the docs preview would
 //!   insert its sample.
 //! - A host that doesn't link the component (no preview registered under
-//!   its path) draws a labelled placeholder naming the path, and notes it.
+//!   its path) draws the native node box ([`NativeBox`]) in its place and
+//!   notes it; so does a path the host forces to the box ([`Host::boxed`](super::Host::boxed)).
+//!   The components it does link are [`native_nodes`].
 //! - A preview controls some of the component's props. One it has no control
 //!   for stays at its default, with a note.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::RwLock;
 
 use design_model::v3::{Action, Expr, Node, NodeKind};
 use runtime_core::previews::{Control, ControlValue, Fill, HandlerResolver, Preview};
 use runtime_core::{ui, Element};
+use runtime_shared::{
+    AccessibilityProps, AlignItems, BorderStyle, Color, FlexDirection, FontFamily, JustifyContent, Length, Role, StyleRules, StyleSheet, TextAlign,
+    Tokenized,
+};
 
 use super::build::{self, Parsed, Want};
 use super::expr::{self, Ex};
@@ -41,6 +47,67 @@ static RENAMES: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 pub fn rename_crates(renames: &[(&str, &str)]) {
     let mut held = RENAMES.write().unwrap_or_else(std::sync::PoisonError::into_inner);
     held.extend(renames.iter().map(|(app, krate)| (app.to_string(), krate.to_string())));
+}
+
+/// A native placement drawn as the box instead of its component.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeBox {
+    /// The component's path, as the placement spells it.
+    pub path: String,
+    pub why: BoxReason,
+}
+
+/// Why a native node is boxed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoxReason {
+    /// The host's catalog ([`native_nodes`]) has no component at the path.
+    NotInCatalog,
+    /// The host forced the box ([`Host::boxed`](super::Host::boxed)): the
+    /// component stopped with this error.
+    Failed(String),
+}
+
+impl NativeBox {
+    /// The line under the path, unless the host replaces it
+    /// ([`Host::native_box`](super::Host::native_box)).
+    fn sentence(&self) -> String {
+        match &self.why {
+            BoxReason::NotInCatalog => "This node is native and not in the native node catalog.".to_string(),
+            BoxReason::Failed(message) => format!("This node is native and stopped with an error: {message}"),
+        }
+    }
+}
+
+/// The native node catalog: every component this binary can build from data,
+/// by the path a placement uses (D-63), sorted. Two components of one name in
+/// one crate are listed by their module paths.
+pub fn native_nodes() -> Vec<String> {
+    let registered: Vec<(&str, &str)> = runtime_core::previews::preview_fns().map(|p| (p.module_path, p.name)).collect();
+    spell(&registered, &RENAMES.read().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+/// Each `registered` `(module_path, name)` as a placement spells it: the
+/// inverse of [`choose`].
+fn spell(registered: &[(&str, &str)], renames: &BTreeMap<String, String>) -> Vec<String> {
+    let registered: BTreeSet<(&str, &str)> = registered.iter().copied().collect();
+    let krate = |module: &'_ str| module.split("::").next().unwrap_or_default().to_string();
+    let mut count: BTreeMap<(String, &str), usize> = BTreeMap::new();
+    for (module, name) in &registered {
+        *count.entry((krate(module), name)).or_default() += 1;
+    }
+    let mut out: Vec<String> = registered
+        .iter()
+        .map(|(module, name)| {
+            let own = krate(module);
+            let namespace = renames.iter().find(|(_, k)| **k == own).map_or(own.as_str(), |(app, _)| app.as_str());
+            match count[&(own.clone(), *name)] {
+                1 => format!("{namespace}::{name}"),
+                _ => format!("{namespace}{}::{name}", &module[own.len()..]),
+            }
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// The preview of the component at `path`: the one registered at exactly
@@ -97,15 +164,18 @@ fn own_spelling(renames: &BTreeMap<String, String>, path: &str) -> Option<String
 
 // idealyst-lint-disable-next-line prefer-component -- the interpreter builds a node from model data; it is not a component
 pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element {
+    if let Some(message) = cx.boxed.get(path) {
+        super::note(&cx.notes, format!("`{}` places `{path}`, which stopped with an error; it draws as the native node box", n.id));
+        return native_box(cx, scope, n, NativeBox { path: path.to_string(), why: BoxReason::Failed(message.clone()) });
+    }
     let Some(preview) = find(path).ok().flatten() else {
         let own = own_spelling(&RENAMES.read().unwrap_or_else(std::sync::PoisonError::into_inner), path);
         let why = match own {
             Some(own) => format!("this project's own: use `{own}`"),
             None => "which this host doesn't link".to_string(),
         };
-        super::note(&cx.notes, format!("`{}` places `{path}`, {why}; it draws as a placeholder", n.id));
-        let label = format!("⟨{path}⟩");
-        return ui! { view { text { label } } };
+        super::note(&cx.notes, format!("`{}` places `{path}`, {why}; it draws as the native node box", n.id));
+        return native_box(cx, scope, n, NativeBox { path: path.to_string(), why: BoxReason::NotInCatalog });
     };
     let preview = preview();
     let def = cx.def(&scope.path).expect("the scope's definition is in the revision");
@@ -181,6 +251,108 @@ pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element
         return render(&now);
     }
     runtime_scene::dyn_keyed(move || exprs.iter().map(Ex::get).collect::<Vec<V>>(), move |now: &Vec<V>| render(now))
+}
+
+/// The box's greys: fixed, so they read on a light page and a dark one
+/// whatever tokens the design has.
+const BOX_GREY: &str = "#7C7C7C";
+/// The box's height when the node gives none.
+const BOX_MIN_HEIGHT: f32 = 70.0;
+
+/// The one drawing of a native node the host can't build, on every surface
+/// (UI-13): a dashed box with the path over the sentence, at the node's own
+/// `width` and `height` props when it has them.
+// idealyst-lint-disable-next-line prefer-component -- the interpreter builds a node from model data; it is not a component
+fn native_box(cx: &Rc<Cx>, scope: &Scope, n: &Node, boxed: NativeBox) -> Element {
+    let sentence = match &cx.native_box {
+        Some(replace) => replace(&boxed),
+        None => boxed.sentence(),
+    };
+    let path = boxed.path;
+    let def = cx.def(&scope.path).expect("the scope's definition is in the revision");
+    let size = |name: &str| -> Option<Ex> {
+        let Parsed::Expr(e) = &*def.parsed(&n.id, name, n.props.get(name)?, Want::Expr) else { return None };
+        Some(expr::compile(e, scope))
+    };
+    let (width, height) = (size("width"), size("height"));
+    let draw = move |width: Option<&V>, height: Option<&V>| {
+        let (path, sentence) = (path.clone(), sentence.clone());
+        let mut name = AccessibilityProps::default();
+        name.role = Some(Role::Group);
+        name.label = Some(format!("{path}\n{sentence}"));
+        let style = box_style(width.and_then(box_length), height.and_then(box_length));
+        let mono = text_style(Some(FontFamily::System("ui-monospace, \"SF Mono\", Menlo, monospace".into())));
+        let plain = text_style(None);
+        ui! {
+            view(style = style, accessibility = name) {
+                text(style = mono) { path }
+                text(style = plain) { sentence }
+            }
+        }
+    };
+    let constant = [&width, &height].into_iter().flatten().all(|e| e.constant);
+    let read = move || (width.as_ref().map(Ex::get), height.as_ref().map(Ex::get));
+    if constant {
+        let (w, h) = read();
+        return draw(w.as_ref(), h.as_ref());
+    }
+    runtime_scene::dyn_keyed(read, move |(w, h): &(Option<V>, Option<V>)| draw(w.as_ref(), h.as_ref()))
+}
+
+/// A size prop's value as a length: a number of pixels or a length token.
+/// Anything else leaves the box's own size.
+fn box_length(v: &V) -> Option<Tokenized<Length>> {
+    match v {
+        V::Number(n) => Some(Tokenized::Literal(Length::Px(*n as f32))),
+        V::Token(name) => match runtime_vocabulary::glue::token_value(name) {
+            Some(runtime_shared::TokenValue::Length(l)) => Some(Tokenized::Literal(l)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn box_style(width: Option<Tokenized<Length>>, height: Option<Tokenized<Length>>) -> Rc<StyleSheet> {
+    let grey = || Some(Tokenized::Literal(Color(BOX_GREY.into())));
+    let line = || Some(Tokenized::Literal(1.0));
+    let radius = || Some(Tokenized::Literal(Length::Px(6.0)));
+    let pad = || Some(Tokenized::Literal(Length::Px(8.0)));
+    Rc::new(StyleSheet::r#static(StyleRules {
+        min_height: height.is_none().then(|| Tokenized::Literal(Length::Px(BOX_MIN_HEIGHT))),
+        width,
+        height,
+        flex_direction: Some(FlexDirection::Column),
+        justify_content: Some(JustifyContent::Center),
+        align_items: Some(AlignItems::Center),
+        padding_top: pad(),
+        padding_right: pad(),
+        padding_bottom: pad(),
+        padding_left: pad(),
+        border_style: Some(BorderStyle::Dashed),
+        border_top_width: line(),
+        border_right_width: line(),
+        border_bottom_width: line(),
+        border_left_width: line(),
+        border_top_color: grey(),
+        border_right_color: grey(),
+        border_bottom_color: grey(),
+        border_left_color: grey(),
+        border_top_left_radius: radius(),
+        border_top_right_radius: radius(),
+        border_bottom_left_radius: radius(),
+        border_bottom_right_radius: radius(),
+        ..Default::default()
+    }))
+}
+
+fn text_style(font_family: Option<FontFamily>) -> Rc<StyleSheet> {
+    Rc::new(StyleSheet::r#static(StyleRules {
+        color: Some(Tokenized::Literal(Color(BOX_GREY.into()))),
+        font_size: Some(Tokenized::Literal(Length::Px(12.0))),
+        text_align: Some(TextAlign::Center),
+        font_family,
+        ..Default::default()
+    }))
 }
 
 fn is_handler(c: &Control) -> bool {
@@ -265,6 +437,16 @@ mod tests {
         assert_eq!(choose(REGISTERED, &renames, "kit::b::Card"), Ok(Some(2)), "another crate keeps its name");
         assert_eq!(own_spelling(&renames, "my_app::cards::Card").as_deref(), Some("app::cards::Card"));
         assert_eq!(own_spelling(&renames, "kit::Card"), None);
+    }
+
+    #[test]
+    fn the_catalog_spells_each_component_as_a_placement_does() {
+        let renames = renames(&[("ui", "idea_ui"), ("app", "my_app")]);
+        let spelled = spell(REGISTERED, &renames);
+        assert_eq!(spelled, ["app::Card", "kit::a::Card", "kit::b::Card", "ui::Card"]);
+        for (i, path) in [(3, "app::Card"), (1, "kit::a::Card"), (2, "kit::b::Card"), (0, "ui::Card")] {
+            assert_eq!(choose(REGISTERED, &renames, path), Ok(Some(i)), "{path} names it back");
+        }
     }
 
     /// Two components of one name in one crate used to draw a placeholder

@@ -11,6 +11,20 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A native node the preview can't draw says so** (`design-live` minor,
+  `design-mcp` major; spec 3868 WP-X12, #4369). It drew the text `⟨path⟩`; it
+  now draws the native node box: the path over "This node is native and not in
+  the native node catalog.", dashed, 70 high or at the node's `width` and
+  `height` props.
+  - New in `design-live`: `v3::native_nodes()` lists what a binary can draw;
+    `Host::native_box` replaces the box's sentence and `Host::boxed` boxes a
+    component that failed (`NativeBox`, `BoxReason`).
+  - `vocabulary` with kind `component` marks each native component `draws` or
+    `box`, and `/live/project` sends the catalog in a `renderer` event.
+  - **Breaking** for code that writes out every field of `design_live::v3::Host`:
+    end the literal with `..Host::default()`. In `design-mcp`'s library,
+    `rust::by_namespace` takes the renderer's catalog (`None` marks nothing).
+
 - **GPU hosts: selecting read-only text takes focus from a text field, so
   ⌘C / Ctrl+C copies it** (`render-wgpu` patch; #4363). A focused field took
   the shortcut, had nothing selected and copied nothing. As on web, AppKit

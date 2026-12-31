@@ -492,13 +492,19 @@ fn a_kit_component_opens_by_itself() {
     assert!(m.shows("Shipped"), "{}", m.h.ops().join("\n"));
 }
 
-/// UI-13: a Rust component this renderer doesn't link is a labelled box.
+/// UI-13, T-31: in a studio frame, a Rust component this renderer doesn't
+/// link is a box that says so, and the nodes beside it draw.
 #[test]
-fn a_rust_component_that_is_not_linked_is_a_labelled_box() {
+fn regression_4364_an_unlinked_native_node_says_why() {
     let chart = json!({"format": 3, "kind": "component", "name": "Chart", "props": [{"name": "title", "type": "text", "optional": true}],
-        "body": [{"id": "component", "c": "charts::Chart", "native": true, "props": {"title": {"prop": "title"}}}]});
+        "body": [{"id": "r", "c": "view", "children": [
+            {"id": "component", "c": "charts::Chart", "native": true, "props": {"title": {"prop": "title"}}},
+            {"id": "beside", "c": "text", "props": {"content": {"text": "beside the chart"}}},
+        ]}]});
     let mut upload = over_the_kit("charts::Chart", &Definition::load(&chart.to_string()).unwrap());
     upload["natives"] = json!({"charts::Chart": ["title", "paint"]});
     let m = mount(request(upload, BTreeMap::from([("title".to_string(), json!({"text": "Sales"}))])));
-    assert!(m.shows("charts::Chart"), "{}", m.h.ops().join("\n"));
+    for want in ["charts::Chart", "This node is native and not in the native node catalog.", "beside the chart"] {
+        assert!(m.shows(want), "{want}: {}", m.h.ops().join("\n"));
+    }
 }

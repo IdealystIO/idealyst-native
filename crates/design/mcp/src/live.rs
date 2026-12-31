@@ -32,6 +32,13 @@
 //!   `"default": true` on the project's default. `crates` lists the
 //!   dependency crates a design can place from, with their components read
 //!   from source ([`design_mcp::rust::crates`]); they are never "written".
+//!   A `renderer` event, data `{"state": "none", "natives": {"stock",
+//!   "project"}}`, comes with the first `models` event and again when it
+//!   changes: the native node catalog of each renderer the studio can draw
+//!   with, by the paths a placement uses (S-10). `"none"` is no project
+//!   renderer: every design draws with the stock one, and `project` is
+//!   empty.
+//!
 //!   An `assets` event, data `{"assets": [...]}` (the `GET
 //!   /assets?list` shape), comes after the first `models` event and again
 //!   whenever an image under `assets/` is added, changed or removed, by an
@@ -874,6 +881,9 @@ struct ProjectWatch {
     source: Option<u64>,
     /// The designs, the themes and the dependency crates.
     sent: Option<(Vec<Json>, Vec<Json>, Vec<Json>)>,
+    /// The last `renderer` event's data, and one not yet queued.
+    renderer: Option<String>,
+    renderer_next: Option<String>,
     images: Option<Vec<(PathBuf, Stamp)>>,
     started: bool,
     last_poll: Option<Instant>,
@@ -889,7 +899,7 @@ const PROJECT_POLL: Duration = Duration::from_millis(500);
 impl ProjectWatch {
     fn new(service: DesignService) -> Self {
         let root = service.stock_root().ok();
-        ProjectWatch { service, root, known: Default::default(), source: None, sent: None, images: None, started: false, last_poll: None, pending: Default::default() }
+        ProjectWatch { service, root, known: Default::default(), source: None, sent: None, renderer: None, renderer_next: None, images: None, started: false, last_poll: None, pending: Default::default() }
     }
 
     fn poll(&mut self) -> Option<(&'static str, String)> {
@@ -905,6 +915,9 @@ impl ProjectWatch {
         }
         if let Some(event) = self.scan_images() {
             self.pending.push_back(event);
+        }
+        if let Some(data) = self.renderer_next.take() {
+            self.pending.push_back(("renderer", data));
         }
         self.pending.pop_front()
     }
@@ -953,6 +966,15 @@ impl ProjectWatch {
             return None;
         }
         let catalogued = self.service.catalogue(read.as_deref()).0;
+        // What each renderer the studio can use draws (S-10). Every design
+        // draws with the stock one, so there is no project renderer to
+        // state or list.
+        let stock: Vec<String> = self.service.native_catalog(&catalogued).unwrap_or_default().into_keys().collect();
+        let renderer = json!({"state": "none", "natives": {"stock": stock, "project": []}}).to_string();
+        if self.renderer.as_ref() != Some(&renderer) {
+            self.renderer = Some(renderer.clone());
+            self.renderer_next = Some(renderer);
+        }
         let (models, themes) = listing(root, &self.known, &catalogued);
         let lists = (models, themes, rust::crates(&catalogued));
         if self.sent.as_ref() == Some(&lists) && written.is_empty() {
@@ -1587,8 +1609,8 @@ pub(crate) mod tests {
     }
 
     /// The stock renderer linked no idea-ui-layout preview, so a design
-    /// placing one of its components drew the placeholder
-    /// `⟨idea_ui_layout::…⟩` while the vocabulary offered all of them.
+    /// placing one of its components drew a placeholder while the
+    /// vocabulary offered all of them.
     #[test]
     #[ignore = "requires packaged release and headless Chromium"]
     fn regression_stock_renderer_draws_idea_ui_layout_components() -> Result<()> {
@@ -1601,7 +1623,7 @@ pub(crate) mod tests {
         let source = source3(project.dir.path(), PATH, &catalogued).map_err(anyhow::Error::msg)?;
         let mut still = crate::browser::Browser::launch(None)?;
         let (outline, _) = still.render(&json!({"source": source}), 390, false)?;
-        assert!(outline.contains("Nothing here yet") && !outline.contains('⟨'), "{outline}");
+        assert!(outline.contains("Nothing here yet") && !outline.contains("not in the native node catalog"), "{outline}");
         Ok(())
     }
 
@@ -2206,6 +2228,29 @@ pub(crate) mod tests {
         let second = read_named(&mut events, "models")?;
         assert_eq!(second["written"], json!([]));
         assert!(second["crates"][0]["components"][1]["errors"][0].as_str().is_some_and(|e| e.contains("panel.rs:")), "{second}");
+        Ok(())
+    }
+
+    /// T-31, S-10: the studio is told what each renderer it can use draws,
+    /// by the paths a placement uses. There is no project renderer.
+    #[test]
+    fn the_project_stream_lists_the_native_node_catalog() -> Result<()> {
+        let project = rust_project();
+        let mut vocab = kit_vocabulary();
+        vocab.components.push(design_model::vocab::ComponentSpec {
+            path: "idea_ui::Divider".into(),
+            name: "Divider".into(),
+            module_path: "idea_ui::components::divider".into(),
+            file: String::new(),
+            tier: design_model::vocab::Tier::Kit,
+            doc: String::new(),
+            fields: Vec::new(),
+        });
+        let service = DesignService::with_vocab(project.dir.path().to_owned(), vocab);
+        let mut watch = ProjectWatch::new(service);
+        let sent: std::collections::BTreeMap<_, _> = std::iter::from_fn(|| watch.poll()).collect();
+        let renderer: Json = serde_json::from_str(sent.get("renderer").context("a renderer event")?)?;
+        assert_eq!(renderer, json!({"state": "none", "natives": {"stock": ["idea_ui::Divider"], "project": []}}));
         Ok(())
     }
 

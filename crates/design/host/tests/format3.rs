@@ -174,3 +174,23 @@ fn project_host_render_op_takes_a_format3_source() {
     let format2 = handle(json!({"id": 10, "op": "render", "source": "{\"format\": 2}", "request": {"width": 390}}));
     assert!(format2["error"].as_str().unwrap().contains("isn't a format-3 upload"), "{format2}");
 }
+
+/// T-31: design-host's still page draws the same box, and the render's
+/// notes say why.
+#[test]
+fn regression_4364_an_unlinked_native_node_says_why() {
+    let def = json!({"format": 3, "kind": "screen", "name": "Sales", "body": [{"id": "r", "c": "view", "children": [
+        {"id": "chart", "c": "charts::SalesChart", "native": true},
+        {"id": "beside", "c": "text", "props": {"content": {"text": "beside the chart"}}},
+    ]}]});
+    let source = json!({
+        "format": 3, "path": "design/sales.screen.json", "kind": "screen", "root": "design/sales.screen.json",
+        "definitions": {"design/sales.screen.json": def}, "natives": {"charts::SalesChart": []},
+        "app": null, "tokens": null, "themes": [], "offered": [], "theme": null, "manifest": manifest(),
+    });
+    let r = render(v3::Request { source: source.to_string(), ..Default::default() }, 390.0);
+    for want in ["charts::SalesChart", "This node is native and not in the native node catalog.", "beside the chart"] {
+        assert!(r.text.contains(want), "{want}: {}", r.text);
+    }
+    assert!(r.notes.iter().any(|n| n.contains("charts::SalesChart")), "{:?}", r.notes);
+}

@@ -11,7 +11,8 @@ visual editor changes a definition, and the screen updates in place.
 A `Revision` holds every definition by path, the one to draw, the
 resolved theme, the app's routes, and `natives`: the Rust components the
 definitions place, with their prop names, which a caller that read the
-project's source passes so one this host doesn't link draws as a placeholder.
+project's source passes so one this host doesn't link draws as the native
+node box.
 
 ```rust
 use design_live::v3::{DefinitionView, Host, Revision};
@@ -27,7 +28,8 @@ ui! { DefinitionView(revision = revision.read_only(), manifest = manifest, props
   bound to an expression gets one memo; a literal or default gets no
   signal. Slots and `children` build in the caller's scope.
 - **Native components** (`"native": true`) build through their compiled
-  preview. A host that doesn't link one draws a placeholder with its path.
+  preview. A host that doesn't link one draws the [native node
+  box](#the-native-node-box) in its place.
 - **Expressions** compile once per revision. A template rewrites its
   text, an `if` swaps through `when`, a `match` through `switch`, and a
   `for` diffs its rows by key.
@@ -85,6 +87,39 @@ test host, in a release build with no instrumentation:
 A fresh revision's first screen, compile included, takes 1.2 ms. Rerun
 with `cargo test -p design-live --release --test mount_bench -- --ignored --nocapture`.
 
+## The native node box
+
+A **native node** is a placement with `"native": true`. The **native node
+catalog** is the set of components a binary can build from data, which
+`design_live::v3::native_nodes()` lists by the path a placement uses
+(`idea_ui::Button`, `app::SalesChart`). It holds what the binary links.
+Generic components aren't in it, and neither is a crate nothing names.
+
+A native node the catalog lacks draws a dashed box holding its path over
+"This node is native and not in the native node catalog." The rest of the
+design draws as usual. The box is 70 high, or takes the node's own `width`
+and `height` props (a number or a length token), and both lines are its
+accessible name. The drawing also notes why, which `design_preview
+--project-host` prints.
+
+`Host` changes the box:
+
+- `native_box` replaces the sentence. It gets a `NativeBox { path, why }`,
+  where `why` is `BoxReason::NotInCatalog` or `BoxReason::Failed(message)`.
+  Set it to use your own words or to translate them.
+- `boxed` maps a path to an error message and draws the box for it although
+  it is linked: "This node is native and stopped with an error: {message}".
+
+```rust
+let host = Host {
+    native_box: Some(Rc::new(|boxed: &NativeBox| match &boxed.why {
+        BoxReason::NotInCatalog => "Not available in this build.".into(),
+        BoxReason::Failed(message) => format!("Stopped: {message}"),
+    })),
+    ..Host::default()
+};
+```
+
 ## What it compiles
 
 Building a native component from values needs each component's preview builder.
@@ -102,7 +137,7 @@ A wasm bundle drops `inventory` registrations, so on web each component's
 builder is an exported function, and `idealyst build --web` / `dev --web`
 writes a table naming them that `idealyst::entry!` installs from `main`.
 This is the same table remote plugins use. A plain `cargo build` of the web
-app has no table, and every native node draws its placeholder. A host that
+app has no table, and every native node draws the box. A host that
 boots without `entry!` (a test) installs one with
 `runtime_vocabulary::previews::install_table`.
 

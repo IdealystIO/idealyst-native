@@ -13,7 +13,8 @@
 //! - **Native components** (D-16): a catalogued Rust component placed with
 //!   `"native": true` builds through its compiled preview
 //!   (`Preview::render_filled`), as format 2's walker does; a host that
-//!   doesn't link it draws a labelled placeholder with its path.
+//!   doesn't link it draws the native node box ([`NativeBox`]) with its
+//!   path. [`native_nodes`] lists what a host links.
 //! - **Expressions** ([`expr`]): parsed once per definition revision,
 //!   compiled per instance into closures over the scope's signals. A text
 //!   template rewrites its text, an `if` swaps its branch through `when`,
@@ -58,7 +59,7 @@ mod scope;
 mod style;
 pub mod value;
 
-pub use native::rename_crates;
+pub use native::{native_nodes, rename_crates, BoxReason, NativeBox};
 pub use pages::Pages;
 pub use value::V;
 
@@ -81,7 +82,7 @@ pub struct Revision {
     pub routes: BTreeMap<String, String>,
     /// The Rust components the definitions place, with their prop names, as
     /// far as the project's source says. A host that doesn't link one draws
-    /// its placeholder instead of refusing the revision.
+    /// the native node box instead of refusing the revision.
     pub natives: BTreeMap<String, Vec<String>>,
 }
 
@@ -135,6 +136,12 @@ pub struct Host {
     /// function, an action this host doesn't register), by name with its
     /// arguments. The same call is also noted once.
     pub on_call: Option<Rc<dyn Fn(&str, &[V])>>,
+    /// Replaces the sentence under the path in the native node box, so an
+    /// app can word it (and translate it) itself. `None` keeps the default.
+    pub native_box: Option<Rc<dyn Fn(&NativeBox) -> String>>,
+    /// Native paths, as placements spell them, to draw as the box although
+    /// this host links them, each with the error it stopped with.
+    pub boxed: BTreeMap<String, String>,
 }
 
 impl PartialEq for Host {
@@ -150,6 +157,12 @@ impl PartialEq for Host {
             && same(&self.on_emit, &other.on_emit)
             && same(&self.on_call, &other.on_call)
             && self.events.is_some() == other.events.is_some()
+            && self.boxed == other.boxed
+            && match (&self.native_box, &other.native_box) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 
@@ -332,6 +345,8 @@ pub(crate) struct Cx {
     pub on_emit: Option<Rc<dyn Fn(&str, &[V])>>,
     pub events: Option<ReadSignal<BTreeMap<String, bool>>>,
     pub on_call: Option<Rc<dyn Fn(&str, &[V])>>,
+    pub native_box: Option<Rc<dyn Fn(&NativeBox) -> String>>,
+    pub boxed: BTreeMap<String, String>,
     /// Live drawings: bumped once a new revision is in place.
     pub revision: Option<runtime_core::Signal<u64>>,
     /// Instances built, by definition path: what tests count rebuilds
@@ -349,6 +364,8 @@ impl Cx {
             on_emit: host.on_emit.clone(),
             events: host.events,
             on_call: host.on_call.clone(),
+            native_box: host.native_box.clone(),
+            boxed: host.boxed.clone(),
             revision: live.then(|| runtime_core::signal(0u64)),
             builds: RefCell::default(),
         })
@@ -430,11 +447,13 @@ pub fn DefinitionView(
         });
     });
     let lines = runtime_core::memo(move || blocked.get().join("\n"));
-    runtime_core::when(
-        move || blocked.get().is_empty(),
-        move || build::live_root(&cx, props),
-        move || ui! { view(test_id = "design-live-problems") { text { "{lines}" } } },
-    )
+    ui! {
+        if blocked.get().is_empty() {
+            { build::live_root(&cx, props) }
+        } else {
+            view(test_id = "design-live-problems") { text { "{lines}" } }
+        }
+    }
 }
 
 std::thread_local! {

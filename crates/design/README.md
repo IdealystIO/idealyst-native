@@ -57,7 +57,11 @@ vocabulary.
   knows that default (a struct, a hand-written `impl Default`), the check
   asks for the prop (`missing-prop`).
 - Any other is placed with `"native": true` (`not-declarative` without it).
-  The stock renderer draws the kit's and shows the rest as a labelled box.
+  The stock renderer draws the kit's. The rest draw as the **native node
+  box**: a dashed box with the path over "This node is native and not in the
+  native node catalog." (`docs/design-live.md`). `vocabulary` with kind
+  `component` marks each native component `draws` or `box` for the preview
+  in use.
 - A placement can name a public component of a direct dependency. A private
   one, or one in a crate the project has only through another, is refused
   with what to do about it.
@@ -202,8 +206,10 @@ still loads and is saved as `call`.
   modes;
 - `component`: the components a definition can place, grouped by namespace:
   the project's (`app::<Name>`), and its dependencies' declarative ones and
-  those placed with `"native": true`. With `name`, one component's props, its
-  file and line, and whether it is declarative;
+  those placed with `"native": true`, each marked `draws` or `box`: whether
+  the preview's renderer (the stock one, or the project host) has it. With
+  `name`, one component's props, its file and line, whether it is declarative,
+  and for a native one the same mark as `preview`;
 - `declarative`: every declarative component of the project and of all its
   dependencies, direct or not, grouped by crate, each with its file and line
   (`filter` narrows it);
@@ -476,6 +482,10 @@ ops still apply to the newer file. Re-read it before more edits.
 
 The data behind the studio design (spec 3868 §5.15, S-1 to S-9).
 
+- **The native node catalog** (`/live/project`). A `renderer` event,
+  `{"state": "none", "natives": {"stock": […], "project": []}}`, lists what
+  each renderer the studio can draw with has, by the paths a placement uses.
+  Every design draws with the stock one.
 - **The file list** (`/live/project`). Each design entry also has `name`,
   `format`, `errors` and `revision` (it changes on each save). The token set
   and theme files are listed apart, each with its problems, a theme with its

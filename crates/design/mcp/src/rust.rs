@@ -21,7 +21,7 @@ use design_codegen::v3::RustComponent;
 use design_model::v3::{
     self, settle_tokens, DefKind, DefaultMode, Definition, LibraryTokens, NodeKind, PropType, ResolvedTheme, Scope, Sheet, TokenUses, ToneGroup, FORMAT_3,
 };
-use design_model::vocab::{SourceComponent, PROJECT_CRATE};
+use design_model::vocab::{SourceComponent, Vocabulary, PROJECT_CRATE};
 use design_model::Severity;
 use serde_json::{json, Value as Json};
 
@@ -320,10 +320,43 @@ pub fn read_only(path: &str) -> String {
     format!("`{path}` is Rust, which is read only here: edit its source file, and the preview draws the save. design_check and design_preview take it, and vocabulary with kind component gives its props")
 }
 
+/// The native node catalog of the renderer `vocab` lists (§8.7, D-91): each
+/// component it can build, by the path a placement uses (D-63), with the
+/// spelling through its module, which names it too.
+pub fn native_catalog(vocab: &Vocabulary, catalogued: &Catalogued) -> BTreeMap<String, String> {
+    let renamed = renamed(catalogued);
+    let spelled = |path: String| {
+        let through_a_rename = || {
+            let (krate, rest) = path.split_once("::")?;
+            let (app, _) = renamed.iter().find(|(_, lib)| *lib == krate)?;
+            Some(format!("{app}::{rest}"))
+        };
+        catalogued.own_path(&path).or_else(through_a_rename).unwrap_or(path)
+    };
+    vocab.components.iter().map(|c| (spelled(c.path.clone()), spelled(format!("{}::{}", c.module_path, c.name)))).collect()
+}
+
+/// `vocabulary`'s mark for a native component: whether the preview's
+/// renderer draws it or the native node box.
+pub fn preview_mark(catalog: &BTreeMap<String, String>, path: &str) -> &'static str {
+    match catalog.contains_key(path) || catalog.values().any(|module| module == path) {
+        true => "draws",
+        false => "box",
+    }
+}
+
 /// `vocabulary`'s component list, grouped by namespace (§5.5): `app`, the
 /// project's design files (`own`, a line each) and its Rust, and after it
-/// each crate it can place from.
-pub fn by_namespace(project: &Project, own: Vec<String>, catalogued: &Catalogued, keep: impl Fn(&str) -> bool) -> Vec<String> {
+/// each crate it can place from. Each native component is marked with what
+/// the preview does with it ([`preview_mark`]), when its renderer's
+/// `catalog` is known.
+pub fn by_namespace(
+    project: &Project,
+    own: Vec<String>,
+    catalogued: &Catalogued,
+    catalog: Option<&BTreeMap<String, String>>,
+    keep: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let files: BTreeSet<String> = project.definitions().map(|(_, d)| format!("{PROJECT_PREFIX}{}", d.name)).collect();
     let mut crates: BTreeMap<&str, (Vec<&str>, Vec<&str>)> = BTreeMap::new();
     for path in catalogued.natives.keys().map(String::as_str).filter(|p| keep(p) && !files.contains(*p)) {
@@ -340,8 +373,13 @@ pub fn by_namespace(project: &Project, own: Vec<String>, catalogued: &Catalogued
         crates.insert(PROJECT_CRATE, app);
     }
     let group = |(declarative, native): &(Vec<&str>, Vec<&str>)| {
-        let line = |what: &str, paths: &[&str]| (!paths.is_empty()).then(|| format!("  {what}: {}", paths.join(", ")));
-        [line("declarative", declarative), line(NATIVE, native)].into_iter().flatten().collect::<Vec<_>>()
+        let line = |what: &str, paths: Vec<String>| (!paths.is_empty()).then(|| format!("  {what}: {}", paths.join(", ")));
+        let marked = |path: &&str| match catalog {
+            Some(catalog) => format!("{path} ({})", preview_mark(catalog, path)),
+            None => path.to_string(),
+        };
+        let declarative = declarative.iter().map(|p| p.to_string()).collect();
+        [line("declarative", declarative), line(NATIVE, native.iter().map(marked).collect())].into_iter().flatten().collect::<Vec<_>>()
     };
     lines.extend(crates.remove(PROJECT_CRATE).iter().flat_map(group));
     for (krate, paths) in &crates {
