@@ -104,12 +104,20 @@ impl A11yWrites {
         // `contentDescription` on it would be all TalkBack reads, so its
         // label is the pane title instead.
         let names_container = role.is_some_and(Role::labels_a_container);
+        let content_description = if names_container { None } else { compose_label(props) };
+        // An `icon` or `image` with nothing to say is decoration: in the
+        // tree, TalkBack reads it as "Unlabelled" after the text beside it.
+        // One the author gave the image role stays, as asked.
+        let decoration = props.role.is_none()
+            && inferred_role == Some(Role::Image)
+            && content_description.is_none()
+            && props.hint.is_none();
         // Important-for-accessibility: hidden > labelled/role-forced > the
         // primitive's own.
         let important = if props.hidden {
             IMPORTANT_NO_HIDE_DESCENDANTS
         } else if (props.label.is_some() && !names_container)
-            || role.map(role_forces_focus).unwrap_or(false)
+            || (role.is_some_and(role_forces_focus) && !decoration)
         {
             IMPORTANT_YES
         } else {
@@ -127,7 +135,7 @@ impl A11yWrites {
             None => LIVE_REGION_NONE,
         };
         Self {
-            content_description: if names_container { None } else { compose_label(props) },
+            content_description,
             tooltip: props.hint.clone(),
             pane_title: if names_container { props.label.clone() } else { props.identifier.clone() },
             important,
@@ -291,6 +299,22 @@ mod tests {
         assert!(!selectable.contains("importantForAccessibility"), "{selectable}");
     }
 
+    /// REGRESSION (#4395): TalkBack read a push row as "Places. Any.
+    /// Unlabelled", the last word being its chevron.
+    #[test]
+    fn regression_4395_an_unnamed_icon_is_not_read() {
+        let important = |props: &AccessibilityProps| A11yWrites::of(props, Some(Role::Image)).important;
+        assert_eq!(important(&AccessibilityProps::default()), IMPORTANT_AUTO);
+        for named in [
+            AccessibilityProps { label: Some("Warning".into()), ..Default::default() },
+            AccessibilityProps { hint: Some("Late".into()), ..Default::default() },
+            AccessibilityProps { traits: AccessibilityTraits::BUSY, ..Default::default() },
+            AccessibilityProps { role: Some(Role::Image), ..Default::default() },
+        ] {
+            assert_eq!(important(&named), IMPORTANT_YES, "{named:?}");
+        }
+    }
+
     #[test]
     fn any_prop_that_changes_the_view_is_written_on_create() {
         let cases = [
@@ -311,8 +335,8 @@ mod tests {
                 assert!(!A11yWrites::of(&props, role).is_fresh_state(role), "{role:?} {props:?}");
             }
         }
-        // A role that forces focus (a button, an image) is written too.
-        for role in [Some(Role::Button), Some(Role::Image)] {
+        // A role that forces focus (a button, a switch) is written too.
+        for role in [Some(Role::Button), Some(Role::Switch)] {
             assert!(!A11yWrites::of(&AccessibilityProps::default(), role).is_fresh_state(role), "{role:?}");
         }
     }

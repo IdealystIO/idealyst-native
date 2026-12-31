@@ -191,6 +191,9 @@ uses the underlying NSString constants
   is: TalkBack stops on it, or reads it as part of the unlabelled control
   around it. A `text` in a labelled element stays out of the tree, because the
   label replaces it.
+- **`Image`** — on Android an `icon` or `image` with no label, hint or state,
+  and no authored role, stays out of the tree. TalkBack would read it as
+  "Unlabelled" after the text beside it.
 - **`Separator`** — visual on iOS / Android (no AX node). Web emits
   `<hr role="separator">`. macOS uses `.splitter`. None of these are
   focusable unless paired with `Slider`-like behavior, which we leave to

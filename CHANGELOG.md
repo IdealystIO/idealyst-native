@@ -11,6 +11,12 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **TalkBack no longer says "Unlabelled" for a decorative icon**
+  (`backend-android-mobile` patch; #4395). An `icon` or `image` with no label,
+  hint, state or authored role is left out of the tree TalkBack reads, so a row
+  with a chevron reads as its text alone. Give one that means something an
+  `a11y_label`.
+
 - **TalkBack reads text on Android** (`backend-android-mobile` patch,
   `idea-ui` patch; #4395, #4341). Every `text` was left out of the tree Android
   gives TalkBack. Titles and labels could not be reached, and a control whose

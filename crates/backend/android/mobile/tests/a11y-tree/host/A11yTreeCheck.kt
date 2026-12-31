@@ -77,8 +77,12 @@ private class Screen(val context: Context) {
         children.forEach { addView(it) }
     }
 
-    /** An `icon` as the backend leaves it: important, with no name. */
-    fun icon(): View = ImageView(context).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
+    /** An `icon` with no name. The backend leaves it out of the tree
+     *  (`a11y_policy`); one an author makes an image is in it, and must not
+     *  cost the control around it its text. */
+    fun icon(authored: Boolean = false): View = ImageView(context).apply {
+        if (authored) importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
 
     /** A named view, as `a11y_policy` writes a label. */
     fun <T : View> named(name: String, view: T): T = view.apply {
@@ -90,7 +94,7 @@ private class Screen(val context: Context) {
 /** #4395: SheetPushRow's shape, a label beside a stack of summary and chevron. */
 private fun aPushRowIsReachedAndReadsItsText(context: Context) = Screen(context).run {
     root.addView(pressable(text("Group by"), view(text("Place"), icon())))
-    root.addView(pressable(text("Places"), view(text("All"), icon())))
+    root.addView(pressable(text("Places"), view(text("All"), icon(authored = true))))
     expect("push-row", stops(), listOf("Group by, Place", "Places, All"))
 }
 
