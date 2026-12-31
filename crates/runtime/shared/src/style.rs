@@ -2712,8 +2712,13 @@ impl StyleRules {
     }
 
     /// Stable content key suitable for backend caches that should be
-    /// immune to allocator-reuse hazards. Each property writes a tagged
-    /// segment so distinct values always produce distinct keys.
+    /// immune to allocator-reuse hazards. Each property that is set writes
+    /// one `label=value;` segment under a label no other property uses, so
+    /// distinct rules always produce distinct keys: two properties sharing
+    /// a label (`flex_wrap` and `font_weight` once both wrote `fw`) let
+    /// `Wrap` and `ExtraLight` mint one class, and one element render the
+    /// other's CSS. `content_key_writes_every_field_under_its_own_label`
+    /// pins it.
     ///
     /// **Tokenized fields hash the token name, not the fallback value.**
     /// Two themes that bind `color-accent` to different concrete colors
@@ -2759,7 +2764,7 @@ impl StyleRules {
         write_placement(&mut s, "gc", &self.grid_column);
 
         write_enum(&mut s, "fd", self.flex_direction.map(|x| x as u8));
-        write_enum(&mut s, "fw", self.flex_wrap.map(|x| x as u8));
+        write_enum(&mut s, "fwr", self.flex_wrap.map(|x| x as u8));
         write_enum(&mut s, "jc", self.justify_content.map(|x| x as u8));
         write_enum(&mut s, "ai", self.align_items.map(|x| x as u8));
         write_enum(&mut s, "ac", self.align_content.map(|x| x as u8));
@@ -2849,7 +2854,7 @@ impl StyleRules {
         write_enum(&mut s, "st", self.strikethrough.map(|b| b as u8));
         write_enum(&mut s, "tt", self.text_transform.map(|x| x as u8));
         if let Some(n) = self.max_lines {
-            s.push_str("ml=");
+            s.push_str("mxl=");
             push_u32_hex(&mut s, n);
             s.push(';');
         }
@@ -2870,7 +2875,7 @@ impl StyleRules {
             s.push(';');
         }
         if let Some(sh) = &self.text_shadow {
-            s.push_str("tsh=");
+            s.push_str("tsd=");
             push_u32_hex(&mut s, sh.x.to_bits());
             push_u32_hex(&mut s, sh.y.to_bits());
             push_u32_hex(&mut s, sh.blur.to_bits());
@@ -2878,7 +2883,7 @@ impl StyleRules {
             s.push(';');
         }
         if let Some(g) = &self.background_gradient {
-            s.push_str("bg=");
+            s.push_str("bgg=");
             match g.kind {
                 GradientKind::Linear { angle_deg } => {
                     s.push_str("lin");

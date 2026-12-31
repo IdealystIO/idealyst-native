@@ -1761,16 +1761,15 @@ fn cached_stylesheet_reentrant_build_does_not_double_borrow() {
 }
 
 
-/// Guard for the hand-written `Clone for StyleRules` (outlined for wasm
-/// size — see the impl). Every field is `Some` with a value DISTINCT
-/// from every other same-typed field, so a copy-paste slip that clones
-/// field A into slot B fails the `PartialEq` here rather than shipping
-/// silently. No `..Default::default()` on purpose: a new field must be
-/// added to this literal (and to the manual impl) or this fails to
-/// compile.
-#[test]
-fn clone_round_trips_a_fully_populated_struct() {
-    let rules = StyleRules {
+/// Every `StyleRules` field `Some`, each with a value DISTINCT from every
+/// other same-typed field. It guards the hand-written `Clone` (outlined
+/// for wasm size — see the impl): a copy-paste slip that clones field A
+/// into slot B fails the `PartialEq` rather than shipping silently. And it
+/// guards `content_key`'s labels. No `..Default::default()` on purpose: a
+/// new field must be added to this literal (and to the manual impl) or
+/// this fails to compile.
+fn fully_populated_rules() -> StyleRules {
+    StyleRules {
         background: Some(Tokenized::Literal(Color("#c0".into()))),
         color: Some(Tokenized::token("tok-c1", Color("#f1".into()))),
         caret_color: Some(Tokenized::Literal(Color("#c2".into()))),
@@ -1897,8 +1896,53 @@ fn clone_round_trips_a_fully_populated_struct() {
         min_hit_size: Some(Length::Px(5.5).into()),
         border_style: Some(BorderStyle::Dotted),
         z_index: Some(9),
-    };
+    }
+}
+
+#[test]
+fn clone_round_trips_a_fully_populated_struct() {
+    let rules = fully_populated_rules();
     assert_eq!(rules.clone(), rules);
+}
+
+#[test]
+fn regression_flex_wrap_and_font_weight_never_share_a_content_key() {
+    // Both wrote the label `fw`, and `FlexWrap::Wrap` and
+    // `FontWeight::ExtraLight` both encode as 1: the two rules minted one
+    // class, so an element could render the other's CSS.
+    let wrap = StyleRules { flex_wrap: Some(FlexWrap::Wrap), ..Default::default() };
+    let light = StyleRules { font_weight: Some(FontWeight::ExtraLight), ..Default::default() };
+    assert_ne!(wrap.content_key(), light.content_key());
+    let margin = StyleRules { margin_left: Some(Length::Px(1.0).into()), ..Default::default() };
+    let lines = StyleRules { max_lines: Some(1), ..Default::default() };
+    assert_ne!(margin.content_key(), lines.content_key());
+}
+
+/// With every field set, `content_key` writes one `label=value;` segment
+/// per field, and no two segments share a label. A label reused by two
+/// properties (`fw` for `flex_wrap` and `font_weight`, `bg`, `ml` and
+/// `tsh` too) lets different rules collide whenever their values encode
+/// alike. A field the key forgets fails the count: two rules differing
+/// only in it would mint one class.
+#[test]
+fn content_key_writes_every_field_under_its_own_label() {
+    let fields;
+    macro_rules! count_fields {
+        ([$($p:ident),* $(,)?] [$($t:ident),* $(,)?]) => {
+            fields = [$(stringify!($p),)* $(stringify!($t),)*].len()
+        };
+    }
+    with_style_rule_fields!(count_fields);
+    let key = fully_populated_rules().content_key();
+    let labels: Vec<&str> = key
+        .split(';')
+        .filter(|segment| !segment.is_empty())
+        .map(|segment| segment.split_once('=').map_or(segment, |(label, _)| label))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let repeated: Vec<&str> = labels.iter().copied().filter(|label| !seen.insert(*label)).collect();
+    assert!(repeated.is_empty(), "labels used twice: {repeated:?} in {key}");
+    assert_eq!(labels.len(), fields, "one segment per field: {labels:?}");
 }
 
 // --- Cross-axis merge precedence ---------------------------------------

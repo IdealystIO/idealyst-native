@@ -8447,6 +8447,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Different styles no longer share one CSS class** (`runtime-shared`;
+  #4258). Style cache keys reused four labels: `flex_wrap` and `font_weight`
+  both wrote `fw`, so `flex_wrap: Wrap` and `font_weight: ExtraLight` (and
+  `NoWrap`/`Thin`, `WrapReverse`/`Light`) minted the same class on web and
+  SSR, and one element could render the other's CSS. A gradient and a
+  background colour shared `bg`, `margin_left` and `max_lines` shared `ml`,
+  and `text_shadow` and `shadow_transition` shared `tsh`. Each property now
+  has its own label, so class names change for styles that set `flex_wrap`,
+  a gradient, `max_lines` or `text_shadow`.
+
 - **A memo inside a branch no longer runs on the state that closes the
   branch** (`runtime-world`; #4310). Memos settle before effects, so in
   `if user.get().is_some() { … memo(move || user.get().unwrap().len()) … }`
