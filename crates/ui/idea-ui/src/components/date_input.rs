@@ -297,7 +297,10 @@ pub struct DateTimeInputProps {
     /// Controlled value (date + time of day).
     pub value: Signal<Option<CivilDateTime>>,
     /// Fires with `Some(value)` on each valid commit, `None` when the
-    /// field is emptied.
+    /// field is emptied. The popup commits as [`DateTimePicker`]'s does:
+    /// on every pick/edit, with the day or time just chosen.
+    ///
+    /// [`DateTimePicker`]: crate::components::date_picker::DateTimePicker
     pub on_change: Rc<dyn Fn(Option<CivilDateTime>)>,
     /// Token format (date + time tokens) for parsing AND display.
     /// Default `YYYY-MM-DD HH:mm`.
@@ -472,12 +475,16 @@ pub fn DateTimeInput(props: DateTimeInputProps) -> Element {
     let build_popup = move || {
         let close: Rc<dyn Fn()> = Rc::new(move || open.set(false));
 
+        // Combined commit — from either half. Each pick passes the half it
+        // just wrote: that write stays staged until the flush, so a `peek`
+        // here would read the value from before the pick. The other half
+        // was not written this turn, so its `peek` is current.
         let commit = {
             let on_change = on_change.clone();
             let default_time = default_time.clone();
-            Rc::new(move || {
-                if let Some(d) = date_part.peek() {
-                    let t = time_part.peek().unwrap_or(default_time.get());
+            Rc::new(move |date: Option<CivilDate>, time: Option<CivilTime>| {
+                if let Some(d) = date {
+                    let t = time.unwrap_or(default_time.get());
                     (on_change)(Some(CivilDateTime::new(d, t)));
                 }
             })
@@ -489,7 +496,7 @@ pub fn DateTimeInput(props: DateTimeInputProps) -> Element {
                 value = date_part,
                 on_change = Rc::new(move |d: CivilDate| {
                     date_part.set(Some(d));
-                    (pick_commit)();
+                    (pick_commit)(Some(d), time_part.peek());
                 }) as Rc<dyn Fn(CivilDate)>,
                 min = min.clone(),
                 max = max.clone(),
@@ -507,7 +514,7 @@ pub fn DateTimeInput(props: DateTimeInputProps) -> Element {
                 on_change = Rc::new(move |t: Option<CivilTime>| {
                     if let Some(t) = t {
                         time_part.set(Some(t));
-                        (time_commit)();
+                        (time_commit)(date_part.peek(), Some(t));
                     }
                 }) as Rc<dyn Fn(Option<CivilTime>)>,
                 format = time_format.clone(),

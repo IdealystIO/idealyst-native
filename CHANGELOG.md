@@ -8447,6 +8447,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`DateTimePicker` and `DateTimeInput` send the day or time just picked**
+  (`idea-ui`; #4271). The popup wrote the picked half, then built the value
+  it sent by reading both halves back, and that read returned the value from
+  before the pick. A first day pick sent nothing, and every later edit sent
+  the previous one. Each pick now sends the half it chose.
 - **A dropped batched call no longer hangs every later batch** (`server`;
   #4274). The first call in a `server::batch` scope claims the flush and
   yields so siblings can join. Dropped during that yield (a `resource` whose

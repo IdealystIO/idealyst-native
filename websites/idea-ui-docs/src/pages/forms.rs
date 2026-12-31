@@ -1498,7 +1498,8 @@ pub fn date_picker() -> Element {
     }, ui! {
         Section(title = "Date and time".to_string()) {
             P(content = "`DateTimePicker` adds a time row under the calendar and binds \
-                `Signal<Option<CivilDateTime>>`. `default_time` seeds the time when a day \
+                `Signal<Option<CivilDateTime>>`. Each day pick or time edit sends the \
+                combined value at once. `default_time` seeds the time when a day \
                 is picked before any time is set.".to_string())
             Demo(preview = Some(datetime), controls = Some(datetime_controls))
         }
