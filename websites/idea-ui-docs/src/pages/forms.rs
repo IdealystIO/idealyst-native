@@ -568,9 +568,12 @@ ui! {
                 `Adornment::labeled_button(data, \"Show password\", on_press)` a tappable icon-sized \
                 glyph (a clear button, a password-visibility toggle) named for screen readers and \
                 the robot — `Adornment::button(data, on_press)` builds one with no name, which a \
-                screen reader reads as nothing. On a phone (below the `Md` breakpoint) the \
-                button's tap target grows to 44pt square around the glyph without growing the \
-                field. `Adornment::element(|| ui! { … })` any element for \
+                screen reader reads as nothing. The button's box is its glyph, so it sits where \
+                an `Adornment::Icon` would. On a phone (below the `Md` breakpoint) its tap area \
+                reaches at least 44pt square without moving anything, further out past the \
+                field's edge than in towards the text, which the input keeps. Two buttons side \
+                by side are spaced apart so their tap areas don't overlap. \
+                `Adornment::element(|| ui! { … })` any element for \
                 full control, and `Adornment::Group(vec![…])` several of those side by side in one \
                 slot (how `DateInput`'s clear ✕ sits beside its calendar button). Pass \
                 `trailing_when` (or `leading_when`) to show the adornment only while a condition \

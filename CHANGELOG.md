@@ -11,6 +11,22 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A `Field`'s button adornment sits where an icon would** (`idea-ui` patch;
+  #4390). On a phone the 44 pt touch floor made an `Adornment::Button`'s box 44
+  wide, so its glyph sat 14 pt further in than a leading icon's. The box is now
+  the icon, and the 44 pt is hit slop around it (web, iOS and Android; see
+  `docs/styling.md`), released from `Md` up as before. `Textarea` draws the same
+  buttons.
+  - The input's own box beats the slop, so the tap area stops at the text on
+    that side and reaches further out past the field's edge.
+  - Two buttons in one slot (`Adornment::Group`, as in `DateInput`) are spaced
+    apart on phones so both keep 44 pt. A `Textarea`'s adornment columns now
+    have the field's gap between their members.
+  - Apps that opted out with `adornment(touch::no_touch_target())` now pass
+    `touch::no_tap_area()`. App-wide, restyle the slot's `size` arms
+    (`s.adornment().arm(FieldSize::Md, |_| no_tap_area())`), which outrank its
+    base.
+
 - **A dialog's footer is one row on a phone** (`idea-ui-layout` minor,
   `design-mcp` patch for its copy of the kit's rules; #4380). `DialogFooter`
   stacked its buttons at full width below `Sm`. With one or two children

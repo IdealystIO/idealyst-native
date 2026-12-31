@@ -84,6 +84,8 @@ mod dialog_footer_layout_tests;
 #[cfg(test)]
 mod drill_sheet_tests;
 #[cfg(test)]
+mod field_adornment_tests;
+#[cfg(test)]
 mod header_layout_tests;
 #[cfg(test)]
 mod hit_slop_input_tests;

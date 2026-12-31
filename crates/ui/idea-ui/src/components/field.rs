@@ -51,6 +51,20 @@
 //! any slot app-wide at boot with `FieldStyles::restyle`, or one field
 //! through its `styles` prop. `Textarea` draws the same slots.
 //!
+//! ## Adornment buttons on a phone
+//! An [`Adornment::Button`]'s box is its icon, so it sits where an
+//! [`Adornment::Icon`] sits. Its tap area reaches past that box to at least
+//! [`MIN_TOUCH_TARGET_PX`](crate::touch::MIN_TOUCH_TARGET_PX) square, as hit
+//! slop (web, iOS and Android; see `docs/styling.md`) released from
+//! `touch::touch_target_release()` up. The input's own box beats the slop, so
+//! the tap area never covers the text, and on that side it stops at the gap
+//! while it reaches further out past the field's edge. Two buttons in a row
+//! are spaced apart on phones so their tap areas don't overlap. Opt one
+//! field out with `styles = FieldSlotStyles::default().adornment(touch::no_tap_area())`;
+//! app-wide, restyle the `adornment` slot's `size` arms
+//! (`s.adornment().arm(FieldSize::Md, |_| no_tap_area())`, one per size),
+//! which outrank its base.
+//!
 //! On phones the input box is at least
 //! [`MIN_TOUCH_TARGET_PX`](crate::touch::MIN_TOUCH_TARGET_PX) tall (the
 //! kit's tap-target floor, [`crate::touch`]) and keeps its natural height
@@ -103,6 +117,22 @@ const FIELD_DISABLED_OPACITY: f32 = 0.55;
 /// visually equal to the edge↔icon padding.
 const FIELD_BARE_H_PAD: f32 = 2.0;
 
+/// The gap between an adorned field's edge parts, per size: the shell's
+/// edge padding (8 / 12 / 16) less the inner input's inset, so an adornment
+/// sits as far from the text as from the box's edge.
+const ADORNED_GAP_SM: f32 = 8.0 - FIELD_BARE_H_PAD;
+const ADORNED_GAP_MD: f32 = 12.0 - FIELD_BARE_H_PAD;
+const ADORNED_GAP_LG: f32 = 16.0 - FIELD_BARE_H_PAD;
+
+/// The built-in sizes with their [`ADORNED_GAP_SM`]-style gap.
+const ADORNED_GAPS: [(FieldSize, f32); 3] =
+    [(FieldSize::Sm, ADORNED_GAP_SM), (FieldSize::Md, ADORNED_GAP_MD), (FieldSize::Lg, ADORNED_GAP_LG)];
+
+/// The `adornment` slot's axis naming a button that directly follows
+/// another one, and its one value.
+const AFTER_AXIS: &str = "after";
+const AFTER_BUTTON: &str = "button";
+
 /// The appearance of an adorned field's inner input: flat (`bare`) inside
 /// the row that draws the box, except an inline field's, which stays
 /// inline so it is as unpadded as its row.
@@ -143,9 +173,10 @@ use idea_theme::tokens;
 ///   (a button, badge, spinner, …).
 /// - [`Adornment::Button`] — a tappable icon-sized glyph (clear ✕,
 ///   visibility toggle, …), named for screen readers and the robot by its
-///   `label` ([`Adornment::labeled_button`]). On phones its tap target is
-///   floored at [`MIN_TOUCH_TARGET_PX`](crate::touch::MIN_TOUCH_TARGET_PX)
-///   without growing the field.
+///   `label` ([`Adornment::labeled_button`]). Its box is the icon; on phones
+///   its tap area reaches at least
+///   [`MIN_TOUCH_TARGET_PX`](crate::touch::MIN_TOUCH_TARGET_PX) square
+///   without moving anything.
 /// - [`Adornment::Group`] — several of the above side by side in one slot.
 ///
 /// To show an adornment only while a condition holds (a clear ✕ while the
@@ -182,7 +213,9 @@ pub enum Adornment {
     /// clear ✕ next to its calendar button). Members render as siblings
     /// directly in the field's shell row — the shell's size-derived gap
     /// spaces them like any other row children, so a group needs (and
-    /// gets) no wrapper view of its own. Nested groups flatten; an
+    /// gets) no wrapper view of its own. A button right after another also
+    /// takes a margin on phones, so their tap areas don't overlap. Nested
+    /// groups flatten; an
     /// all-`None`/empty group counts as no adornment.
     Group(Vec<Adornment>),
 }
@@ -261,10 +294,26 @@ pub(crate) fn render_adornment(
     disabled: &Reactive<bool>,
     styles: &FieldSlotStyles,
 ) -> Vec<Element> {
+    render_leaves(adornment, size, disabled, styles, &mut false)
+}
+
+/// [`render_adornment`]'s walk. `after_button` says the leaf before this one
+/// in the row is a button, whose tap area a following button must clear.
+fn render_leaves(
+    adornment: &Adornment,
+    size: FieldSize,
+    disabled: &Reactive<bool>,
+    styles: &FieldSlotStyles,
+    after_button: &mut bool,
+) -> Vec<Element> {
     match adornment {
         Adornment::None => Vec::new(),
-        Adornment::Element(build) => vec![build()],
+        Adornment::Element(build) => {
+            *after_button = false;
+            vec![build()]
+        }
         Adornment::Icon(data) => {
+            *after_button = false;
             let px = adornment_icon_px(size);
             let muted = adornment_icon_color();
             vec![ui! { Icon(data = data.clone(), size = px, color = Some(muted)) }]
@@ -277,8 +326,12 @@ pub(crate) fn render_adornment(
             // An icon-sized pressable — no button chrome/padding, so it never
             // inflates the field box (the whole point of `Button` vs an
             // `IconButton` in an `Element` adornment).
+            let mut style = FieldStyles::adornment().set(size);
+            if std::mem::replace(after_button, true) {
+                style = style.raw(AFTER_AXIS, AFTER_BUTTON);
+            }
             let button = pressable(vec![glyph], move || on_press())
-                .with_style(FieldStyles::adornment().overridden(styles.adornment.as_ref()));
+                .with_style(style.overridden(styles.adornment.as_ref()));
             // Bound only when the field can be disabled — an always-enabled
             // field's button carries no disabled source (Button parity).
             let button = match disabled.live() {
@@ -293,7 +346,7 @@ pub(crate) fn render_adornment(
             vec![button.into_element()]
         }
         Adornment::Group(items) => {
-            items.iter().flat_map(|a| render_adornment(a, size, disabled, styles)).collect()
+            items.iter().flat_map(|a| render_leaves(a, size, disabled, styles, after_button)).collect()
         }
     }
 }
@@ -524,9 +577,9 @@ component_styles! {
             // matches edge↔icon spacing. They also re-zero the size axis's
             // vertical padding: `adorned` < `size` alphabetically, so the
             // lone `adorned=on` arm loses to it.
-            compound (adorned: on, size: sm)(_t) { gap: 8.0 - FIELD_BARE_H_PAD, padding_vertical: Length::Px(0.0) }
-            compound (adorned: on, size: md)(_t) { gap: 12.0 - FIELD_BARE_H_PAD, padding_vertical: Length::Px(0.0) }
-            compound (adorned: on, size: lg)(_t) { gap: 16.0 - FIELD_BARE_H_PAD, padding_vertical: Length::Px(0.0) }
+            compound (adorned: on, size: sm)(_t) { gap: ADORNED_GAP_SM, padding_vertical: Length::Px(0.0) }
+            compound (adorned: on, size: md)(_t) { gap: ADORNED_GAP_MD, padding_vertical: Length::Px(0.0) }
+            compound (adorned: on, size: lg)(_t) { gap: ADORNED_GAP_LG, padding_vertical: Length::Px(0.0) }
             // The input inside the shell keeps the 2px inset at every size:
             // the `size` arm's horizontal padding would otherwise win over
             // the `placement: shell` arm (see that arm).
@@ -570,10 +623,6 @@ component_styles! {
             }
         }
 
-        /// A tappable [`Adornment::Button`]: icon-sized (no padding), a
-        /// pointer cursor, a subtle hover/press dim. On phones its tap
-        /// target is floored at `MIN_TOUCH_TARGET_PX` square
-        /// (`adornment_touch_target`) without growing the field.
         /// A `Textarea`'s leading or trailing adornments: one column each
         /// side of the text. `leading` sits at the top edge and `trailing`
         /// at the bottom, so a growing box keeps a mic or send button
@@ -590,14 +639,18 @@ component_styles! {
                 trailing(_t) { align_self: AlignSelf::FlexEnd }
             }
             variant size {
-                sm(t) { padding_vertical: t.spacing.xs() }
-                md(t) { padding_vertical: t.spacing.sm() }
-                lg(t) { padding_vertical: t.spacing.md() }
+                sm(t) { padding_vertical: t.spacing.xs(), gap: ADORNED_GAP_SM }
+                md(t) { padding_vertical: t.spacing.sm(), gap: ADORNED_GAP_MD }
+                lg(t) { padding_vertical: t.spacing.md(), gap: ADORNED_GAP_LG }
             }
         }
 
+        /// A tappable [`Adornment::Button`]: its box is the icon (no
+        /// padding), so it sits where an [`Adornment::Icon`] would, with a
+        /// pointer cursor and a hover/press dim. On phones its tap area
+        /// (`adornment_tap_area`) is at least `MIN_TOUCH_TARGET_PX` square.
         slot adornment {
-            extend(adornment_touch_target)
+            extend(adornment_tap_area)
             base(_t) {
                 cursor: Cursor::Pointer,
                 align_items: AlignItems::Center,
@@ -609,31 +662,46 @@ component_styles! {
     }
 }
 
-/// The adornment button's phone tap target: the shared
-/// [`touch_target`](crate::touch::touch_target) floor (44 square through
-/// the `Sm` band, released from `touch::touch_target_release()` up, `Md`
-/// by default), plus a negative vertical margin of half the floor. The margin box then contributes no height to the
-/// shell row, so the field keeps the height its input gives it, and the
-/// row's `align-items: center` centers the 44pt box on the glyph — the hit
-/// area grows, the field does not. Horizontally the box stays in flow, so
-/// two adjacent buttons (`DateInput`'s ✕ and calendar) get non-overlapping
-/// targets. Not a margin that hugs the glyph: the glyph size follows the
-/// field `size`, and the zero-height margin box is right for every size.
-/// On a field shorter than the floor the box overhangs the shell, and a
-/// native hit-test that clips to the shell trims the overhang.
-fn adornment_touch_target(s: &mut SlotRestyle<'_, FieldStyles>) {
-    crate::touch::touch_target(s);
-    let outset = |m: f32| Some(Tokenized::Literal(Length::Px(m)));
-    s.base(|_| StyleRules {
-        margin_top: outset(-crate::touch::MIN_TOUCH_TARGET_PX / 2.0),
-        margin_bottom: outset(-crate::touch::MIN_TOUCH_TARGET_PX / 2.0),
-        ..Default::default()
-    });
-    s.breakpoint(crate::touch::touch_target_release(), |_| StyleRules {
-        margin_top: outset(0.0),
-        margin_bottom: outset(0.0),
-        ..Default::default()
-    });
+/// The adornment button's phone tap area: hit slop, so the button's box
+/// stays the size of its icon and sits where an [`Adornment::Icon`] sits
+/// (a box grown to the floor would centre the glyph 14pt further in, #4390).
+///
+/// The slop toward the input is cut short at the input, whose own box wins
+/// over a neighbour's slop, so the text is never under the button's tap area
+/// and that side gives only the row's gap. `min_hit_size` is therefore sized
+/// per field size so the gap, the icon and the outward side still make
+/// [`MIN_TOUCH_TARGET_PX`](crate::touch::MIN_TOUCH_TARGET_PX). Two buttons in
+/// a row split the space between them down the middle, so the second keeps a
+/// margin that lets both reaches fit side by side.
+///
+/// Released from `touch::touch_target_release()` up. An app-defined size
+/// gets the plain [`tap_area`](crate::touch::tap_area).
+fn adornment_tap_area(s: &mut SlotRestyle<'_, FieldStyles>) {
+    crate::touch::tap_area(s);
+    let min = crate::touch::MIN_TOUCH_TARGET_PX;
+    let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+    // `Breakpoint::Xs` has no overlay: it is released everywhere already.
+    let release = crate::touch::touch_target_release().axis_name();
+    for (size, gap) in ADORNED_GAPS {
+        let key = size.as_variant_str();
+        let icon = adornment_icon_px_for(key);
+        let hit = (icon + 2.0 * (min - icon - gap)).max(min);
+        s.raw_arm("size", key, StyleRules { min_hit_size: px(hit), ..Default::default() });
+        // The space between two buttons is this margin plus the row's gap,
+        // and must hold one outward reach from each.
+        let margin = (hit - icon) - gap;
+        s.raw_compound(
+            &[("size", key), (AFTER_AXIS, AFTER_BUTTON)],
+            StyleRules { margin_left: px(margin), ..Default::default() },
+        );
+        if let Some(release) = release {
+            s.raw_compound(&[("size", key), (release, "on")], crate::touch::no_tap_area());
+            s.raw_compound(
+                &[("size", key), (AFTER_AXIS, AFTER_BUTTON), (release, "on")],
+                StyleRules { margin_left: px(0.0), ..Default::default() },
+            );
+        }
+    }
 }
 
 /// The input slot's `extend` hook: the tone arms and the phone floor.

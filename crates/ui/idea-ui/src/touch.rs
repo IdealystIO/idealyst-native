@@ -23,7 +23,9 @@
 //! - tap area, the default: the `Button` and `IconButton` roots, a
 //!   `Checkbox`'s `indicator` and a `Radio`'s `ring` (the pressable parts);
 //! - touch target, both sides: a labelled `Checkbox`, `Radio` or `Switch`
-//!   row, `Pagination`'s cells and a `Field`'s adornment buttons;
+//!   row and `Pagination`'s cells;
+//! - tap area sized per field size: a `Field`'s (and `Textarea`'s) adornment
+//!   buttons, whose box is their icon;
 //! - touch target, height alone: a `Field`'s input, `Select`'s trigger and
 //!   options, `Menu` rows, pressable `List` rows and `SegmentedControl`'s
 //!   track;

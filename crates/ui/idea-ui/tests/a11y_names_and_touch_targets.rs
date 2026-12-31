@@ -27,12 +27,13 @@ use idea_ui::components::date_input::DateInput;
 use idea_ui::date::CivilDate;
 use idea_ui::touch::MIN_TOUCH_TARGET_PX;
 use idea_ui::{
-    install_idea_theme, light_theme, Adornment, Autocomplete, Calendar, Checkbox, ControlSize, Field, FieldAppearance,
+    install_idea_theme, light_theme, Adornment, Autocomplete, Calendar, Checkbox, ControlSize, Field, FieldAppearance, FieldSize, Textarea,
     Pagination, Radio, RadioGroup, RadioOption, SelectOption, Switch, TablePager,
 };
 use runtime_core::{signal, ui, Element, Length, Signal, StyleRules, Tokenized};
 use runtime_layout::{AvailableSpace, LayoutNode, LayoutTree, Size};
-use runtime_shared::ViewportSize;
+use runtime_shared::touch::hit_slop::{self, HitAt, HitRect, HitSlop, HitSlopTree, SlopCandidate};
+use runtime_shared::{TouchPoint, ViewportSize};
 use runtime_vocabulary::robot::{ElementKind, Query, Robot};
 
 const PHONE: ViewportSize = ViewportSize { width: 390.0, height: 844.0 };
@@ -183,6 +184,8 @@ struct Laid {
     root: u32,
     /// Absolute `(x, y, w, h)` per host-mock node.
     abs: HashMap<u32, (f32, f32, f32, f32)>,
+    /// The style each node last received.
+    styles: Rc<RefCell<HashMap<u32, StyleRules>>>,
 }
 
 impl Laid {
@@ -223,6 +226,12 @@ impl Laid {
 /// with the styles the host received, lay it out in the viewport and
 /// return every node's absolute frame.
 fn lay_out(viewport: ViewportSize, build: impl FnOnce() -> Element) -> Laid {
+    lay_out_padded(viewport, 0.0, build)
+}
+
+/// [`lay_out`] with a margin of `pad` around the content, as a screen has:
+/// a tap area reaching past the content's edge lands on something.
+fn lay_out_padded(viewport: ViewportSize, pad: f32, build: impl FnOnce() -> Element) -> Laid {
     // Seeded before the world exists: its viewport ctx classifies the
     // breakpoint from this value (the native backends' first sample).
     runtime_shared::set_viewport_size(viewport);
@@ -253,6 +262,7 @@ fn lay_out(viewport: ViewportSize, build: impl FnOnce() -> Element) -> Laid {
         layout: &mut LayoutTree,
         ids: &mut HashMap<u32, LayoutNode>,
         node: u32,
+        pad: f32,
     ) -> LayoutNode {
         let kind = h.kind_of(node).unwrap_or_default();
         let ln = if kind == "anchor" { layout.new_contents_node() } else { layout.new_node() };
@@ -260,18 +270,23 @@ fn lay_out(viewport: ViewportSize, build: impl FnOnce() -> Element) -> Laid {
         if rules.min_width.is_none() {
             rules.min_width = Some(Tokenized::Literal(Length::Auto));
         }
+        if pad > 0.0 {
+            let pad = Some(Tokenized::Literal(Length::Px(pad)));
+            (rules.padding_top, rules.padding_bottom) = (pad.clone(), pad.clone());
+            (rules.padding_left, rules.padding_right) = (pad.clone(), pad);
+        }
         layout.set_style(ln, &rules);
         if let Some(content) = kind.strip_prefix("text ") {
             layout.set_measure_fn(ln, text_measure(content.trim_matches('"').to_string()));
         }
         ids.insert(node, ln);
         for child in h.children_of(node) {
-            let c = mirror(h, styles, layout, ids, child);
+            let c = mirror(h, styles, layout, ids, child, 0.0);
             layout.add_child(ln, c);
         }
         ln
     }
-    let root_ln = mirror(&h, &styles.borrow(), &mut layout, &mut ids, root);
+    let root_ln = mirror(&h, &styles.borrow(), &mut layout, &mut ids, root, pad);
     layout.compute(root_ln, viewport.width, viewport.height);
     fn absolute(
         h: &host_mock::Harness,
@@ -290,7 +305,7 @@ fn lay_out(viewport: ViewportSize, build: impl FnOnce() -> Element) -> Laid {
     let frames: HashMap<u32, runtime_layout::Frame> = ids.iter().map(|(n, ln)| (*n, layout.frame_of(*ln))).collect();
     let mut abs = HashMap::new();
     absolute(&h, &frames, root, (0.0, 0.0), &mut abs);
-    Laid { h, root, abs }
+    Laid { h, root, abs, styles }
 }
 
 fn pagination() -> Element {
@@ -328,46 +343,237 @@ fn adorned_field() -> Element {
     ui! { DateInput(value = date, clearable = true) }
 }
 
-/// A4: the DateInput's ✕ and calendar buttons are 44 square on a phone,
-/// side by side without overlapping, and they add no height to the field:
-/// the field box is its input (floored on a phone, #3778) plus the box's
-/// border, on a phone as on desktop.
+/// A4: the DateInput's ✕ and calendar buttons have 44 square tap areas on a
+/// phone that don't overlap, and add no height to the field: the field box
+/// is its input (floored on a phone, #3778) plus the box's border, on a
+/// phone as on desktop.
 #[test]
 fn regression_field_adornment_buttons_meet_the_phone_tap_target_without_growing_the_field() {
-    let phone = lay_out(PHONE, adorned_field);
+    let phone = lay_out_padded(PHONE, SCREEN_PAD, adorned_field);
     let buttons = phone.pressables();
     assert_eq!(buttons.len(), 2, "the ✕ and the calendar button:\n{}", phone.h.tree(phone.root));
     for &n in &buttons {
-        let (w, h) = phone.size(n);
-        assert!(w >= MIN_TOUCH_TARGET_PX && h >= MIN_TOUCH_TARGET_PX, "adornment is {w}×{h} at 390");
+        phone.assert_tap_area(n, "DateInput");
     }
-    let (x0, _, w0, _) = phone.abs[&buttons[0]];
-    let (x1, _, _, _) = phone.abs[&buttons[1]];
-    assert!(x0 + w0 <= x1, "the two targets do not overlap ({x0}+{w0} > {x1})");
 
     let desktop = lay_out(DESKTOP, adorned_field);
-    let shell_height = |laid: &Laid, button: u32| {
-        // The shell row is the buttons' parent.
-        fn parent(h: &host_mock::Harness, n: u32, target: u32) -> Option<u32> {
-            let kids = h.children_of(n);
-            if kids.contains(&target) {
-                return Some(n);
-            }
-            kids.into_iter().find_map(|c| parent(h, c, target))
-        }
-        let shell = parent(&laid.h, laid.root, button).expect("the button sits in the shell row");
-        laid.size(shell).1
-    };
     let desktop_buttons = desktop.pressables();
-    let (dw, dh) = desktop.size(desktop_buttons[0]);
-    assert!(dw < MIN_TOUCH_TARGET_PX && dh < MIN_TOUCH_TARGET_PX, "desktop keeps the icon-sized button ({dw}×{dh})");
+    for &n in &desktop_buttons {
+        let (w, h) = desktop.tap_area(n);
+        assert_eq!((w, h), desktop.size(n), "desktop has no tap area past the box");
+        assert!(w < MIN_TOUCH_TARGET_PX && h < MIN_TOUCH_TARGET_PX, "desktop keeps the icon-sized button ({w}×{h})");
+    }
     let input_height = |laid: &Laid| laid.size(nodes(laid, "text_input")[0]).1;
     for (laid, button) in [(&phone, buttons[0]), (&desktop, desktop_buttons[0])] {
         assert_eq!(
-            shell_height(laid, button),
+            laid.size(laid.parent_of(button)).1,
             input_height(laid) + 2.0 * FIELD_BORDER,
             "the adornments add nothing to the field box beyond its input and border"
         );
+    }
+}
+
+impl runtime_shared::touch::hit_slop::HitSlopTree for Laid {
+    type Node = u32;
+
+    fn hit_at(&self, p: TouchPoint) -> Option<HitAt<u32>> {
+        fn deepest(laid: &Laid, n: u32, p: TouchPoint) -> Option<u32> {
+            // Later siblings paint over earlier ones.
+            for c in laid.h.children_of(n).into_iter().rev() {
+                if let Some(hit) = deepest(laid, c, p) {
+                    return Some(hit);
+                }
+            }
+            // An anchor has no box of its own (`display: contents`).
+            let boxed = laid.h.kind_of(n).is_some_and(|k| k != "anchor");
+            (boxed && laid.rect(n).contains(p)).then_some(n)
+        }
+        let mut n = deepest(self, self.root, p)?;
+        loop {
+            if self.is_press_owner(n) {
+                return Some(HitAt { owner: Some(n), layer: self.root });
+            }
+            if n == self.root {
+                return Some(HitAt { owner: None, layer: self.root });
+            }
+            n = self.parent_of(n);
+        }
+    }
+
+    fn candidates(&self, _: TouchPoint) -> Vec<SlopCandidate<u32>> {
+        self.pressables()
+            .into_iter()
+            .filter_map(|n| {
+                let slop = HitSlop::of(self.styles.borrow().get(&n)?)?;
+                Some(SlopCandidate { node: n, own: self.rect(n), slop })
+            })
+            .collect()
+    }
+
+    fn layer_of(&self, _: &u32) -> Option<u32> {
+        Some(self.root)
+    }
+
+    fn is_ancestor(&self, a: &u32, n: &u32) -> bool {
+        let mut at = *n;
+        while at != self.root {
+            at = self.parent_of(at);
+            if at == *a {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn clipped_at(&self, _: &u32, _: TouchPoint) -> bool {
+        false
+    }
+}
+
+impl Laid {
+    fn rect(&self, n: u32) -> HitRect {
+        let (x, y, width, height) = self.abs[&n];
+        HitRect { x, y, width, height }
+    }
+
+    fn is_press_owner(&self, n: u32) -> bool {
+        self.h.kind_of(n).is_some_and(|k| k.starts_with("pressable") || k.starts_with("text_input"))
+    }
+
+    /// The view a press at `p` goes to, slop included.
+    fn pressed_at(&self, p: TouchPoint) -> Option<u32> {
+        match hit_slop::resolve(self, p) {
+            Some(slop) => Some(slop.node),
+            None => self.hit_at(p).and_then(|at| at.owner),
+        }
+    }
+
+    /// The width and height of the run of points through `n`'s centre that
+    /// press it, measured the way a backend decides a press.
+    fn tap_area(&self, n: u32) -> (f32, f32) {
+        const STEP: f32 = 0.25;
+        let r = self.rect(n);
+        let (cx, cy) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let run = |dx: f32, dy: f32| {
+            let mut i = 0;
+            while i < 400 && {
+                let d = (i as f32 + 0.5) * STEP;
+                self.pressed_at(TouchPoint::new(cx + dx * d, cy + dy * d)) == Some(n)
+            } {
+                i += 1;
+            }
+            i as f32 * STEP
+        };
+        (run(-1.0, 0.0) + run(1.0, 0.0), run(0.0, -1.0) + run(0.0, 1.0))
+    }
+
+    fn assert_tap_area(&self, n: u32, what: &str) {
+        let (w, h) = self.tap_area(n);
+        assert!(
+            w >= MIN_TOUCH_TARGET_PX && h >= MIN_TOUCH_TARGET_PX,
+            "{what}: tap area is {w}×{h}:\n{}",
+            self.h.tree(self.root)
+        );
+    }
+
+    /// The glyph's distance from the field box's left and right edges.
+    fn insets(&self, adornment: u32) -> (f32, f32) {
+        // A button draws its glyph as its child; an icon adornment is one.
+        let shell = self.rect(self.parent_of(adornment));
+        let glyph = self.rect(self.h.children_of(adornment).first().copied().unwrap_or(adornment));
+        assert!(glyph.width > 0.0, "the glyph has a size");
+        (glyph.x - shell.x, shell.x + shell.width - (glyph.x + glyph.width))
+    }
+
+    /// The shell row's children in order: adornments around the input.
+    fn shell_parts(&self) -> Vec<u32> {
+        self.h.children_of(self.parent_of(nodes(self, "text_input")[0]))
+    }
+}
+
+/// Room around the field for a tap area to reach into.
+const SCREEN_PAD: f32 = 32.0;
+
+fn glyph_button() -> Adornment {
+    Adornment::labeled_button(GLYPH, "Clear", || {})
+}
+
+/// #4390: a button adornment's 44pt box took row width, centring its glyph
+/// 14pt further in than a leading icon's. The glyph sits where an icon
+/// would, on either edge and at every size, and the tap area is still 44
+/// square without covering the text.
+#[test]
+fn regression_4390_field_button_glyph_sits_at_the_icons_inset_with_a_44_tap_area() {
+    for size in [FieldSize::Sm, FieldSize::Md, FieldSize::Lg] {
+        let field = move |leading: Adornment, trailing: Adornment| {
+            move || {
+                let text = signal(String::new());
+                ui! { view { Field(value = text, size = size, leading = leading, trailing = trailing) } }
+            }
+        };
+        let icons = lay_out_padded(PHONE, SCREEN_PAD, field(Adornment::Icon(GLYPH), Adornment::Icon(GLYPH)));
+        let parts = icons.shell_parts();
+        let (leading_inset, _) = icons.insets(parts[0]);
+        let (_, trailing_inset) = icons.insets(parts[2]);
+        assert_eq!(leading_inset, trailing_inset, "{size:?}: the two icons are balanced");
+
+        for (leading, trailing) in [
+            (Adornment::Icon(GLYPH), glyph_button()),
+            (glyph_button(), Adornment::Icon(GLYPH)),
+            (glyph_button(), glyph_button()),
+        ] {
+            let laid = lay_out_padded(PHONE, SCREEN_PAD, field(leading, trailing));
+            let parts = laid.shell_parts();
+            assert_eq!(parts.len(), 3);
+            assert_eq!(laid.insets(parts[0]).0, leading_inset, "{size:?}: leading glyph");
+            assert_eq!(laid.insets(parts[2]).1, trailing_inset, "{size:?}: trailing glyph");
+            for n in laid.pressables() {
+                laid.assert_tap_area(n, &format!("{size:?}"));
+            }
+            let input = laid.rect(nodes(&laid, "text_input")[0]);
+            let cy = input.y + input.height / 2.0;
+            for x in [input.x + 0.1, input.x + input.width - 0.1] {
+                assert_eq!(
+                    laid.pressed_at(TouchPoint::new(x, cy)),
+                    Some(nodes(&laid, "text_input")[0]),
+                    "{size:?}: the text's edge presses the input"
+                );
+            }
+        }
+    }
+}
+
+/// #4390: two buttons in one slot, on either edge, keep 44pt tap areas side
+/// by side on a phone, in a `Field` and in a `Textarea`; an icon between
+/// buttons changes nothing for the button after it.
+#[test]
+fn regression_4390_grouped_buttons_keep_separate_44_tap_areas() {
+    for size in [FieldSize::Sm, FieldSize::Md, FieldSize::Lg] {
+        let group = || Adornment::Group(vec![glyph_button(), glyph_button()]);
+        let field = lay_out_padded(PHONE, SCREEN_PAD, move || {
+            let text = signal(String::new());
+            ui! { view { Field(value = text, size = size, leading = group(), trailing = group()) } }
+        });
+        let area = lay_out_padded(PHONE, SCREEN_PAD, move || {
+            let text = signal(String::new());
+            ui! { view { Textarea(value = text, size = size, leading = group(), trailing = group()) } }
+        });
+        for (what, laid) in [("Field", field), ("Textarea", area)] {
+            let buttons = laid.pressables();
+            assert_eq!(buttons.len(), 4, "{what}");
+            for n in buttons {
+                laid.assert_tap_area(n, &format!("{what} {size:?}"));
+            }
+        }
+    }
+    let mixed = lay_out(PHONE, || {
+        let text = signal(String::new());
+        let group = Adornment::Group(vec![glyph_button(), Adornment::Icon(GLYPH), glyph_button()]);
+        ui! { view { Field(value = text, trailing = group) } }
+    });
+    let styles = mixed.styles.borrow();
+    for n in mixed.pressables() {
+        assert_eq!(styles[&n].margin_left, None, "no button follows a button");
     }
 }
 
