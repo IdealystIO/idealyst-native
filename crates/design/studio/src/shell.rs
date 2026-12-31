@@ -229,6 +229,13 @@ impl Studio {
         })
     }
 
+    /// Whether the stage holds the frames, stale or not. TRACKED. A `ui!` `if`
+    /// calls it: one on `matches!(…)` is taken for a plain value and never
+    /// changes.
+    pub(crate) fn shows_frames(self) -> bool {
+        matches!(self.stage(), Stage::Frames { .. })
+    }
+
     /// What the stage's content is rebuilt for: everything but whether the
     /// frames are stale, each fresh mount and opened file, and the renderer
     /// the frames load.
@@ -871,8 +878,12 @@ fn on_ready(s: Studio, metadata: &str) {
         }
     }
     match error {
-        // Frames that drew keep their last good drawing.
-        Some(error) if s.drawn.peek() => s.problem.set(Some(Broken { error: error.to_owned(), problems: Vec::new() })),
+        // Frames that drew keep their last good drawing, but a panic ended the
+        // module behind one, which takes no more saves: the next loads new ones.
+        Some(error) if s.drawn.peek() => {
+            bridge::drop_frames();
+            s.problem.set(Some(Broken { error: error.to_owned(), problems: Vec::new() }))
+        }
         Some(error) => s.renderer.set(Some(error.to_owned())),
         None => s.drawn.set(true),
     }

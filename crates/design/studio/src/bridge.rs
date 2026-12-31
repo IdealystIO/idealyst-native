@@ -193,9 +193,14 @@ mod web {
 
     /// Forget every frame: the shell is about to mount new ones.
     pub fn forget_frames() {
-        FRAMES.with(|f| f.borrow_mut().clear());
+        drop_frames();
         DRAWN.with(|d| d.borrow_mut().clear());
         LISTENERS.with(|l| l.borrow_mut().clear());
+    }
+
+    /// Hand nothing more to the frames on screen, which stay there.
+    pub fn drop_frames() {
+        FRAMES.with(|f| f.borrow_mut().clear());
     }
 
     /// Hand `source` to each drawn frame; each answer as the frame gave it.
@@ -450,6 +455,9 @@ mod inert {
     }
     pub fn set_vocabulary(_: String) {}
     pub fn forget_frames() {
+        drop_frames();
+    }
+    pub fn drop_frames() {
         #[cfg(test)]
         fake::FRAMES.with(|f| f.borrow_mut().clear());
     }

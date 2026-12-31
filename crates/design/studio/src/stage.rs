@@ -55,7 +55,7 @@ pub(crate) fn StageArea(#[prop(required, static)] s: Studio) -> Element {
     watch_width(seat.clone(), width);
     ui! {
         view(style = StageSeat(), test_id = "studio-stage", bind = seat) {
-            if matches!(s.stage(), Stage::Frames { .. }) {
+            if s.shows_frames() {
                 ProjectNotice(s = s)
             }
             match s.stage_key() {

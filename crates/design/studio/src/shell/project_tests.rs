@@ -149,6 +149,23 @@ fn a_component_that_stops_a_frame_is_boxed_in_the_next() {
     assert_eq!(page.boxed(), Value::Null);
 }
 
+/// UC-8: a panic with no native node to box (a press handler's) left frames
+/// that took every later save and drew none of them.
+#[test]
+fn regression_the_save_after_a_panic_loads_new_frames() {
+    let page = Page::new();
+    page.revision("project");
+    page.renderer("ready", Some("a-1"), json!({}));
+    page.ready(json!({"title": "X", "protocol": PROTOCOL}));
+    bridge::fake::add_frame(|_| "{}".into());
+    let mounted = page.frames().1;
+    page.ready(json!({"error": "bad index"}));
+    assert_eq!(page.h.world.enter(|| page.s.problem.peek().map(|b| b.error)).as_deref(), Some("bad index"));
+    assert_eq!((page.frames().1, bridge::frame_count()), (mounted, 0), "the last good drawing stays up");
+    page.revision("project");
+    assert_eq!(page.frames().1, mounted + 1);
+}
+
 /// §8.7: a renderer of another protocol gives way to the stock one, and the
 /// page says which side to update. So does one that can't start at all.
 #[test]

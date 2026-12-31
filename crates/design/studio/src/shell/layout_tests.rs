@@ -8,8 +8,7 @@
 //! desktop, tablet and phone widths with a way back to the files, a footer
 //! that wraps without cutting anything off, what each stage state says, and
 //! the file list, the format-3 pickers and the Images panel. The renders'
-//! `<iframe>`s never mount here (the event streams are inert off wasm, and
-//! no test gives the stage a source).
+//! `<iframe>`s are the mock's stand-ins, with nothing in them.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -143,7 +142,7 @@ fn lay_out(window: (f32, f32), change: impl FnOnce(Studio)) -> Laid {
 /// [`lay_out`] on the file `open`, listed by `listed`.
 fn lay_out_open((width, height): (f32, f32), open: &str, listed: impl FnOnce(Studio), change: impl FnOnce(Studio)) -> Laid {
     bridge::fake::reset();
-    let h = host_mock::Harness::new();
+    let h = host_mock::Harness::with_registry(webview::register);
     let styles: Rc<RefCell<HashMap<u32, StyleRules>>> = Rc::default();
     {
         let styles = styles.clone();
@@ -432,6 +431,20 @@ fn every_stage_state_says_what_it_is() {
     failed.shown("The preview can't start").expect("renderer");
     failed.shown("render.html is missing").expect("why");
     failed.shown("Try again").expect("its button");
+}
+
+/// UC-1 (spec 3868 §8.7): the stage's `if` on `matches!(…)` was read once,
+/// before there was a design, so the offer to build was never on screen.
+#[test]
+fn regression_the_offer_to_build_shows_over_the_frames() {
+    let laid = lay_out(DESKTOP, |s| {
+        on_project(s, "renderer", r#"{"state":"none","id":null,"first":true}"#);
+        let revision = serde_json::json!({"revision": 1, "path": FILE, "renderer": "project", "source": r#"{"kind":"screen"}"#});
+        super::on_design(s, "revision", &revision.to_string());
+        s.vocabulary_ready.set(true);
+    });
+    laid.shown("Build").expect("the button");
+    assert!(laid.all().iter().any(|t| t.contains("until the project is built")), "{:?}", laid.all());
 }
 
 /// #4147 bug 9: a format 1 or 2 file showed advice meant for the MCP tool
