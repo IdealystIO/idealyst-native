@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use dev_events::test_run::{CaseOutcome, TestEvent};
 
+use super::stop::Stop;
 use super::report::{copy, drain, panic_message, spawn_piped, Report};
 use super::{read_not_applicable, read_test_log, TestStatus};
 
@@ -111,6 +112,7 @@ pub(super) struct SuiteRun<'a> {
     pub test_log: &'a Path,
     /// Where the suite records its not-applicable tests.
     pub results_file: &'a Path,
+    pub stop: &'a Stop,
 }
 
 struct Running {
@@ -125,7 +127,9 @@ impl SuiteRun<'_> {
     /// Run `cmd`, reporting each test as its output arrives and copying all
     /// of it to `to`.
     pub fn run(self, cmd: &mut Command, to: &mut dyn Write) -> std::io::Result<ExitStatus> {
+        self.stop.isolate(cmd);
         let (mut child, reader) = spawn_piped(cmd)?;
+        let _watched = self.stop.watch(&child);
         let mut splitter = SuiteSplitter::new(self.listed.clone());
         let mut running: Option<Running> = None;
         let status = drain(&mut child, reader, |bytes| {
@@ -175,6 +179,10 @@ impl SuiteRun<'_> {
     fn end(&self, running: &mut Option<Running>) {
         let Some(test) = running.take() else { return };
         let status = read_test_log(self.test_log).into_iter().find(|(n, _)| *n == test.name).map(|(_, s)| s);
+        // Ended by the stop: its column says why.
+        if status.is_none() && self.stop.requested() {
+            return;
+        }
         let records = read_not_applicable(self.results_file);
         // The next test may have recorded its own already: match by name.
         let not_applicable = records.iter().skip(test.recorded).find(|(t, _)| records_test(t, &test.name));
@@ -204,7 +212,7 @@ impl SuiteRun<'_> {
 /// Whether a not-applicable record's test name is `case`: the record names
 /// the test's function, libtest's name may carry modules before it and
 /// markers after it.
-fn records_test(record: &str, case: &str) -> bool {
+pub(super) fn records_test(record: &str, case: &str) -> bool {
     let shown = robot_test::display_name(case);
     case == record
         || case.starts_with(&format!("{record}::"))
@@ -314,6 +322,7 @@ test refunds ... starts, then the process dies";
         cmd.arg("-c").arg(script);
         let mut copied = Vec::new();
         let status = SuiteRun {
+            stop: &Stop::new(),
             report: &report,
             column: 0,
             worker: "web",

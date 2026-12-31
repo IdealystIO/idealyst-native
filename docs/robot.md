@@ -1529,6 +1529,61 @@ child process inherits it; Android gets it through the manifest
 (`io.idealyst.env`), iOS through `simctl`, a remote Windows app through its
 launch environment, and a web page as a global the dev server injects.
 
+### Watching a run: `--interactive`
+
+`idealyst test --interactive` shows the run in a terminal panel: every test
+in every column (a platform and size, one line of the summary) as a box, a
+line per worker with the test it is on, and the build's stages while nothing
+runs yet. It stays open when the run ends. `IDEALYST_TEST_UI=panel` asks for
+it too, and `IDEALYST_TEST_UI=plain` turns the flag off. It needs stdin and
+stdout to be terminals and `TERM` not to be `dumb`; otherwise the run prints
+`[test] plain output: <why>` and goes on. `NO_COLOR`, set and not empty,
+draws it without colour. It can't be combined with `--plan`, `--list-suites`
+or `--parity`, which ignore the variable.
+
+| Box | Means |
+|---|---|
+| `·` | waiting |
+| spinner | running |
+| `✓` | passed |
+| `✗` | the test ran and failed |
+| `!` | it never got a result (the app didn't come up, the suite died first) |
+| `–` | skipped: the column can't run on this machine, or `#[ignore]` |
+| `/` | not applicable to this device or platform |
+
+| Key | Does |
+|---|---|
+| Arrows, Home, End | move the cursor |
+| Enter | opens or closes the log of the test at the cursor |
+| PageUp, PageDown | scroll the log if it is open, else the grid |
+| `n`, `N` | next and previous failure |
+| `s`, `S` / `p`, `P` / `t`, `T` | step through suites, platforms and states |
+| `0` | clears the filters |
+| `f` | follows the running test again |
+| `l` | opens or closes the run's log: notes, cargo's and the hooks' output |
+| `r` | once the run is over, reruns the failed tests the filters show |
+| `q` | quits; while tests run it asks first |
+| Esc | closes the log or cancels the question |
+| Ctrl-C | quits at once |
+
+`r` builds the suite and the app again and runs just those tests, so you can
+fix one and press it. It runs `--before` and `--after` again. A column passes
+when the latest result of each of its tests is a pass; the summary names the
+tests that failed and then passed (`reran <name>: passed`), and the JUnit
+file is written again after each rerun.
+
+The panel draws on stdout, and the run's plain summary is printed once it
+closes.
+
+### Stopping a run
+
+Ctrl-C, SIGTERM, or quitting the panel while tests run stops the run: cargo,
+the `--before` hooks and the running tests are ended, the apps, browsers and
+servers the run started are torn down, `--after` runs, and the exit code is
+**130**. The summary and the JUnit file name each column it cut short
+(`stopped before it finished`). A second Ctrl-C kills everything at once. On
+Windows the tests in progress finish first.
+
 ### The test run's events
 
 `idealyst test --events-file <path>` writes each step of the run to `<path>`
@@ -1561,7 +1616,8 @@ by its full libtest name. A **worker** is a copy of the app under
 
 The schema is part of `idealyst dev --events-schema`.
 
-With `--events-file` the run captures its children's output. Cargo's and the
+With `--events-file`, or under the panel, the run captures its children's
+output. Cargo's and the
 hooks' lines become `output` objects (`cargo`, `hook`; `app` for the
 `--gpu` app, `device` for stopping a simulator or emulator), and the
 terminal still shows them, on stderr. Cargo's compile errors are printed
@@ -1571,8 +1627,8 @@ in its `run.log`. A passing run deletes the folder; a failed one keeps it
 and prints `[test] logs: <folder>` last. A suite's stderr reaches the
 terminal on stdout, since the two are read as one stream.
 
-Without `--events-file` nothing is captured: every child writes to the
-terminal itself.
+Without `--events-file` or the panel nothing is captured: every child writes
+to the terminal itself.
 
 ### MCP server
 

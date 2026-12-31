@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use dev_events::test_run::{ColumnOutcome, TestEvent, TestStage, WorkerState};
-use dev_events::{DevEvent, JsonLines, PlainLines, Reporter, Sink, Verbosity};
+use dev_events::{DevEvent, JsonLines, PlainLines, Queue, Reporter, Sink, Verbosity};
 
+use super::stop::{self, Stop, STOPPED};
 use super::{Outcome, RunResult};
 
 /// How long a captured child's output is still read after it exits. A hook
@@ -30,6 +31,10 @@ pub(super) struct Report {
     reporter: Reporter,
     logs: Option<LogDir>,
     round: AtomicU32,
+    /// The sinks kept whether the panel is open or not.
+    kept: Vec<Arc<dyn Sink>>,
+    /// The panel has the terminal: nothing is written to it.
+    quiet: AtomicBool,
 }
 
 /// Removed when dropped, unless [`Report::finish`] or a run that got as far
@@ -50,23 +55,62 @@ impl Drop for LogDir {
 impl Report {
     /// The process's reporter as it is, capturing nothing.
     pub fn plain() -> Self {
-        Self { reporter: dev_events::global(), logs: None, round: AtomicU32::new(1) }
+        Self {
+            reporter: dev_events::global(),
+            logs: None,
+            round: AtomicU32::new(1),
+            kept: Vec::new(),
+            quiet: AtomicBool::new(false),
+        }
     }
 
-    /// Capturing, when `events_file` is named: the plain lines as before,
-    /// every event as a JSON line in the file, and a `run.log` in a log folder
-    /// of the run's own.
-    pub fn new(events_file: Option<&Path>) -> Result<Self> {
-        let Some(events_file) = events_file else { return Ok(Self::plain()) };
-        let json = JsonLines::file(events_file)
-            .with_context(|| format!("creating {}", events_file.display()))?;
-        let report = Self::capturing(dev_events::global(), &std::env::temp_dir())?;
-        report.reporter.set_sinks(vec![
-            Arc::new(PlainLines::stderr()) as Arc<dyn Sink>,
-            report.run_log_sink()?,
-            Arc::new(json),
-        ]);
+    /// Capturing, when `events_file` is named or the run has a panel: the
+    /// plain lines as before, a `run.log` in a log folder of the run's own,
+    /// and every event as a JSON line in the file.
+    pub fn new(events_file: Option<&Path>, panel: bool) -> Result<Self> {
+        if events_file.is_none() && !panel {
+            return Ok(Self::plain());
+        }
+        let json = events_file
+            .map(|path| JsonLines::file(path).with_context(|| format!("creating {}", path.display())))
+            .transpose()?;
+        let mut report = Self::capturing(dev_events::global(), &std::env::temp_dir())?;
+        report.kept.push(report.run_log_sink()?);
+        if let Some(json) = json {
+            report.kept.push(Arc::new(json));
+        }
+        report.close_panel();
         Ok(report)
+    }
+
+    /// Hand the terminal to the panel: the run's events go to the returned
+    /// queue in place of the plain lines.
+    pub fn open_panel(&self) -> Queue {
+        let queue = Queue::new();
+        self.quiet.store(true, Ordering::SeqCst);
+        self.set_sinks(Arc::new(queue.clone()));
+        queue
+    }
+
+    /// Print plain lines again.
+    pub fn close_panel(&self) {
+        self.quiet.store(false, Ordering::SeqCst);
+        self.set_sinks(Arc::new(PlainLines::stderr()));
+    }
+
+    fn set_sinks(&self, terminal: Arc<dyn Sink>) {
+        let mut sinks = vec![terminal];
+        sinks.extend(self.kept.iter().cloned());
+        self.reporter.set_sinks(sinks);
+    }
+
+    /// Stdout for what a suite prints; nothing while the panel is open.
+    pub fn stdout(&self) -> Box<dyn Write + '_> {
+        Box::new(Terminal(self))
+    }
+
+    pub fn set_round(&self, round: u32) {
+        self.round.store(round, Ordering::SeqCst);
     }
 
     /// A capturing report on `reporter`, whose log folder goes in `root`.
@@ -80,6 +124,8 @@ impl Report {
             reporter,
             logs: Some(LogDir { path, keep: AtomicBool::new(false) }),
             round: AtomicU32::new(1),
+            kept: Vec::new(),
+            quiet: AtomicBool::new(false),
         })
     }
 
@@ -144,6 +190,7 @@ impl Report {
         let outcome = match &result.outcome {
             Outcome::Passed => ColumnOutcome::Passed,
             Outcome::Failed(_) => ColumnOutcome::Failed,
+            Outcome::Error(message) if message == STOPPED => ColumnOutcome::Stopped,
             Outcome::Error(message) => ColumnOutcome::Error { message: message.clone() },
             Outcome::Skipped(reason) => ColumnOutcome::Skipped { reason: reason.clone() },
         };
@@ -171,10 +218,23 @@ impl Report {
     /// Run `cmd` to its end. Capturing, its lines become `Output` events of
     /// `source`; otherwise it inherits stdio.
     pub fn status(&self, cmd: &mut Command, source: &str) -> std::io::Result<ExitStatus> {
+        self.run_status(cmd, source, None)
+    }
+
+    /// [`Report::status`] of a child a stop ends.
+    pub fn status_watched(&self, cmd: &mut Command, source: &str, stop: &Stop) -> std::io::Result<ExitStatus> {
+        self.run_status(cmd, source, Some(stop))
+    }
+
+    fn run_status(&self, cmd: &mut Command, source: &str, stop: Option<&Stop>) -> std::io::Result<ExitStatus> {
+        stop::global().isolate(cmd);
         if !self.capture() {
-            return cmd.status();
+            let mut child = cmd.spawn()?;
+            let _watched = stop.map(|s| s.watch(&child));
+            return child.wait();
         }
         let (mut child, reader) = spawn_piped(cmd)?;
+        let _watched = stop.map(|s| s.watch(&child));
         let mut lines = Lines::default();
         let status = drain(&mut child, reader, |bytes| {
             lines.push(bytes, |line| self.reporter.output(source, line))
@@ -183,13 +243,18 @@ impl Report {
         Ok(status)
     }
 
-    /// Run `cmd` for its stdout. Its stderr is inherited, or, capturing,
-    /// becomes `Output` events of `source`.
-    pub fn output(&self, cmd: &mut Command, source: &str) -> std::io::Result<Output> {
+    /// Run `cmd`, which a stop ends, for its stdout. Its stderr is
+    /// inherited, or, capturing, becomes `Output` events of `source`.
+    pub fn output_watched(&self, cmd: &mut Command, source: &str, stop: &Stop) -> std::io::Result<Output> {
+        stop::global().isolate(cmd);
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped());
         if !self.capture() {
-            return cmd.stderr(Stdio::inherit()).output();
+            let child = cmd.stderr(Stdio::inherit()).spawn()?;
+            let _watched = stop.watch(&child);
+            return child.wait_with_output();
         }
-        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let mut child = cmd.stderr(Stdio::piped()).spawn()?;
+        let _watched = stop.watch(&child);
         let mut stdout = child.stdout.take().expect("piped");
         let stderr = child.stderr.take().expect("piped");
         // cargo alone holds these two, so both reach their end with it.
@@ -234,6 +299,22 @@ impl Report {
             logs.keep.store(true, Ordering::SeqCst);
             self.line(format!("[test] logs: {}", logs.path.display()));
         }
+    }
+}
+
+/// Stdout, unless the panel has the terminal ([`Report::stdout`]).
+struct Terminal<'a>(&'a Report);
+
+impl Write for Terminal<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.0.quiet.load(Ordering::SeqCst) {
+            return Ok(buf.len());
+        }
+        std::io::stdout().write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::stdout().flush()
     }
 }
 

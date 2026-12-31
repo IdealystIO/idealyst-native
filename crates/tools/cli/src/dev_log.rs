@@ -37,32 +37,34 @@ pub enum Ui {
 /// The env override for the terminal UI: `panel` or `plain`.
 pub const UI_ENV: &str = "IDEALYST_DEV_UI";
 
-/// Decide the terminal UI. The flag and the env var ask; a panel still
-/// needs stderr to be a TTY (piped runs, CI and the MCP dev-runner keep
-/// plain lines) and must not share the terminal with a `--terminal` app.
-/// The env var wins over the flag in both directions. Returns why a
-/// requested panel was refused, for the one line that says so.
-pub fn resolve_ui(
-    flag: bool,
-    env: Option<&str>,
-    stderr_is_tty: bool,
-    terminal_target: bool,
-) -> (Ui, Option<&'static str>) {
+/// Decide the terminal UI, for `idealyst dev` and `idealyst test`. The flag
+/// and the env var ask; the env var wins in both directions. `refuse` is why
+/// the caller can't open a panel here (no terminal, say), and is returned for
+/// the one line that says so when a panel was asked for.
+pub fn resolve_ui(flag: bool, env: Option<&str>, refuse: Option<&'static str>) -> (Ui, Option<&'static str>) {
     let asked = match env.map(str::trim) {
         Some("panel") => true,
         Some("plain") => false,
         _ => flag,
     };
-    if !asked {
-        return (Ui::Plain, None);
+    match (asked, refuse) {
+        (false, _) => (Ui::Plain, None),
+        (true, Some(why)) => (Ui::Plain, Some(why)),
+        (true, None) => (Ui::Panel, None),
     }
+}
+
+/// Why `idealyst dev` can't open its panel: it needs stderr to be a TTY
+/// (piped runs, CI and the MCP dev-runner keep plain lines) and must not
+/// share the terminal with a `--terminal` app.
+pub fn dev_refusal(stderr_is_tty: bool, terminal_target: bool) -> Option<&'static str> {
     if !stderr_is_tty {
-        return (Ui::Plain, Some("stderr is not a TTY"));
+        Some("stderr is not a TTY")
+    } else if terminal_target {
+        Some("the --terminal target needs the terminal")
+    } else {
+        None
     }
-    if terminal_target {
-        return (Ui::Plain, Some("the --terminal target needs the terminal"));
-    }
-    (Ui::Panel, None)
 }
 
 /// A running session's reporting.
@@ -631,23 +633,24 @@ mod tests {
 
     #[test]
     fn plain_is_the_default_and_the_panel_needs_a_tty() {
-        assert_eq!(resolve_ui(false, None, true, false), (Ui::Plain, None));
-        assert_eq!(resolve_ui(true, None, true, false), (Ui::Panel, None));
-        assert_eq!(resolve_ui(true, None, false, false), (Ui::Plain, Some("stderr is not a TTY")));
-        assert_eq!(
-            resolve_ui(true, None, true, true),
-            (Ui::Plain, Some("the --terminal target needs the terminal"))
-        );
+        let ui = |flag, env, tty, terminal| resolve_ui(flag, env, dev_refusal(tty, terminal));
+        assert_eq!(ui(false, None, true, false), (Ui::Plain, None));
+        assert_eq!(ui(true, None, true, false), (Ui::Panel, None));
+        assert_eq!(ui(true, None, false, false), (Ui::Plain, Some("stderr is not a TTY")));
+        assert_eq!(ui(true, None, true, true), (Ui::Plain, Some("the --terminal target needs the terminal")));
     }
 
     #[test]
     fn the_env_override_wins_over_the_flag_both_ways() {
-        assert_eq!(resolve_ui(false, Some("panel"), true, false).0, Ui::Panel);
-        assert_eq!(resolve_ui(true, Some("plain"), true, false).0, Ui::Plain);
+        assert_eq!(resolve_ui(false, Some("panel"), None).0, Ui::Panel);
+        assert_eq!(resolve_ui(true, Some("plain"), None), (Ui::Plain, None));
         // Anything else leaves the flag in charge.
-        assert_eq!(resolve_ui(true, Some("fancy"), true, false).0, Ui::Panel);
-        // And the env var cannot force a panel onto a pipe.
-        assert_eq!(resolve_ui(false, Some("panel"), false, false).0, Ui::Plain);
+        assert_eq!(resolve_ui(true, Some("fancy"), None).0, Ui::Panel);
+        // And the env var cannot force a panel where one can't open.
+        let refused = Some("stdin is not a terminal");
+        assert_eq!(resolve_ui(false, Some("panel"), refused), (Ui::Plain, refused));
+        // Nobody asked: nothing to say.
+        assert_eq!(resolve_ui(false, None, refused), (Ui::Plain, None));
     }
 
     #[test]

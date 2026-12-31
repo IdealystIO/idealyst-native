@@ -846,6 +846,15 @@ Setup inside the suite, such as seeding data through a robot function,
 belongs in the tests. The hooks are for what must exist before the app
 starts.
 
+### Watching and stopping a run
+
+`idealyst test --interactive <project>` (or `IDEALYST_TEST_UI=panel`) shows
+every test in every column, the workers and a failed test's log, live, and
+`r` reruns the failures after a fresh build. It needs a real terminal; in a
+pipe, in CI or from an agent the output stays plain, so agents should run
+without it. Ctrl-C stops a run cleanly (apps torn down, `--after` run) with
+exit code 130. Keys and box glyphs are in "Watching a run" in docs/robot.md.
+
 ### A run's results as data
 
 `idealyst test --events-file run.jsonl <project>` writes each step of the

@@ -281,6 +281,7 @@ impl Firefox {
             .stdout(Stdio::null())
             .stderr(err);
         let child = super::own_group(&mut cmd).spawn().with_context(|| format!("starting Firefox ({binary})"))?;
+        super::stop::global().hold(child.id());
         self.child = Some(child);
         // Firefox prints `WebDriver BiDi listening on ws://127.0.0.1:<port>`.
         let deadline = Instant::now() + Duration::from_secs(30);

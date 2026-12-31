@@ -1259,8 +1259,7 @@ pub fn run(mut args: Args) -> Result<()> {
     let (ui, refused) = crate::dev_log::resolve_ui(
         args.interactive,
         std::env::var(crate::dev_log::UI_ENV).ok().as_deref(),
-        crate::dev_log::stderr_is_tty(),
-        active_targets.contains(&Target::Terminal),
+        crate::dev_log::dev_refusal(crate::dev_log::stderr_is_tty(), active_targets.contains(&Target::Terminal)),
     );
     let session = crate::dev_log::start(
         ui,
@@ -6724,13 +6723,13 @@ impl Args {
 /// dependency on host-terminal's internals. On drop, restores the
 /// saved original fd 2 — leaving the inner host-terminal redirect's
 /// own save/restore chain intact when the TUI exits.
-struct StderrToLog {
+pub(crate) struct StderrToLog {
     #[cfg(unix)]
     saved_fd: std::os::raw::c_int,
 }
 
 impl StderrToLog {
-    fn install(log_path: &Path) -> Self {
+    pub(crate) fn install(log_path: &Path) -> Self {
         #[cfg(unix)]
         unsafe {
             if let Some(parent) = log_path.parent() {

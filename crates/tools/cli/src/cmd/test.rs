@@ -47,6 +47,16 @@
 //! tests that don't apply to its device (`robot_test::RESULTS_ENV`); those
 //! are listed under the run as `n/a` with why. The one-off device flags
 //! replace the matrix for a run.
+//!
+//! # The panel, rounds and stopping
+//!
+//! A run is decided once ([`Prepared`]) and made of rounds ([`run_round`]):
+//! build the suite, `--before`, the jobs, `--after`. A plain run is one.
+//! `--interactive` shows rounds in `dev_tui::test_run`'s panel
+//! ([`interactive`]) and runs one more for each rerun asked for, of the
+//! picked tests alone ([`rounds`]). Every child's output is then captured.
+//! Ctrl-C, SIGTERM or quitting the panel mid-run stops the run ([`stop`]):
+//! it unwinds, tearing down what it started, and exits 130.
 
 /// A progress line on stderr: `[test] …`, or `[test ios] …` from a
 /// `--jobs` worker, whose lines interleave with the other platforms'. A
@@ -64,7 +74,10 @@ mod matrix;
 mod ports;
 mod provision;
 mod report;
+mod interactive;
 mod rotation;
+mod rounds;
+mod stop;
 mod suite_output;
 pub(crate) mod workers;
 
@@ -73,9 +86,11 @@ use browser::{device_preset, Emulation, HeadlessBrowser};
 use matrix::ProjectTest;
 use ports::free_port;
 use report::Report;
+use stop::{Stop, STOPPED};
 use clap::Parser;
 use dev_events::sessions::{self, SessionEntry};
-use dev_events::test_run::{CaseSkip, PlannedCase, TestColumn, TestEvent, TestStage, WorkerState};
+use dev_tui::test_run::Pick;
+use dev_events::test_run::{CaseOutcome, CaseSkip, PlannedCase, TestColumn, TestEvent, TestStage, WorkerState};
 use robot_test::{default_apps_dirs, discover_all, RobotClient};
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -255,6 +270,14 @@ pub struct Args {
     /// `--parity`.
     #[arg(long, value_name = "PATH")]
     pub events_file: Option<PathBuf>,
+    /// Watch the run in an interactive panel: every test in every column, the
+    /// workers, a failed test's log, filters, and `r` to rerun what failed.
+    /// It stays open when the run ends, until `q`. `IDEALYST_TEST_UI=panel`
+    /// or `plain` overrides this flag either way; a run whose stdin and stdout
+    /// aren't both terminals, or with `TERM=dumb`, stays plain and says so.
+    /// `NO_COLOR` draws it without colour.
+    #[arg(long, conflicts_with_all = ["parity", "plan", "list_suites"])]
+    pub interactive: bool,
     /// How many platforms of the device matrix run at once (default 1).
     /// Native rows on one platform run in sequence. Web sizes can overlap
     /// with `--workers`. Each platform gets its own port and isolation key
@@ -367,6 +390,7 @@ fn kill_tree(c: &mut Child) {
     }
     let _ = c.kill();
     let _ = c.wait();
+    stop::global().forget(c.id());
 }
 
 /// Outlives Kill so every child releases its lease before we check its
@@ -380,7 +404,9 @@ impl TestBuilds {
         if keep {
             cmd.arg("--keep-build");
         }
+        stop::global().isolate(cmd);
         let child = own_group(cmd).spawn().context("spawning `idealyst dev`")?;
+        stop::global().hold(child.id());
         if !keep {
             if let (Ok(source), Ok(app)) = (crate::framework_source::resolve(dir), build_ios::parse_manifest(dir)) {
                 let root = build_ios::isolated_target(source.cargo_target_dir(dir), key);
@@ -437,6 +463,8 @@ struct Size {
     class: Option<String>,
     /// Web: the engine the page runs in (`IDEALYST_TEST_ENGINE`).
     engine: engines::Engine,
+    /// A rerun: the only tests of this column to run.
+    picked: Option<Vec<String>>,
 }
 
 /// One app launch, and the suite runs made against it.
@@ -488,7 +516,7 @@ fn plan_launches(args: &Args, platform: &str) -> Result<Vec<Launch>> {
                 .iter()
                 .map(|&(w, h)| {
                     let e = if args.mobile { Emulation::mobile(w, h) } else { Emulation::desktop(w, h) };
-                    Size { column: 0, label: e.describe(), viewport: Some((w, h)), device: None, emulation: Some(e), class: None, engine: engines::Engine::Chromium }
+                    Size { column: 0, label: e.describe(), viewport: Some((w, h)), device: None, emulation: Some(e), class: None, engine: engines::Engine::Chromium, picked: None }
                 })
                 .collect();
             sizes.extend(devices.iter().map(|d| {
@@ -501,12 +529,13 @@ fn plan_launches(args: &Args, platform: &str) -> Result<Vec<Launch>> {
                     emulation: Some(e),
                     class: None,
                     engine: engines::Engine::Chromium,
+                    picked: None,
                 }
             }));
             if sizes.is_empty() {
                 let (w, h) = DEFAULT_VIEWPORT;
                 let e = if args.mobile { Emulation::mobile(w, h) } else { Emulation::desktop(w, h) };
-                sizes.push(Size { column: 0, label: e.describe(), viewport: Some((w, h)), device: None, emulation: Some(e), class: None, engine: engines::Engine::Chromium });
+                sizes.push(Size { column: 0, label: e.describe(), viewport: Some((w, h)), device: None, emulation: Some(e), class: None, engine: engines::Engine::Chromium, picked: None });
             }
             if args.attach && (sizes.len() > 1 || !devices.is_empty() || args.mobile) {
                 one_launch("resize or emulate a browser it didn't start")?;
@@ -546,6 +575,7 @@ fn plan_launches(args: &Args, platform: &str) -> Result<Vec<Launch>> {
                         emulation: None,
                         class: None,
                         engine: engines::Engine::Chromium,
+                        picked: None,
                     }],
                     target_device: sim,
                 })
@@ -571,6 +601,7 @@ fn plan_launches(args: &Args, platform: &str) -> Result<Vec<Launch>> {
                         emulation: None,
                         class: None,
                         engine: engines::Engine::Chromium,
+                        picked: None,
                     }],
                 })
                 .collect()
@@ -677,11 +708,24 @@ struct RunResult {
     /// Where the run's per-call traces went, with `IDEALYST_ROBOT_TRACE`
     /// set ([`trace_dir`]).
     trace: Option<PathBuf>,
+    /// The tests this column plans to run, where they could be listed.
+    planned: Vec<String>,
+    /// Tests that failed and then passed on a rerun ([`rounds::merge`]).
+    reran: Vec<String>,
 }
 
 impl RunResult {
     fn new(label: impl Into<String>, outcome: Outcome) -> Self {
-        Self { column: 0, label: label.into(), outcome, tests: Vec::new(), not_applicable: Vec::new(), trace: None }
+        Self {
+            column: 0,
+            label: label.into(),
+            outcome,
+            tests: Vec::new(),
+            not_applicable: Vec::new(),
+            trace: None,
+            planned: Vec::new(),
+            reran: Vec::new(),
+        }
     }
 
     fn at(mut self, column: u32) -> Self {
@@ -836,6 +880,9 @@ fn summarize(results: &[RunResult]) -> (String, i32) {
             Outcome::Skipped(why) => format!("  SKIP   {label}: {why}\n"),
         };
         out.push_str(&line);
+        for test in &r.reran {
+            out.push_str(&format!("           reran {test}: passed\n"));
+        }
         for (test, why) in &r.not_applicable {
             out.push_str(&format!("           n/a {test}: {why}\n"));
         }
@@ -885,13 +932,28 @@ fn hook_command(cmd: &str) -> Command {
     c
 }
 
-/// Run each hook in order; the first non-zero exit fails.
-fn run_hooks(report: &Report, flag: &str, hooks: &[String], dir: &Path, env: &[(String, String)]) -> Result<()> {
+/// Run each hook in order; the first non-zero exit fails. With `stop`, a
+/// request ends the hook in progress and runs no more.
+fn run_hooks(
+    report: &Report,
+    flag: &str,
+    hooks: &[String],
+    dir: &Path,
+    env: &[(String, String)],
+    stop: Option<&Stop>,
+) -> Result<()> {
     for hook in hooks {
+        if let Some(stop) = stop {
+            stop.check()?;
+        }
         note!("{flag}: {hook}");
-        let status = report
-            .status(hook_command(hook).current_dir(dir).envs(env.iter().map(|(k, v)| (k, v))), "hook")
-            .with_context(|| format!("running {flag} {hook:?}"))?;
+        let mut cmd = hook_command(hook);
+        cmd.current_dir(dir).envs(env.iter().map(|(k, v)| (k, v)));
+        let status = match stop {
+            Some(stop) => report.status_watched(&mut cmd, "hook", stop),
+            None => report.status(&mut cmd, "hook"),
+        }
+        .with_context(|| format!("running {flag} {hook:?}"))?;
         anyhow::ensure!(status.success(), "{flag} {hook:?} failed ({status})");
     }
     Ok(())
@@ -975,10 +1037,11 @@ fn plan_cases(tests: &TestList, platform: &str, filter: Option<&str>, suites: &[
 
 /// Report `column`'s tests on `platform`. Nothing when the tests couldn't be
 /// listed.
-fn column_planned(report: &Report, column: u32, tests: &TestList, platform: &str, args: &Args) {
-    let cases = plan_cases(tests, platform, args.filter.as_deref(), &args.suites);
+fn column_planned(report: &Report, size: &Size, tests: &TestList, platform: &str, args: &Args) {
+    let tests = rounds::narrowed(tests, size.picked.as_deref());
+    let cases = plan_cases(&tests, platform, args.filter.as_deref(), &args.suites);
     if !tests.all.is_empty() {
-        report.emit(TestEvent::ColumnPlanned { column, cases });
+        report.emit(TestEvent::ColumnPlanned { column: size.column, cases });
     }
 }
 
@@ -1017,11 +1080,18 @@ pub fn run(mut args: Args) -> Result<()> {
     }
 
     // `--plan`, `--list-suites` and `--parity` run no suite to report.
-    let report = if args.plan || args.list_suites || !args.parity.is_empty() {
-        Report::plain()
+    let reports = !(args.plan || args.list_suites || !args.parity.is_empty());
+    let (ui, refused) = if reports {
+        let env = std::env::var(interactive::UI_ENV).ok();
+        crate::dev_log::resolve_ui(args.interactive, env.as_deref(), interactive::why_not())
     } else {
-        Report::new(args.events_file.as_deref())?
+        (crate::dev_log::Ui::Plain, None)
     };
+    if let Some(why) = refused {
+        note!("plain output: {why}");
+    }
+    let panel = ui == crate::dev_log::Ui::Panel;
+    let report = if reports { Report::new(args.events_file.as_deref(), panel)? } else { Report::plain() };
 
     // The device matrix, when the project declares one and no one-off
     // device flag overrides it (see "Device matrix" in the module docs).
@@ -1142,28 +1212,108 @@ pub fn run(mut args: Args) -> Result<()> {
     };
     // Workers 1…: a port each, decided now so their hooks know it.
     let worker_ports: Vec<u16> = (1..args.workers).map(|_| free_port()).collect::<Result<_>>()?;
+    let columns = number_columns(&mut jobs);
+    let platforms = platform_groups(&jobs).len();
+    let title = build_ios::parse_manifest(&dir)
+        .map(|m| m.app.name)
+        .unwrap_or_else(|_| dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let prepared = Prepared {
+        workers: if args.workers > 1 || args.gpu { args.workers } else { args.jobs.min(platforms) } as u32,
+        args,
+        dir,
+        user_env,
+        suite,
+        jobs,
+        columns,
+        title,
+        isolated,
+        port,
+        worker_ports,
+        parallel,
+        created: Mutex::new(Default::default()),
+    };
+    stop::install()?;
+
+    let code = if panel {
+        interactive::run(&prepared, &report)?
+    } else {
+        let started = Instant::now();
+        let round =
+            run_round(&prepared, &report, None, None).map_err(|e| failed_round(&report, started, e))?;
+        finish_round(&prepared, &report, started, &round.results, round.after, true)
+    };
+    report.finish(code);
+    if code == 0 {
+        Ok(())
+    } else {
+        build_ios::retention::Session::finish();
+        std::process::exit(code);
+    }
+}
+
+/// What is decided once, before the first round: every round runs from it.
+struct Prepared {
+    args: Args,
+    dir: PathBuf,
+    user_env: Vec<(String, String)>,
+    suite: SuiteTarget,
+    jobs: Vec<Job>,
+    columns: Vec<TestColumn>,
+    title: String,
+    /// How many tests run at once.
+    workers: u32,
+    isolated: std::collections::BTreeMap<String, Option<String>>,
+    port: u16,
+    worker_ports: Vec<u16>,
+    parallel: bool,
+    /// The devices made so far, by what asked for them: a rerun uses them.
+    created: Mutex<std::collections::HashMap<String, String>>,
+}
+
+/// What a round ran.
+struct Round {
+    results: Vec<RunResult>,
+    /// The `--after` hooks' result.
+    after: Result<()>,
+}
+
+/// One pass of the run: build the suite, run `--before`, run the jobs, run
+/// `--after`. With `picks`, a rerun of those tests. An error is a round that
+/// ran no column.
+fn run_round(
+    p: &Prepared,
+    report: &Report,
+    picks: Option<&[Pick]>,
+    builds: Option<&Mutex<TestBuilds>>,
+) -> Result<Round> {
+    let (args, dir, suite) = (&p.args, &p.dir, &p.suite);
+    let stop = stop::global();
+    let jobs = match picks {
+        Some(picks) => rounds::picked_jobs(&p.jobs, picks),
+        None => p.jobs.clone(),
+    };
+    let worker_ports = rounds::worker_ports(&p.worker_ports, report.round())?;
     // Every worker's environment: the user's with `{worker}` filled in,
     // and `IDEALYST_TEST_WORKER` (worker 0 is the whole of a plain run).
-    let worker_env = |i: usize| workers::for_worker(&user_env, i);
+    let worker_env = |i: usize| workers::for_worker(&p.user_env, i);
     let hook_env = |i: usize| {
         let mut env = worker_env(i);
-        let p = if i == 0 { port } else { worker_ports[i - 1] };
-        env.push(("IDEALYST_TEST_PORT".into(), p.to_string()));
+        let port = if i == 0 { p.port } else { worker_ports[i - 1] };
+        env.push(("IDEALYST_TEST_PORT".into(), port.to_string()));
         env
     };
     let env0 = worker_env(0);
-
-    let started = Instant::now();
-    let columns = number_columns(&mut jobs);
-    let platforms = platform_groups(&jobs).len();
     report.emit(TestEvent::RunStarted {
         round: report.round(),
         runner: "idealyst test".into(),
-        title: build_ios::parse_manifest(&dir).map(|m| m.app.name).unwrap_or_else(|_| {
-            dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-        }),
-        workers: if args.workers > 1 || args.gpu { args.workers } else { args.jobs.min(platforms) } as u32,
-        columns,
+        title: p.title.clone(),
+        workers: p.workers,
+        columns: p
+            .columns
+            .iter()
+            .filter(|c| picks.is_none() || column_sizes(&jobs).any(|(_, s)| s.column == c.id))
+            .cloned()
+            .collect(),
         log_file: report.run_log().map(|p| p.display().to_string()),
     });
 
@@ -1174,7 +1324,7 @@ pub fn run(mut args: Args) -> Result<()> {
     let (test_bin, tests) = if runs_anything {
         let build = || -> Result<(PathBuf, TestList)> {
             let stage = report.stage(TestStage::BuildTests, None, None);
-            let test_bin = build_test_binary(&report, &suite)?;
+            let test_bin = build_test_binary(report, suite)?;
             // The suite's test names, which carry the platforms a
             // `#[idea_test(platforms = …)]` test declared.
             let tests = if args.suites.is_empty() && !args.gpu {
@@ -1192,15 +1342,27 @@ pub fn run(mut args: Args) -> Result<()> {
             stage.done();
             Ok((test_bin, tests))
         };
-        build().map_err(|e| failed_round(&report, started, e))?
+        match build() {
+            Ok(built) => built,
+            Err(_) if stop.requested() => {
+                return Ok(Round { results: stopped(report, &jobs), after: Ok(()) });
+            }
+            Err(e) => return Err(e),
+        }
     } else {
         (PathBuf::new(), TestList::default())
     };
-    for job in &jobs {
-        let Job::Run { platform, launches, .. } = job else { continue };
-        for size in launches.iter().flat_map(|l| &l.sizes) {
-            let on = if args.gpu { gpu::platform(size) } else { platform.as_str() };
-            column_planned(&report, size.column, &tests, on, &args);
+    for (platform, size) in column_sizes(&jobs) {
+        let on = if args.gpu { gpu::platform(size) } else { platform };
+        column_planned(report, size, &tests, on, args);
+        for name in rounds::vanished(&tests, size.picked.as_deref()) {
+            report.emit(TestEvent::CaseFinished {
+                column: size.column,
+                case: name.clone(),
+                worker: on.to_string(),
+                outcome: CaseOutcome::Error { message: "no longer in the suite".into() },
+                ms: 0,
+            });
         }
     }
 
@@ -1208,30 +1370,32 @@ pub fn run(mut args: Args) -> Result<()> {
         if runs_anything && !args.before.is_empty() {
             let stage = report.stage(TestStage::Before, None, None);
             for i in 0..args.workers {
-                run_hooks(&report, "--before", &args.before, &dir, &hook_env(i))?;
+                run_hooks(report, "--before", &args.before, dir, &hook_env(i), Some(stop))?;
             }
             stage.done();
         }
         let shared = JobCtx {
-            args: &args,
-            dir: &dir,
-            isolated: &isolated,
+            args,
+            dir,
+            isolated: &p.isolated,
             user_env: &env0,
-            env_template: &user_env,
+            env_template: &p.user_env,
             worker_ports: &worker_ports,
-            suite: &suite,
+            suite,
             test_bin: &test_bin,
             tests: &tests,
-            report: &report,
+            report,
+            builds,
+            created: &p.created,
         };
         if args.gpu {
-            let Job::Run { launches, .. } = &jobs[0] else { unreachable!() };
-            return gpu::run(&shared, &launches[0].sizes, port);
+            let Some(Job::Run { launches, .. }) = jobs.first() else { return Ok(Vec::new()) };
+            return gpu::run(&shared, &launches[0].sizes, p.port);
         }
-        let results = if parallel {
-            run_parallel(&shared, &jobs, port)?
+        let results = if p.parallel {
+            run_parallel(&shared, &jobs, p.port)?
         } else {
-            jobs.iter().enumerate().flat_map(|(i, job)| run_job(&shared, job, port, i * 100, None)).collect()
+            jobs.iter().enumerate().flat_map(|(i, job)| run_job(&shared, job, p.port, i * 100, None)).collect()
         };
         Ok(results)
     })();
@@ -1240,7 +1404,7 @@ pub fn run(mut args: Args) -> Result<()> {
         let stage = report.stage(TestStage::After, None, None);
         // Every worker's teardown runs, whichever fails.
         let after = (0..args.workers)
-            .map(|i| run_hooks(&report, "--after", &args.after, &dir, &hook_env(i)))
+            .map(|i| run_hooks(report, "--after", &args.after, dir, &hook_env(i), None))
             .fold(Ok(()), Result::and);
         if after.is_ok() {
             stage.done();
@@ -1250,24 +1414,93 @@ pub fn run(mut args: Args) -> Result<()> {
         Ok(())
     };
 
-    let results = outcome.map_err(|e| failed_round(&report, started, e))?;
-    if let Some(path) = &args.junit {
-        match std::fs::write(path, junit(&results)) {
+    let mut results = match outcome {
+        Ok(results) => results,
+        Err(_) if stop.requested() => stopped(report, &jobs),
+        Err(e) => return Err(e),
+    };
+    for (platform, size) in column_sizes(&jobs) {
+        let Some(result) = results.iter_mut().find(|r| r.column == size.column) else { continue };
+        let on = if args.gpu { gpu::platform(size) } else { platform };
+        result.planned = plan_cases(&tests, on, args.filter.as_deref(), &args.suites)
+            .into_iter()
+            .filter(|c| c.skip.is_none())
+            .map(|c| c.id)
+            .collect();
+        for name in rounds::vanished(&tests, size.picked.as_deref()) {
+            result.tests.push((name.clone(), TestStatus::Failed));
+            if result.outcome == Outcome::Passed {
+                result.outcome = Outcome::Failed(Some(101));
+            }
+        }
+    }
+    Ok(Round { results, after })
+}
+
+/// Every size the jobs run, with its platform.
+fn column_sizes(jobs: &[Job]) -> impl Iterator<Item = (&str, &Size)> {
+    jobs.iter().flat_map(|job| {
+        let (platform, launches) = match job {
+            Job::Run { platform, launches, .. } => (platform.as_str(), launches.as_slice()),
+            Job::Skip { platform, .. } => (platform.as_str(), &[][..]),
+        };
+        launches.iter().flat_map(|l| &l.sizes).map(move |size| (platform, size))
+    })
+}
+
+/// The results of jobs a stop ended before they ran.
+fn stopped(report: &Report, jobs: &[Job]) -> Vec<RunResult> {
+    let mut results = Vec::new();
+    for job in jobs {
+        match job {
+            Job::Skip { label, why, column, .. } => {
+                results.push(RunResult::new(label.clone(), Outcome::Skipped(why.clone())).at(*column));
+            }
+            Job::Run { launches, .. } => results.extend(
+                launches
+                    .iter()
+                    .flat_map(|l| &l.sizes)
+                    .map(|s| RunResult::new(s.label.clone(), Outcome::Error(STOPPED.into())).at(s.column)),
+            ),
+        }
+    }
+    results.iter().for_each(|r| report.column_finished(r));
+    results
+}
+
+/// Report a round's end from the run's results so far, and return the exit
+/// code they make. `print` writes the summary here; the panel's run prints it
+/// once it closes.
+fn finish_round(
+    p: &Prepared,
+    report: &Report,
+    started: Instant,
+    results: &[RunResult],
+    after: Result<()>,
+    print: bool,
+) -> i32 {
+    if let Some(path) = &p.args.junit {
+        match std::fs::write(path, junit(results)) {
             Ok(()) => note!("JUnit report: {}", path.display()),
             Err(e) => note!("could not write the JUnit report {}: {e}", path.display()),
         }
     }
-    let traces = trace_report(&results);
-    if !traces.is_empty() {
-        report.line(traces);
+    let (summary, mut code) = summarize(results);
+    if print {
+        let traces = trace_report(results);
+        if !traces.is_empty() {
+            report.line(traces);
+        }
+        report.line(format!("\n{summary}"));
     }
-    let (summary, mut code) = summarize(&results);
-    report.line(format!("\n{summary}"));
     if let Err(e) = after {
         note!("{e:#}");
         if code == 0 {
             code = 1;
         }
+    }
+    if stop::global().requested() {
+        code = stop::EXIT_CODE;
     }
     report.emit(TestEvent::RunFinished {
         round: report.round(),
@@ -1275,13 +1508,7 @@ pub fn run(mut args: Args) -> Result<()> {
         ms: started.elapsed().as_millis() as u64,
         error: None,
     });
-    report.finish(code);
-    if code == 0 {
-        Ok(())
-    } else {
-        build_ios::retention::Session::finish();
-        std::process::exit(code);
-    }
+    code
 }
 
 /// What every job of one run shares.
@@ -1301,6 +1528,11 @@ struct JobCtx<'a> {
     test_bin: &'a Path,
     tests: &'a TestList,
     report: &'a Report,
+    /// Where a job leaves its builds for the run to remove; `None` removes
+    /// them when the job ends.
+    builds: Option<&'a Mutex<TestBuilds>>,
+    /// [`Prepared::created`].
+    created: &'a Mutex<std::collections::HashMap<String, String>>,
 }
 
 /// `--workers` runs N browser pages of one web app: refuse what it can't
@@ -1338,13 +1570,27 @@ fn run_job(cx: &JobCtx, job: &Job, port: u16, index: usize, suite_log: Option<&P
         }
         Job::Run { platform, launches, create, device } => (platform.as_str(), launches.clone(), create, device.clone()),
     };
+    let stop = stop::global();
+    if stop.requested() {
+        return stopped(report, std::slice::from_ref(job));
+    }
     // A device the plan said to make: made now, and the launches pointed
     // at it.
     let (launches, device) = match create {
         None => (launches, device),
         Some(c) => match {
-            let stage = report.stage(TestStage::CreateDevice, Some(platform), None);
-            provision::create(c).inspect(|_| stage.done())
+            let asked = format!("{c:?}");
+            let made = cx.created.lock().unwrap().get(&asked).cloned();
+            match made {
+                Some(id) => Ok(id),
+                None => {
+                    let stage = report.stage(TestStage::CreateDevice, Some(platform), None);
+                    provision::create(c).inspect(|id| {
+                        cx.created.lock().unwrap().insert(asked, id.clone());
+                        stage.done();
+                    })
+                }
+            }
         } {
             Ok(id) => {
                 let mut launches = launches;
@@ -1396,10 +1642,11 @@ fn run_job(cx: &JobCtx, job: &Job, port: u16, index: usize, suite_log: Option<&P
         };
         let before = results.len();
         if let Err(e) = run_launch(&ctx, launch, &mut results, &mut builds) {
-            note!("{e:#}");
+            let why = if stop.requested() { STOPPED.to_string() } else { format!("{e:#}") };
+            note!("{why}");
             // Every size this launch didn't reach is reported, not dropped.
             for size in &launch.sizes[results.len() - before..] {
-                let result = RunResult::new(size.label.clone(), Outcome::Error(format!("{e:#}"))).at(size.column);
+                let result = RunResult::new(size.label.clone(), Outcome::Error(why.clone())).at(size.column);
                 report.column_finished(&result);
                 results.push(result);
             }
@@ -1409,6 +1656,9 @@ fn run_job(cx: &JobCtx, job: &Job, port: u16, index: usize, suite_log: Option<&P
         if !cx.args.keep_devices && !was_running && device.running() {
             device.stop(report);
         }
+    }
+    if let Some(kept) = cx.builds {
+        kept.lock().unwrap().0.append(&mut builds.0);
     }
     results
 }
@@ -1479,6 +1729,7 @@ fn run_parallel(cx: &JobCtx, jobs: &[Job], first_port: u16) -> Result<Vec<RunRes
 
 /// One platform's share of a run: its launches, or the reason the matrix
 /// plan couldn't make it here.
+#[derive(Clone)]
 enum Job {
     Run {
         platform: String,
@@ -1666,7 +1917,7 @@ fn run_launch(
     // Wait for the relay registration for this project (a cold build can take a
     // while), then for web open the page headlessly so the app dials.
     note!("waiting for the app to come up…");
-    let launched = Launched { platform, child: kill.0.last_mut(), log: dev_log.as_deref() };
+    let launched = Launched { platform, child: kill.0.last_mut(), log: dev_log.as_deref(), stop: stop::global() };
     let addr = wait_for_registration(dir, &apps_dirs, &preexisting, launched, Duration::from_secs(300))
         .with_context(|| see_log("the app never registered with the relay"))?;
 
@@ -1678,7 +1929,7 @@ fn run_launch(
     let page_url = format!("http://127.0.0.1:{port}/");
     let web = platform == "web" && !args.attach;
     if web {
-        let launched = Launched { platform, child: kill.0.last_mut(), log: dev_log.as_deref() };
+        let launched = Launched { platform, child: kill.0.last_mut(), log: dev_log.as_deref(), stop: stop::global() };
         wait_for_session_web_server(port, Duration::from_secs(600), launched)
             .with_context(|| see_log("the app's page was never served"))?;
         if let Some(stage) = building.take() {
@@ -1694,7 +1945,7 @@ fn run_launch(
     // launching and dialing in.
     if let Some(events) = &dev_events {
         note!("waiting for the {platform} build…");
-        let launched = Launched { platform, child: kill.0.last_mut(), log: dev_log.as_deref() };
+        let launched = Launched { platform, child: kill.0.last_mut(), log: dev_log.as_deref(), stop: stop::global() };
         wait_for_initial_build(events, launched).with_context(|| see_log("the app did not build"))?;
         if let Some(stage) = building.take() {
             stage.done();
@@ -1723,9 +1974,17 @@ fn run_launch(
         }
         if here != platform {
             for size in &launch.sizes {
-                column_planned(report, size.column, tests, &here, args);
+                column_planned(report, size, tests, &here, args);
             }
         }
+        let plans: Vec<workers::Planned> = launch
+            .sizes
+            .iter()
+            .map(|size| {
+                let tests = rounds::narrowed(tests, size.picked.as_deref());
+                planned_tests(&tests, &here, args.filter.as_deref(), &args.suites).0
+            })
+            .collect();
         let ran = if planned.is_empty() {
             launch
                 .sizes
@@ -1736,8 +1995,8 @@ fn run_launch(
                 .collect()
         } else {
             workers::run_matrix(
-                report, platform, &mut pool, &launch.sizes, &vec![&planned; launch.sizes.len()], test_bin,
-                &suite.dir, &index.to_string(), suite_log, |w, size| workers::prepare(w, &chromium, size),
+                report, platform, &mut pool, &launch.sizes, &plans.iter().collect::<Vec<_>>(), test_bin,
+                &suite.dir, &index.to_string(), suite_log, stop::global(), |w, size| workers::prepare(w, &chromium, size),
             )
         };
         for result in &ran {
@@ -1755,6 +2014,7 @@ fn run_launch(
     }
 
     for (n, size) in launch.sizes.iter().enumerate() {
+        stop::global().check()?;
         let na_file = std::env::temp_dir().join(format!("idealyst-test-na-{}-{index}-{n}.jsonl", std::process::id()));
         // libtest's per-test results, for the summary and the JUnit report.
         let test_log = std::env::temp_dir().join(format!("idealyst-test-log-{}-{index}-{n}.txt", std::process::id()));
@@ -1781,7 +2041,7 @@ fn run_launch(
             // bridge. The relay registers as soon as `dev` hosts it — well before
             // a cold app build finishes, launches, and dials — so give the app a
             // generous budget and reconnect each attempt.
-            wait_until_ready(addr, Duration::from_secs(240)).with_context(|| see_log("the app did not become ready"))?;
+            wait_until_ready(addr, Duration::from_secs(240), stop::global()).with_context(|| see_log("the app did not become ready"))?;
             if starts_upright(platform) {
                 turn_upright(addr, device_screen.as_deref());
             }
@@ -1812,15 +2072,25 @@ fn run_launch(
                 }
             }
             if here != platform {
-                column_planned(report, size.column, tests, &here, args);
+                column_planned(report, size, tests, &here, args);
             }
             report.worker(worker.name(), WorkerState::Ready, Some(size.column));
-            let selection = select_tests(tests, &here, args.filter.as_deref(), &args.suites);
+            let narrowed = rounds::narrowed(tests, size.picked.as_deref());
+            let selection = if size.picked.is_some() {
+                let (planned, elsewhere) = planned_tests(&narrowed, &here, args.filter.as_deref(), &args.suites);
+                exact_selection(planned, elsewhere)
+            } else {
+                select_tests(tests, &here, args.filter.as_deref(), &args.suites)
+            };
             for (name, on) in &selection.elsewhere {
                 note!("not on {here}: {name} (runs on {})", on.join(", "));
             }
             let Some(selected) = &selection.args else {
-                return Ok(Outcome::Skipped(nothing_to_run(args, &here)));
+                // A rerun whose tests left the suite has nothing to run either.
+                return Ok(match size.picked {
+                    Some(_) => Outcome::Passed,
+                    None => Outcome::Skipped(nothing_to_run(args, &here)),
+                });
             };
             suite_cmd.args(selected);
             // One shared app: tests run serialized against it.
@@ -1839,10 +2109,10 @@ fn run_launch(
                 })
                 .transpose()?;
             let status = if report.capture() {
-                let cases = plan_cases(tests, &here, args.filter.as_deref(), &args.suites);
-                let mut to: Box<dyn std::io::Write> = match suite_log_file {
+                let cases = plan_cases(&narrowed, &here, args.filter.as_deref(), &args.suites);
+                let mut to: Box<dyn std::io::Write + '_> = match suite_log_file {
                     Some(file) => Box::new(file),
-                    None => Box::new(std::io::stdout()),
+                    None => report.stdout(),
                 };
                 suite_output::SuiteRun {
                     report,
@@ -1852,26 +2122,34 @@ fn run_launch(
                     skipped: cases.iter().filter(|c| c.skip.is_some()).map(|c| c.id.clone()).collect(),
                     test_log: &test_log,
                     results_file: &na_file,
+                    stop: stop::global(),
                 }
                 .run(&mut suite_cmd, &mut to)
             } else {
                 if let Some(file) = suite_log_file {
                     suite_cmd.stdout(file.try_clone()?).stderr(file);
                 }
-                suite_cmd.status()
+                suite_cmd.spawn().and_then(|mut child| {
+                    let _watched = stop::global().watch(&child);
+                    child.wait()
+                })
             }
             .with_context(|| format!("running {}", test_bin.display()))?;
             Ok(if status.success() { Outcome::Passed } else { Outcome::Failed(status.code()) })
         })();
-        let outcome = ran.unwrap_or_else(|e| {
+        let mut outcome = ran.unwrap_or_else(|e| {
             note!("{}: {e:#}", size.label);
             Outcome::Error(format!("{e:#}"))
         });
+        if stop::global().requested() && outcome != Outcome::Passed {
+            outcome = Outcome::Error(STOPPED.into());
+        }
         let not_applicable = read_not_applicable(&na_file);
         let _ = std::fs::remove_file(&na_file);
         let tests = read_test_log(&test_log);
         let _ = std::fs::remove_file(&test_log);
-        let result = RunResult { column: size.column, label: size.label.clone(), outcome, tests, not_applicable, trace };
+        let result =
+            RunResult { tests, not_applicable, trace, ..RunResult::new(size.label.clone(), outcome).at(size.column) };
         report.column_finished(&result);
         results.push(result);
     }
@@ -2096,7 +2374,7 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
         // written by this launch's `idealyst dev` (see `fresh_registration`).
         // The registration file carries no platform field, so launches are
         // sequential, not concurrent.
-        let launched = Launched { platform: &platform, child: kill.0.last_mut(), log: None };
+        let launched = Launched { platform: &platform, child: kill.0.last_mut(), log: None, stop: stop::global() };
         let addr = wait_for_registration(dir, &apps_dirs, &seen, launched, Duration::from_secs(300))
             .with_context(|| {
                 format!(
@@ -2107,7 +2385,7 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
         seen.push(addr);
 
         if platform == "web" {
-            let launched = Launched { platform: &platform, child: kill.0.last_mut(), log: None };
+            let launched = Launched { platform: &platform, child: kill.0.last_mut(), log: None, stop: stop::global() };
             wait_for_session_web_server(port, Duration::from_secs(600), launched)?;
             let mut b = HeadlessBrowser::launch(
                 &format!("http://127.0.0.1:{port}/"),
@@ -2117,7 +2395,7 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
             browsers.push(b);
         }
 
-        wait_until_ready(addr, Duration::from_secs(240))
+        wait_until_ready(addr, Duration::from_secs(240), stop::global())
             .with_context(|| format!("the {platform} app did not become ready"))?;
         eprintln!("[parity] {platform} ready at {addr}");
         bridges.push((platform, addr));
@@ -2348,7 +2626,7 @@ fn build_test_binary(report: &Report, suite: &SuiteTarget) -> Result<PathBuf> {
         cmd.args(["-p", package]);
     }
     cmd.args(["--test", test_name, "--no-run", "--message-format=json"]);
-    let out = report.output(&mut cmd, "cargo").context("running `cargo test --no-run` (is cargo on PATH?)")?;
+    let out = report.output_watched(&mut cmd, "cargo", stop::global()).context("running `cargo test --no-run` (is cargo on PATH?)")?;
     // The compiler's errors are in the JSON, not on stderr: whatever reads
     // the run's events gets them as lines.
     if report.capture() {
@@ -2446,7 +2724,7 @@ fn workspace_package_dir(report: &Report, app_dir: &Path, name: &str) -> Result<
     let mut cmd = Command::new("cargo");
     cmd.current_dir(app_dir).args(["metadata", "--format-version", "1", "--no-deps"]);
     let out = report
-        .output(&mut cmd, "cargo")
+        .output_watched(&mut cmd, "cargo", stop::global())
         .context("running `cargo metadata` (is cargo on PATH?)")?;
     anyhow::ensure!(out.status.success(), "`cargo metadata` failed in {}", app_dir.display());
     let meta: serde_json::Value = serde_json::from_slice(&out.stdout).context("reading `cargo metadata`")?;
@@ -2470,7 +2748,7 @@ fn package_dir_in(meta: &serde_json::Value, name: &str) -> Result<PathBuf> {
 }
 
 /// A suite binary's tests, from its own `--list`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct TestList {
     /// Every test, ignored ones included.
     all: Vec<String>,
@@ -2534,6 +2812,12 @@ fn select_tests(tests: &TestList, platform: &str, filter: Option<&str>, suites: 
     if !bound_here && suites.is_empty() {
         return Selection { args: Some(filter.map(str::to_string).into_iter().collect()), elsewhere };
     }
+    exact_selection(planned, elsewhere)
+}
+
+/// The binary's arguments naming exactly `planned`.
+fn exact_selection(planned: workers::Planned, elsewhere: Vec<(String, Vec<&'static str>)>) -> Selection {
+    let bound_here = planned.iter().any(|(_, ignored)| *ignored);
     if planned.is_empty() {
         return Selection { args: None, elsewhere };
     }
@@ -2601,7 +2885,7 @@ fn start_workers(
     browser: BrowserSlot,
 ) -> Result<Vec<workers::Worker>> {
     let state = session_state_dir(dir, isolated);
-    let template = workers::WorkerTemplate::read(&state, Duration::from_secs(60))?;
+    let template = workers::WorkerTemplate::read(&state, Duration::from_secs(60), stop::global())?;
     let mut pool = vec![workers::Worker {
         index: 0,
         port,
@@ -2760,6 +3044,7 @@ fn turn_upright(addr: SocketAddr, screen: Option<&rotation::DeviceScreen>) {
 /// the session exits and says why.
 fn wait_for_initial_build(events: &Path, mut launched: Launched) -> Result<()> {
     loop {
+        launched.stop.check()?;
         let text = std::fs::read_to_string(events).unwrap_or_default();
         match initial_build_outcome(&text, launched.platform) {
             Some(Ok(())) => return Ok(()),
@@ -2792,11 +3077,12 @@ fn initial_build_outcome(events: &str, target: &str) -> Option<std::result::Resu
 /// Poll until the app answers a ping, reconnecting each attempt — the bridge
 /// isn't pingable until the app dials the relay, which can be long after the
 /// relay (and thus the registration) comes up.
-fn wait_until_ready(addr: SocketAddr, timeout: Duration) -> Result<()> {
+fn wait_until_ready(addr: SocketAddr, timeout: Duration, stop: &Stop) -> Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
+        stop.check()?;
         if let Ok(mut client) = RobotClient::connect(addr) {
-            if client.wait_ready(Duration::from_secs(3)).is_ok() {
+            if client.wait_ready(Duration::from_secs(1)).is_ok() {
                 return Ok(());
             }
         }
@@ -2954,6 +3240,8 @@ struct Launched<'a> {
     child: Option<&'a mut Child>,
     /// Where its output goes, read for the reason it exited.
     log: Option<&'a Path>,
+    /// Ends the wait.
+    stop: &'a Stop,
 }
 
 /// Poll for the launched app's registration ([`fresh_registration`]). A
@@ -2972,6 +3260,7 @@ fn wait_for_registration(
     let accept = Accept::for_launch(launched.platform, owner);
     let deadline = Instant::now() + timeout;
     loop {
+        launched.stop.check()?;
         // Before the registrations: a session that was refused must not
         // leave a window in which another session's registration is read.
         if let Some(child) = launched.child.as_mut() {
@@ -3024,7 +3313,8 @@ fn wait_for_session_web_server(port: u16, timeout: Duration, mut launched: Launc
                 anyhow::bail!(dev_exit_message(&status.to_string(), log.as_deref(), &before));
             }
         }
-        if wait_for_web_server(port, Duration::from_millis(1)) {
+        launched.stop.check()?;
+        if wait_for_web_server(port, Duration::from_millis(1), launched.stop) {
             return Ok(());
         }
         anyhow::ensure!(
@@ -3176,10 +3466,10 @@ fn started_ago(started_at: u64, now: u64) -> String {
 /// dials, so the run dies 240s later reporting "the app did not become ready"
 /// with a browser log that shows a perfectly healthy start. Warm builds win the
 /// race, which is what made this intermittent.
-fn wait_for_web_server(port: u16, timeout: Duration) -> bool {
+fn wait_for_web_server(port: u16, timeout: Duration, stop: &Stop) -> bool {
     let deadline = std::time::Instant::now() + timeout;
     let addr = format!("127.0.0.1:{port}");
-    while std::time::Instant::now() < deadline {
+    while std::time::Instant::now() < deadline && !stop.requested() {
         if let Ok(mut stream) = std::net::TcpStream::connect(&addr) {
             use std::io::{Read as _, Write as _};
             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -3978,6 +4268,8 @@ mod tests {
             tests,
             not_applicable: vec![("kb::phone_only".into(), "needs phone; the app is a <desktop>".into())],
             trace: None,
+            planned: Vec::new(),
+            reran: Vec::new(),
         };
         let (text, _) = summarize(&[run.clone()]);
         assert!(text.contains("FAIL   phone on web") && text.contains("failed b"), "{text}");
@@ -4025,9 +4317,9 @@ mod tests {
     fn hooks_get_the_env_and_a_failing_one_fails_the_run() {
         let dir = tempfile::tempdir().unwrap();
         let env = vec![("IDEALYST_TEST_PORT".to_string(), "4242".to_string())];
-        run_hooks(&Report::plain(), "--before", &["echo $IDEALYST_TEST_PORT > port.txt".into()], dir.path(), &env).unwrap();
+        run_hooks(&Report::plain(), "--before", &["echo $IDEALYST_TEST_PORT > port.txt".into()], dir.path(), &env, None).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join("port.txt")).unwrap().trim(), "4242");
-        let err = run_hooks(&Report::plain(), "--before", &["exit 3".into(), "touch never".into()], dir.path(), &env).unwrap_err();
+        let err = run_hooks(&Report::plain(), "--before", &["exit 3".into(), "touch never".into()], dir.path(), &env, None).unwrap_err();
         assert!(err.to_string().contains("exit 3"), "{err}");
         assert!(!dir.path().join("never").exists(), "hooks stop at the first failure");
     }
@@ -4244,7 +4536,7 @@ mod tests {
         #[cfg(windows)]
         let mut child = Command::new("cmd").args(["/C", "exit 1"]).spawn().unwrap();
         child.wait().unwrap();
-        let launched = Launched { platform: "macos", child: Some(&mut child), log: Some(&log) };
+        let launched = Launched { platform: "macos", child: Some(&mut child), log: Some(&log), stop: stop::global() };
         let err = wait_for_registration(&project, std::slice::from_ref(&apps), &[], launched, Duration::from_secs(5))
             .expect_err("the launch was refused");
         assert!(err.to_string().contains(refusal), "{err}");
@@ -4276,7 +4568,7 @@ mod tests {
         // Nothing serves this port.
         let port = free_port().unwrap();
         let started = Instant::now();
-        let launched = Launched { platform: "web", child: Some(&mut child), log: Some(&log) };
+        let launched = Launched { platform: "web", child: Some(&mut child), log: Some(&log), stop: stop::global() };
         let err = wait_for_session_web_server(port, Duration::from_secs(600), launched).unwrap_err().to_string();
         assert!(started.elapsed() < Duration::from_secs(30), "waited {:?}", started.elapsed());
         assert!(err.contains("exited (exit status: 1) before it served"), "{err}");

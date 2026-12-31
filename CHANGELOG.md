@@ -3158,6 +3158,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`idealyst test --interactive`** (`idealyst-cli` minor; spec 4383 WP-3,
+  #4389). Shows a run in a panel: every test in every column, the workers, a
+  test's log, filters, and `r` to rebuild and rerun the failures. Also asked
+  for with `IDEALYST_TEST_UI=panel`; off a terminal the output stays plain.
+  Keys are in "Watching a run" in `docs/robot.md`.
+- **Ctrl-C now stops an `idealyst test` run** (`idealyst-cli` minor). It tears
+  down the apps and servers, runs `--after` and exits 130. Before, it ended
+  only the runner and left `idealyst dev` running with the `test` session key.
+
 - **`Field(clearable = true)`** (`idea-ui` minor; #4384). The field shows a
   clear ✕ while it holds text. Pressing it calls `on_change` with an empty
   string and keeps the input focused. It sits where a trailing icon would,

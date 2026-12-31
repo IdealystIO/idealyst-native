@@ -29,6 +29,7 @@
 //! against a free worker ([`run_queue`]), and the results go into the run's
 //! one report.
 
+use super::stop::{self, Stop, STOPPED};
 use super::browser::ChromiumShare;
 use super::report::{panic_message, Report};
 use super::{
@@ -100,10 +101,11 @@ impl WorkerTemplate {
     }
 
     /// The template a session wrote, waiting up to `timeout` for it.
-    pub fn read(state_dir: &Path, timeout: Duration) -> Result<WorkerTemplate> {
+    pub fn read(state_dir: &Path, timeout: Duration, stop: &Stop) -> Result<WorkerTemplate> {
         let path = state_dir.join(TEMPLATE_FILE);
         let deadline = Instant::now() + timeout;
         loop {
+            stop.check()?;
             if let Ok(bytes) = std::fs::read(&path) {
                 return serde_json::from_slice(&bytes).with_context(|| format!("reading {}", path.display()));
             }
@@ -195,11 +197,14 @@ fn link_tree(from: &Path, to: &Path) -> Result<()> {
 /// Spread workers across sizes, then keep each page hot until its size
 /// drains. Steal from the longest remaining queue to amortize a reload.
 /// Only assignment is serialized. Results retain matrix and test order.
+///
+/// A stop hands out nothing more: what never ran is `None`.
 pub(super) fn run_queue<W: Send, T: Send>(
     workers: &mut [W],
     counts: &[usize],
+    stop: &Stop,
     run: impl Fn(&mut W, usize, usize, bool) -> T + Sync,
-) -> Vec<Vec<T>> {
+) -> Vec<Vec<Option<T>>> {
     let sizes = counts.len();
     if sizes == 0 {
         return Vec::new();
@@ -217,7 +222,7 @@ pub(super) fn run_queue<W: Send, T: Send>(
                 let mut done = Vec::new();
                 let mut row = slot % sizes;
                 let mut changed = true;
-                loop {
+                while !stop.requested() {
                     let test = {
                         let mut next = next.lock().unwrap();
                         if next[row] == counts[row] {
@@ -243,9 +248,6 @@ pub(super) fn run_queue<W: Send, T: Send>(
         }
     });
     results
-        .into_iter()
-        .map(|row| row.into_iter().map(Option::unwrap).collect())
-        .collect()
 }
 
 /// One worker of a run: where its app answers, and what was started for it.
@@ -339,9 +341,10 @@ pub(super) fn start_extra(
                 .stdout(file.try_clone()?)
                 .stderr(file);
             let child = own_group(&mut cmd).spawn().with_context(|| format!("starting worker {index}'s server"))?;
+            stop::global().hold(child.id());
             let child = ServerChild(child);
             anyhow::ensure!(
-                wait_for_web_server(port, Duration::from_secs(120)),
+                wait_for_web_server(port, Duration::from_secs(120), stop::global()),
                 "worker {index}'s server never answered on port {port} — see {}",
                 log.display()
             );
@@ -376,7 +379,7 @@ pub(super) fn start_extra(
                 }
             });
             anyhow::ensure!(
-                wait_for_web_server(port, Duration::from_secs(30)),
+                wait_for_web_server(port, Duration::from_secs(30), stop::global()),
                 "worker {index}'s page server never answered on port {port}"
             );
             None
@@ -432,7 +435,7 @@ pub(super) fn prepare(w: &mut Worker, chromium: &ChromiumShare, size: &Size) -> 
             .with_context(|| format!("worker {}: telling its relay about the runner", w.index))?;
     }
 
-    wait_until_ready(w.bridge, Duration::from_secs(240))
+    wait_until_ready(w.bridge, Duration::from_secs(240), stop::global())
         .with_context(|| format!("worker {}'s app did not become ready", w.index))?;
     Ok(Endpoint {
         index: w.index, port: w.port, env: w.env.clone(), bridge: w.bridge,
@@ -468,6 +471,7 @@ pub(super) fn run_matrix<W: Send>(
     dir: &Path,
     tag: &str,
     suite_log: Option<&Path>,
+    stop: &Stop,
     prepare: impl Fn(&mut W, &Size) -> Result<Endpoint> + Sync,
 ) -> Vec<RunResult> {
     let counts: Vec<_> = plans.iter().map(|p| p.len()).collect();
@@ -492,6 +496,7 @@ pub(super) fn run_matrix<W: Send>(
     let rows = run_queue(
         &mut pool,
         &counts,
+        stop,
         |(called, worker, endpoint), row, test, changed| {
             let size = &sizes[row];
             let (name, ignored) = &plans[row][test];
@@ -515,8 +520,12 @@ pub(super) fn run_matrix<W: Send>(
             let w = match endpoint.as_ref().expect("worker prepared") {
                 Ok(w) => w,
                 Err(message) => {
+                    // The stop ended the preparation: the test never ran.
+                    if stop.requested() {
+                        return None;
+                    }
                     finished(CaseOutcome::Error { message: message.clone() }, 0);
-                    return Err(message.clone());
+                    return Some(Err(message.clone()));
                 }
             };
             let index = w.index;
@@ -556,12 +565,22 @@ pub(super) fn run_matrix<W: Send>(
                     .arg("--logfile")
                     .arg(&log);
                 cmd.stdout(file.try_clone()?).stderr(file);
-                Ok(cmd.status()?)
+                stop.isolate(&mut cmd);
+                let mut child = cmd.spawn()?;
+                let _watched = stop.watch(&child);
+                Ok(child.wait()?)
             })();
-            let status = read_test_log(&log)
+            let logged = read_test_log(&log)
                 .into_iter()
                 .find(|(n, _)| n == name)
-                .map(|(_, s)| s)
+                .map(|(_, s)| s);
+            // Ended by the stop before it had a result: it stays unfinished,
+            // and its column says why.
+            if logged.is_none() && stop.requested() {
+                let _ = std::fs::remove_file(&na);
+                return None;
+            }
+            let status = logged
                 // No line: the binary never got to the test (it crashed, or
                 // could not start) — a failure, never a quiet pass.
                 .unwrap_or(TestStatus::Failed);
@@ -591,7 +610,7 @@ pub(super) fn run_matrix<W: Send>(
                     .ok()
             }) {
                 Some(f) => Box::new(f),
-                None => Box::new(std::io::stdout().lock()),
+                None => report.stdout(),
             };
             let _ = writeln!(
                 out,
@@ -606,7 +625,7 @@ pub(super) fn run_matrix<W: Send>(
                 let _ = std::fs::remove_file(&output);
             }
             let _ = std::fs::remove_file(&log);
-            Ok((status, not_applicable))
+            Some(Ok((status, not_applicable)))
         },
     );
     let _ = std::fs::remove_dir_all(&scratch);
@@ -619,6 +638,10 @@ pub(super) fn run_matrix<W: Send>(
             let mut result = RunResult::new(size.label.clone(), Outcome::Passed).at(size.column);
             result.trace = trace;
             for ((name, _), entry) in planned.iter().zip(row) {
+                let Some(entry) = entry.flatten() else {
+                    result.outcome = Outcome::Error(STOPPED.into());
+                    continue;
+                };
                 match entry {
                     Ok((status, na)) => {
                         if status == TestStatus::Failed && matches!(result.outcome, Outcome::Passed)
@@ -629,7 +652,9 @@ pub(super) fn run_matrix<W: Send>(
                         result.not_applicable.extend(na);
                     }
                     Err(message) => {
-                        result.outcome = Outcome::Error(message);
+                        if !matches!(&result.outcome, Outcome::Error(e) if e == STOPPED) {
+                            result.outcome = Outcome::Error(message);
+                        }
                         result.tests.push((name.clone(), TestStatus::Failed));
                     }
                 }
@@ -701,6 +726,7 @@ esac
             emulation: None,
             class: None,
             engine: engines::Engine::Chromium,
+            picked: None,
         };
         let planned: Planned = ["passes", "fails", "touch", "crashes"].iter().map(|n| (n.to_string(), false)).collect();
         let run = |report: &Report, tag: &str| {
@@ -714,6 +740,7 @@ esac
                 root.path(),
                 tag,
                 Some(&root.path().join("suites.log")),
+                &Stop::new(),
                 |_, _| {
                     Ok(Endpoint {
                         index: 0,
@@ -765,15 +792,15 @@ esac
 
     #[test]
     fn gpu_platform_filters_can_leave_unequal_or_empty_rows() {
-        let rows = run_queue(&mut [(), ()], &[0, 2, 1], |_, row, test, _| (row, test));
-        assert_eq!(rows, [vec![], vec![(1, 0), (1, 1)], vec![(2, 0)]]);
+        let rows = run_queue(&mut [(), ()], &[0, 2, 1], &Stop::new(), |_, row, test, _| (row, test));
+        assert_eq!(rows, [vec![], vec![Some((1, 0)), Some((1, 1))], vec![Some((2, 0))]]);
     }
 
     #[test]
     fn regression_sizes_overlap_and_free_workers_switch_without_a_barrier() {
         let barrier = std::sync::Barrier::new(2);
         let starts = Mutex::new(Vec::new());
-        let rows = run_queue(&mut [None, None], &[4; 3], |last, row, test, changed| {
+        let rows = run_queue(&mut [None, None], &[4; 3], &Stop::new(), |last, row, test, changed| {
             assert_eq!(changed, *last != Some(row));
             if last.is_none() {
                 starts.lock().unwrap().push(row);
@@ -786,7 +813,7 @@ esac
         starts.sort();
         assert_eq!(starts, [0, 1]);
         for (row, results) in rows.iter().enumerate() {
-            assert_eq!(*results, (0..4).map(|i| (row, i)).collect::<Vec<_>>());
+            assert_eq!(*results, (0..4).map(|i| Some((row, i))).collect::<Vec<_>>());
         }
     }
 
@@ -796,7 +823,7 @@ esac
     fn the_queue_runs_each_test_once_on_whichever_worker_is_free() {
         let names: Vec<String> = (0..12).map(|i| format!("t{i}")).collect();
         let ran: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
-        let out = run_queue(&mut [0, 1, 2], &[names.len()], |&mut w, _, i, _| {
+        let out = run_queue(&mut [0, 1, 2], &[names.len()], &Stop::new(), |&mut w, _, i, _| {
             let name = &names[i];
             // A slow first test: the other workers take the rest meanwhile.
             if name == "t0" {
@@ -823,7 +850,7 @@ esac
             "the slow test held up only its own worker: {ran:?}"
         );
         for (i, r) in out.iter().enumerate() {
-            assert!(r.starts_with(&format!("t{i}@")), "in order: {out:?}");
+            assert!(r.as_ref().is_some_and(|r| r.starts_with(&format!("t{i}@"))), "in order: {out:?}");
         }
     }
 
@@ -889,7 +916,7 @@ esac
         );
         t.write(state.path()).unwrap();
         assert_eq!(
-            WorkerTemplate::read(state.path(), Duration::from_secs(1)).unwrap(),
+            WorkerTemplate::read(state.path(), Duration::from_secs(1), &Stop::new()).unwrap(),
             t
         );
         let WorkerTemplate::Server { args, env, .. } = &t else {
@@ -901,6 +928,23 @@ esac
             "{env:?}"
         );
         let missing = tempfile::tempdir().unwrap();
-        assert!(WorkerTemplate::read(missing.path(), Duration::from_millis(10)).is_err());
+        assert!(WorkerTemplate::read(missing.path(), Duration::from_millis(10), &Stop::new()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod stopping {
+    use super::*;
+
+    /// After a request the queue hands out no more tests and returns, with
+    /// what never ran left empty.
+    #[test]
+    fn a_requested_stop_hands_out_no_more_tests() {
+        let stop = Stop::new();
+        let rows = run_queue(&mut [()], &[3, 2], &stop, |_, row, test, _| {
+            stop.request();
+            (row, test)
+        });
+        assert_eq!(rows, [vec![Some((0, 0)), None, None], vec![None, None]]);
     }
 }

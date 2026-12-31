@@ -1,4 +1,6 @@
 //! One native wrapper build, one direct Robot bridge per active worker.
+use super::stop;
+use super::rounds;
 use super::*;
 use build_ios::write_if_changed;
 use dev_events::test_run::TestStage;
@@ -132,9 +134,10 @@ file-picker = {picker}
     )?;
     build_ios::seed_wrapper_lockfile(&wrapper, dir)?;
     note!("building {bin}…");
-    let status = report.status(
+    let status = report.status_watched(
         Command::new("cargo").current_dir(&wrapper).args(["build", "--target-dir"]).arg(&target),
         "cargo",
+        stop::global(),
     )?;
     anyhow::ensure!(status.success(), "building {bin} failed");
     build_ios::record_resolved_lock(&wrapper)?;
@@ -146,7 +149,7 @@ pub(super) fn run(cx: &JobCtx, sizes: &[Size], port: u16) -> Result<Vec<RunResul
         .iter()
         .map(|s| {
             planned_tests(
-                cx.tests,
+                &rounds::narrowed(cx.tests, s.picked.as_deref()),
                 platform(s),
                 cx.args.filter.as_deref(),
                 &cx.args.suites,
@@ -176,6 +179,7 @@ pub(super) fn run(cx: &JobCtx, sizes: &[Size], port: u16) -> Result<Vec<RunResul
         &cx.suite.dir,
         "gpu",
         None,
+        stop::global(),
         |(index, child), size| {
             let index = *index;
             let port = if index == 0 {
@@ -196,9 +200,12 @@ pub(super) fn run(cx: &JobCtx, sizes: &[Size], port: u16) -> Result<Vec<RunResul
                 .envs(runner.iter().cloned())
                 .env("IDEALYST_GPU_READY", &ready)
                 .env("IDEALYST_TEST_DRIVER", "1");
+            stop::global().isolate(&mut cmd);
             child.0.push(report.spawn(own_group(&mut cmd), "app")?);
+            stop::global().hold(child.0[0].id());
             let started = Instant::now();
             let bridge = loop {
+                stop::global().check()?;
                 if let Some(status) = child.0[0].try_wait()? {
                     anyhow::bail!("GPU worker {index} exited during startup: {status}");
                 }
@@ -214,7 +221,7 @@ pub(super) fn run(cx: &JobCtx, sizes: &[Size], port: u16) -> Result<Vec<RunResul
                 );
                 std::thread::sleep(Duration::from_millis(10));
             };
-            wait_until_ready(bridge, Duration::from_secs(10))?;
+            wait_until_ready(bridge, Duration::from_secs(10), stop::global())?;
             Ok(workers::Endpoint {
                 index,
                 port,
@@ -227,7 +234,8 @@ pub(super) fn run(cx: &JobCtx, sizes: &[Size], port: u16) -> Result<Vec<RunResul
     drop(pool);
     drop(workers_alive);
     for ((result, plan), size) in results.iter_mut().zip(plans).zip(sizes) {
-        if plan.is_empty() {
+        // A rerun whose tests left the suite has nothing to run either.
+        if plan.is_empty() && size.picked.is_none() {
             result.outcome = Outcome::Skipped(format!("no matching tests for {}", platform(size)));
         }
         report.column_finished(result);

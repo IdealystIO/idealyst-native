@@ -344,6 +344,7 @@ impl Chromium {
         let child = super::own_group(&mut cmd)
             .spawn()
             .with_context(|| format!("starting the headless browser {chrome}"))?;
+        super::stop::global().hold(child.id());
         // Owned from here, so an early return below still kills it.
         let mut launching = Launching(Some(child));
 
