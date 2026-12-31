@@ -23,14 +23,26 @@ icons-lucide = { workspace = true }
 swap-navigator = { workspace = true }
 stack-navigator = { workspace = true }
 
-[dev-dependencies]
+# `tests/render.rs`, native only: the server's runtime doesn't build for wasm.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # Renders each recipe's `app()` at its declared paths (`//! render:`) and
 # asserts the declared text is on the page.
 backend-ssr = { workspace = true }
-# `set_viewport_size` — renders each check at its declared form factor.
-runtime-shared = { workspace = true }
 # `idealyst lint`'s engine: recipes are what agents copy, so they must be
 # idiom-clean (tests/render.rs `recipes_are_lint_clean`).
 lint = { workspace = true }
 # The recipe index (titles, tags, render expectations) the server parses.
 mcp-design-server = { workspace = true }
+
+[dev-dependencies]
+# `ViewportSize`: both tests draw a recipe at a chosen window size.
+runtime-shared = { workspace = true }
+
+# `tests/settings_web.rs`: the settings recipe in a live browser window.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+backend-web = { workspace = true }
+wasm-bindgen-test = "0.3"
+wasm-bindgen = "0.2"
+# Declared in full: backend-web uses web-glue, not web-sys, so no other
+# crate in the graph turns these features on.
+web-sys = { version = "0.3", features = ["Document", "DomRectList", "Element", "History", "HtmlElement", "Location", "Node", "NodeList", "Window"] }

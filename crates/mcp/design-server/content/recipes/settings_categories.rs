@@ -6,7 +6,7 @@
 //! render: / @desktop => Workspace, Settings
 //! render: /settings @phone => General, Notifications
 //! render: /settings @desktop => General, Notifications, !Product name
-//! render: /settings/notifications @phone => Weekly digest
+//! render: /settings/notifications @phone => Notifications, Weekly digest, !Settings
 //!
 //! Two stacks. The app's stack presents `/settings` as a modal on a wide
 //! window. The screen in it holds a stack of its own: the category list, with
@@ -37,6 +37,9 @@
 //! - Marks the open row from `front_path`. `active_path` stays `/settings`
 //!   while the default shows.
 //! - Places `nav.presented` beside the list, as for any inline region.
+//! - Shows one bar on a phone. A pushed category brings its own, with the
+//!   arrow back to the list, so the app's bar makes way for it
+//!   (`on_own_bar`).
 //! - Keeps each category free of chrome. The surface draws its title, and no
 //!   close button where closing would only bring the default back.
 //!
@@ -47,8 +50,8 @@ use idea_ui::{Button, List, ListItem, Switch, Typography};
 use idea_ui_nav::present::{self, Edge, ModalOptions};
 use idea_ui_nav::StackHeader;
 use runtime_core::{
-    inject, provide, rx, signal, stylesheet, ui, Element, FlexDirection, Length, Ref, Route,
-    SafeAreaSides, Screen, Signal,
+    effect, inject, on_scope_drop, provide, rx, signal, stylesheet, ui, Element, FlexDirection,
+    Length, Ref, Route, SafeAreaSides, Screen, Signal,
 };
 use stack_navigator::{
     header_state, DefaultDetail, Presentation, StackBuilder, StackHandle, StackNavigator,
@@ -113,6 +116,10 @@ pub fn app() -> Element {
     // Wide enough for the list and a category side by side.
     let dialog = present::modal(ModalOptions { width: 960.0, ..ModalOptions::default() });
 
+    // Settings shows a bar of its own: a pushed category, on a phone.
+    let own_bar = signal(false);
+    let on_own_bar: Rc<dyn Fn(bool)> = Rc::new(move |shows| own_bar.set(shows));
+
     let open_settings: Rc<dyn Fn()> = Rc::new(move || {
         nav.get().map(|h| h.show(&SETTINGS, ())).unwrap_or_default();
     });
@@ -122,7 +129,10 @@ pub fn app() -> Element {
             let open_settings = open_settings.clone();
             Screen::new(ui! { Home(on_settings = open_settings) }).title("Workspace")
         })
-        .screen(SETTINGS, |_| Screen::new(ui! { Settings() }).title("Settings"))
+        .screen(SETTINGS, move |_| {
+            let on_own_bar = on_own_bar.clone();
+            Screen::new(ui! { Settings(on_own_bar = on_own_bar) }).title("Settings")
+        })
         .present(SETTINGS, Presentation::adaptive(dialog))
         .layout(move |ctx| {
             let chrome = ctx.screen_chrome;
@@ -133,11 +143,13 @@ pub fn app() -> Element {
             ui! {
                 view(style = Frame()) {
                     view(safe_area = SafeAreaSides::TOP) {
-                        StackHeader(
-                            state = rx!(header_state(&chrome)),
-                            show_back = can_go_back,
-                            on_back = Some(pop.clone()),
-                        )
+                        if !own_bar.get() {
+                            StackHeader(
+                                state = rx!(header_state(&chrome)),
+                                show_back = can_go_back,
+                                on_back = Some(pop.clone()),
+                            )
+                        }
                     }
                     view(style = Body()) {
                         view(style = Main()) {
@@ -162,9 +174,11 @@ fn Home(#[prop(default = Rc::new(|| {}) as Rc<dyn Fn()>)] on_settings: Rc<dyn Fn
 }
 
 /// The settings screen: a stack of its own, so the same categories work in
-/// the modal and as pushed screens.
+/// the modal and as pushed screens. `on_own_bar` hears whether it shows a bar.
 #[runtime_core::component]
-fn Settings() -> Element {
+fn Settings(
+    #[prop(default = Rc::new(|_| {}) as Rc<dyn Fn(bool)>)] on_own_bar: Rc<dyn Fn(bool)>,
+) -> Element {
     let nav: Ref<StackHandle> = Ref::new();
     let open: Rc<dyn Fn(&'static Route<()>)> = Rc::new(move |route| {
         nav.get().map(|h| h.show(route, ())).unwrap_or_default();
@@ -185,6 +199,11 @@ fn Settings() -> Element {
             provide(FrontPath(ctx.front_path));
             let chrome = ctx.screen_chrome;
             let can_go_back = ctx.can_go_back;
+            let (bar, no_bar) = (on_own_bar.clone(), on_own_bar.clone());
+            effect!({
+                bar(can_go_back.get());
+            });
+            on_scope_drop(move || no_bar(false));
             let pop = ctx.pop.clone();
             let outlet = ctx.outlet;
             let presented = ctx.presented;

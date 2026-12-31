@@ -8182,6 +8182,7 @@ name = "mcp-design-recipes-check"
 version = "0.1.0"
 dependencies = [
  "backend-ssr",
+ "backend-web",
  "icons-lucide",
  "idea-ui",
  "idea-ui-layout",
@@ -8194,6 +8195,9 @@ dependencies = [
  "runtime-vocabulary",
  "stack-navigator",
  "swap-navigator",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]
