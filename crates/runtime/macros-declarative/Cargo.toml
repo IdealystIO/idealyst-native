@@ -10,7 +10,7 @@
 # `runtime-macros-parse` is.
 [package]
 name = "runtime-macros-declarative"
-version = "1.0.0"
+version = "2.0.0"
 edition.workspace = true
 license.workspace = true
 description = "Lowering of an idealyst #[component] fn to the declarative format-3 definition, and the reasons when it can't be one."

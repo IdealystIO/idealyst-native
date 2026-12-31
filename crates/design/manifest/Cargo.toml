@@ -1,6 +1,6 @@
 [package]
 name = "design-manifest"
-version = "1.0.0"
+version = "2.0.0"
 edition.workspace = true
 license.workspace = true
 description = "The framework manifest for the design model: every builtin primitive with typed props, every style property with its value schema, the token kinds, and which optional framework features exist, generated from the framework's own code."
