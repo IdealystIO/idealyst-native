@@ -1,0 +1,25 @@
+# docs-build — reads a docs crate's pages from source, checks them, and writes
+# the Rust index the docs site draws from (docs/specs/4358-docs-system.md).
+# Called from each docs crate's build.rs.
+[package]
+name = "docs-build"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Reads declarative docs pages from source, checks them and writes the index a docs site is drawn from."
+# Workspace-internal, like the docs crates that use it.
+publish = false
+
+[dependencies]
+# The same lowering `#[component(declarative)]` runs: a page is read as data,
+# with no build of the page's crate.
+runtime-macros-declarative = { workspace = true }
+# `span-locations`: every problem is reported with its line.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "2", features = ["full", "extra-traits"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = "0.8"
+# The parser the markdown SDK draws prose with, so a link or a fence is found
+# here exactly when it is drawn there.
+pulldown-cmark = { version = "0.12", default-features = false }

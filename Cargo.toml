@@ -470,6 +470,13 @@ members = [
     "websites/tutorial",
     "websites/website",
     "websites/site",
+    # The docs system (docs/specs/4358-docs-system.md): the kit pages are
+    # written with, the reader that checks and indexes them, and the site.
+    # Each documented crate's pages sit beside it, in its own `docs/`.
+    "crates/docs/build",
+    "crates/docs/kit",
+    "crates/sdk/client/storage/docs",
+    "websites/docs-site",
 
     # Curated example apps. `welcome` is load-bearing: `idealyst new`
     # embeds its sources verbatim (cli/src/cmd/scaffold_template.rs).
@@ -605,6 +612,8 @@ design-host = { path = "crates/design/host", version = "7.0.0", registry = "idea
 design-live = { path = "crates/design/live", version = "5.0.0", registry = "idealyst" }
 design-codegen = { path = "crates/design/codegen", version = "7.0.0", registry = "idealyst" }
 docs-macro = { path = "websites/docs-macro" }
+docs-build = { path = "crates/docs/build" }
+docs-kit = { path = "crates/docs/kit" }
 runtime-layout = { path = "crates/runtime/layout", version = "13.0.0", registry = "idealyst" }
 web-glue = { path = "crates/runtime/web-glue", version = "2.11.0", registry = "idealyst" }
 zone-offset = { path = "crates/runtime/zone-offset", version = "1.6.1", registry = "idealyst" }

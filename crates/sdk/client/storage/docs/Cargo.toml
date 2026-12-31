@@ -1,0 +1,30 @@
+[package]
+name = "storage-docs"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The docs for the storage SDK."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+idealyst = { workspace = true }
+docs-kit = { workspace = true }
+# The examples' controls.
+idea-ui = { workspace = true }
+storage = { workspace = true, features = ["reactive"] }
+
+[dev-dependencies]
+# The notes example's own test.
+pollster = "0.4"
+
+[build-dependencies]
+docs-build = { workspace = true }
+
+[package.metadata.idealyst.app]
+name      = "Storage docs"
+bundle_id = "io.idealyst.storage_docs"
+version   = "0.0.1"
+targets   = ["web"]

@@ -1,0 +1,31 @@
+# docs-kit — what a docs page is written with, and the site that shows it
+# (docs/specs/4358-docs-system.md).
+[package]
+name = "docs-kit"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The components docs pages are written with, and the site drawn from them: frame, sidebar, contents list, search."
+publish = false
+
+[dependencies]
+idealyst = { workspace = true }
+# `app_theme!` and `tone!` name it by its own path.
+runtime-core = { workspace = true }
+# The site's frame and controls. Pages about the framework itself show only
+# its primitives; this is the frame around them.
+idea-ui = { workspace = true }
+idea-ui-layout = { workspace = true }
+idea-theme = { workspace = true }
+icons-lucide = { workspace = true }
+# `Prose`, and the sources under the examples.
+markdown = { workspace = true }
+codeblock = { workspace = true }
+# The copy buttons.
+clipboard = { workspace = true }
+# The reader's light or dark choice.
+storage = { workspace = true }
+
+[dev-dependencies]
+# Draws a page to HTML, to check what a reader gets in each state.
+backend-ssr = { workspace = true }

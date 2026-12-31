@@ -1,0 +1,13 @@
+title = "Storage"
+group = "Data and files"
+kind = "sdk"
+sdk = ".."
+path = "/sdk/storage"
+
+[[page]]
+component = "pages::storage::StoragePage"
+slug = ""
+guide = "storage"
+guide_title = "Storage"
+guide_order = 76
+tags = ["persist", "key-value", "settings", "localStorage"]

@@ -1,0 +1,32 @@
+[package]
+name = "docs-site"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The idealyst docs: every docs crate, drawn as one site."
+publish = false
+
+# A library too: the static export's generated wrapper depends on it.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+idealyst = { workspace = true }
+docs-kit = { workspace = true }
+
+# The docs. Each is also a line in `docs_site::crates`.
+storage-docs = { path = "../../crates/sdk/client/storage/docs" }
+
+[dev-dependencies]
+backend-ssr = { workspace = true }
+
+[package.metadata.idealyst.app]
+name      = "idealyst docs"
+bundle_id = "io.idealyst.docs_site"
+version   = "0.0.1"
+targets   = ["web"]
+
+# The kit's Inter, copied: the web serves an app's own `fonts/`, not those of
+# the crates it depends on.
+[package.metadata.idealyst.app.web]
+preload_fonts = ["fonts/Inter-Regular.ttf", "fonts/Inter-Medium.ttf", "fonts/Inter-SemiBold.ttf"]

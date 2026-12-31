@@ -4125,12 +4125,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "docs-build"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "pulldown-cmark",
+ "runtime-macros-declarative",
+ "serde",
+ "serde_json",
+ "syn 2.0.117",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "docs-kit"
+version = "0.1.0"
+dependencies = [
+ "backend-ssr",
+ "clipboard",
+ "codeblock",
+ "icons-lucide",
+ "idea-theme",
+ "idea-ui",
+ "idea-ui-layout",
+ "idealyst",
+ "markdown",
+ "runtime-core",
+ "storage",
+]
+
+[[package]]
 name = "docs-macro"
 version = "1.5.2"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "docs-site"
+version = "0.1.0"
+dependencies = [
+ "backend-ssr",
+ "docs-kit",
+ "idealyst",
+ "storage-docs",
 ]
 
 [[package]]
@@ -13069,6 +13109,18 @@ dependencies = [
  "tokio",
  "wasm-bindgen-test",
  "web-glue",
+]
+
+[[package]]
+name = "storage-docs"
+version = "0.1.0"
+dependencies = [
+ "docs-build",
+ "docs-kit",
+ "idea-ui",
+ "idealyst",
+ "pollster 0.4.0",
+ "storage",
 ]
 
 [[package]]
