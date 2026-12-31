@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Review (approved except section 5, D-8) |
-| Version | 0.2.0 |
+| Status | Implementing (approved, D-8 and D-11) |
+| Version | 0.2.1 |
 | Author | "Idealyst docs system" session, Opus 5.6 |
 | LumiTask | #4358 https://lumitask.app/lumi/idealyst/p/4358 |
 | Design | Section 5, UI-1 to UI-7. [Mockups](https://claude.ai/artifact/3YcNejqKsTnSdV8yyndDhg), private to Nicho |
@@ -601,10 +601,13 @@ runs the integration and e2e tests.
 - **D-10** `Figure` owns play and pause, and the drawing reads it. Why: every
   figure then pauses, stops off screen and respects reduced motion the same
   way. By: author, while designing UI-4.
+- **D-11** The design in section 5 is approved. By: Nicho, choosing "Build it"
+  after seeing the mockup, 2026-12-31.
 - **Q-2** Should each page have a "Copy as markdown" button, for pasting into
   an agent? The export already makes that text for pages with a guide. It
   would need the text in the site for every page, which adds to Q-1's size.
-  Owner: Nicho. Blocks: nothing. Not designed.
+  Owner: Nicho, who chose "Decide after sizes": left out until WP-3 has
+  numbers. Blocks: nothing. Not designed.
 - **Q-1** If page text makes `main.wasm` too large, should static export learn
   to render lazy pages, or should text be fetched per page? Owner: Nicho, with
   WP-3's numbers. Blocks: the SDKs after the pilots, no WP here.
@@ -627,3 +630,4 @@ runs the integration and e2e tests.
 - 0.1.1 2026-12-31: Nicho's approval recorded (D-8).
 - 0.2.0 2026-12-31: design filled by Opus 5.6. API-11, API-12, D-9, D-10, T-12,
   T-13 and Q-2 added; API-4, API-5 and `Figure` changed.
+- 0.2.1 2026-12-31: design approved (D-11); Q-2 waits for WP-3.
